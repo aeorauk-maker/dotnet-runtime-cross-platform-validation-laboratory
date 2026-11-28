@@ -1,0 +1,114 @@
+name: MSRC final rank04 sealed clean replay
+
+on:
+  push:
+    branches:
+      - msrc-final-r04-20261128
+    paths:
+      - .github/workflows/msrc-final-r04-sealed-validation.yml
+
+permissions:
+  contents: read
+
+jobs:
+  sealed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Publish one-run receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -keyout "$RUNNER_TEMP/receiver-key.pem" -out "$RUNNER_TEMP/receiver-cert.pem" -days 1 -nodes -subj /CN=MSRC-Final-R04-Receiver >/dev/null 2>&1
+          echo '=== BEGIN RECEIVER CERT ==='
+          cat "$RUNNER_TEMP/receiver-cert.pem"
+          echo '=== END RECEIVER CERT ==='
+      - name: Run sealed fixture and seal evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage=starting
+          mkdir -p "$RUNNER_TEMP/evidence" work
+          cat > "$RUNNER_TEMP/researcher-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDxDCCAiwCCQCClFPmqQq5GDANBgkqhkiG9w0BAQsFADAkMSIwIAYDVQQDDBlN
+          U1JDLUZpbmFsLVIwNC1SZXNlYXJjaGVyMB4XDTI2MTEyODIxMDMzOFoXDTI2MTEz
+          MDIxMDMzOFowJDEiMCAGA1UEAwwZTVNSQy1GaW5hbC1SMDQtUmVzZWFyY2hlcjCC
+          AaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBANRTQXUpU8bZGJuDGC8SbfG/
+          /7bUarz+tk3dXlHeaGxjdtj8r9+Zbb8fAKu9aWqqrdS7W5kwUbK3DjmnwzVE9paf
+          J13j4p7jDWVeZQmzR20NXSWswlUkANDFK8goYvfQCFkuvke4brSKCHoYch10747i
+          QMZ2i5RIJCd48xlD9aupJsIzo/mME3AdfDPRZGh3KBNsCDdKRtyfymx7wbTNr467
+          fo+28RsUR5e3/9PW3N0lV9+Cgn+tARgYiZRIa47zLd6NIVoddsh1ZrBivn7YZte2
+          yQRo+6g7oUUwVMCrlpAx/RuFvdA+XyoIwi8XJ3ON+0s/FDgWqv+RZ0PoHmj67V7f
+          E6ExREhNgrkq1C0OUbHoxIWx3F7I1sGBH3hD/36LRwVE0BAcB+iqGsABrfBeDOl2
+          46iImEUbLljo7TcNSH+GyyqstFyWtqmxRN7wXWSk44AtLd+EkVS5tfMXljTBcHUu
+          /Cw8nUX8jdO/WWSm4QJokIJE3ECnr8x3/v4Bi21Y3QIDAQABMA0GCSqGSIb3DQEB
+          CwUAA4IBgQAxqSltvnu0AXJt1hiB5SXaiE1BaNqeWjcyP2Naf7fUXZjRCBDOqsVO
+          4CMLWCexaPaFo/wgiLCcsU1rIZ8fy4pH1U9eGwEAL+FIezKD7Si8s4Bxv8xeeQZW
+          +mP2oLs+BCrhawuAJ29txPVJBVojhBvwI0ev/vjYXUNKDmZFQE5x7YLbBbHzKUMH
+          S8aSaNaGg/OmxJsuM8gf7fcgOhajf3GGORww327Bf8fyawmqerHYPJYrjetiYGTV
+          8QGZHFIuCUwIh2q5/MXgh4uUXa2GwcbLVrI4aGmasBYJe47M5ZUS8haCw/kP/fvb
+          usK6DUI7STJWcJAY6rEVs813SYAnCxN0gxWvjkLyID5N5BsBj4McEzGzDrrov3jE
+          k87RaOFGDQuZFfQFmFsx4ZMqNE5SqDMI+t03VAR+eWvVR4bZVf5d3IPdnX4ejUsn
+          czOW4DG50BOEJrb9emH0cTc368lDdcO64gR+kiuny7otyrryhvOr7o/Pm+XU7D95
+          4mTNHZh0Is4=
+          -----END CERTIFICATE-----
+          CERT
+          seal() {
+            status="$1"
+            trap - EXIT
+            set +e
+            if [ -d "$RUNNER_TEMP/extract/G01_L010_PoC/run-output" ]; then cp -R "$RUNNER_TEMP/extract/G01_L010_PoC/run-output" "$RUNNER_TEMP/evidence/"; fi
+            if [ -f "$RUNNER_TEMP/extract/G01_L010_PoC/run-output-dotnet-info.txt" ]; then cp "$RUNNER_TEMP/extract/G01_L010_PoC/run-output-dotnet-info.txt" "$RUNNER_TEMP/evidence/dotnet-info.txt"; fi
+            if ! tar -czf "$RUNNER_TEMP/results.tgz" -C "$RUNNER_TEMP/evidence" .; then
+              echo "stage=$stage evidence=archive_failed" >&2
+              exit 70
+            fi
+            if ! openssl cms -encrypt -binary -aes256 -in "$RUNNER_TEMP/results.tgz" -out "$GITHUB_WORKSPACE/msrc-final-r04-results.cms" -outform DER "$RUNNER_TEMP/researcher-cert.pem"; then
+              echo "stage=$stage evidence=encryption_failed" >&2
+              exit 71
+            fi
+            if [ ! -s "$GITHUB_WORKSPACE/msrc-final-r04-results.cms" ]; then
+              echo "stage=$stage evidence=missing" >&2
+              exit 72
+            fi
+            echo "stage=$stage exit=$status evidence=encrypted"
+            exit "$status"
+          }
+          trap 'seal "$?"' EXIT
+          stage=waiting_for_encrypted_input
+          found=0
+          for i in $(seq 1 240); do
+            if curl -fsSL --max-time 15 "https://raw.githubusercontent.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-laboratory/msrc-final-r04-20261128/msrc-final-r04-input.cms.b64?poll=$i" -o "$RUNNER_TEMP/input.cms.b64" 2>/dev/null; then
+              found=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$found" -ne 1 ]; then
+            echo 'Encrypted input did not arrive'
+            exit 1
+          fi
+          stage=decrypting
+          base64 -d "$RUNNER_TEMP/input.cms.b64" > "$RUNNER_TEMP/input.cms"
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/input.cms" -recip "$RUNNER_TEMP/receiver-cert.pem" -inkey "$RUNNER_TEMP/receiver-key.pem" -out "$RUNNER_TEMP/bundle.zip" >/dev/null 2>&1
+          stage=checking_archive
+          unzip -t "$RUNNER_TEMP/bundle.zip" > "$RUNNER_TEMP/evidence/zip-test.log"
+          sha256sum "$RUNNER_TEMP/bundle.zip" > "$RUNNER_TEMP/evidence/bundle-sha256.txt"
+          mkdir -p "$RUNNER_TEMP/extract"
+          unzip -q "$RUNNER_TEMP/bundle.zip" -d "$RUNNER_TEMP/extract"
+          uname -a > "$RUNNER_TEMP/evidence/host.txt"
+          stage=clean_replay
+          bash "$RUNNER_TEMP/extract/G01_L010_PoC/run.sh" > "$RUNNER_TEMP/evidence/replay.log" 2>&1
+          stage=finished
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msrc-final-r04-sealed-evidence
+          path: msrc-final-r04-results.cms
+          if-no-files-found: ignore
+          retention-days: 1
