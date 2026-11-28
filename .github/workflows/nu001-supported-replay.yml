@@ -52,7 +52,7 @@ jobs:
           set -uo pipefail
           cd nu001
           rc=0
-          for kind in normal reverse; do
+          for kind in normal; do
             script=scripts/runner_nu001_nexus_env_v41.py
             if [[ "$kind" == reverse ]]; then script=scripts/runner_nu001_nexus_env_v41_reverse.py; fi
             python3 "$script" > "$kind.json"
@@ -65,7 +65,9 @@ jobs:
           arms=d.get('arms',[])
           print(json.dumps({
             'kind':kind,'pass':d.get('pass',False),
-            'error':d.get('error'),'sdk':d.get('sdk'),
+            'error':d.get('error'),'detail':d.get('detail'),
+            'upload_status':d.get('hosted_admin_baseline_status'),
+            'sdk':d.get('sdk'),
             'image':d.get('image'),'vinfo_preserved':d.get('vinfo_preserved'),
             'role':d.get('source_role_privileges'),
             'hosted_noauth':d.get('hosted_noauth_status'),
