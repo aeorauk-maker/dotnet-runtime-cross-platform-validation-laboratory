@@ -37,3 +37,25 @@ jobs:
           assert b'LineA' not in encoded
           print('lf_filename=True fixed_content=True sha256=' + hashlib.sha256(encoded).hexdigest())
           PY
+
+      - name: Check stock F-sharp MVC partial-view filename generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet new mvc -lang F# -n SampleFs -o SampleFs --no-restore
+          dotnet add SampleFs/SampleFs.fsproj package Microsoft.VisualStudio.Web.CodeGeneration.Design --version 10.0.3
+          dotnet restore SampleFs/SampleFs.fsproj
+          dotnet build SampleFs/SampleFs.fsproj --no-restore
+          cd SampleFs
+          "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/SampleFs.fsproj" --no-build view Safe Empty -partial -outDir Views/Home/Contrib
+          name=$'LineA\nLineB'
+          "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/SampleFs.fsproj" --no-build view "$name" Empty -partial -outDir Views/Home/Contrib
+          python3 - <<'PY'
+          from pathlib import Path
+          base = Path('Views/Home/Contrib')
+          safe = (base / 'Safe.cshtml').read_bytes()
+          encoded = (base / 'LineA\nLineB.cshtml').read_bytes()
+          assert safe == encoded
+          assert b'LineA' not in encoded
+          print('fsharp_lf_filename=True fsharp_fixed_content=True')
+          PY
