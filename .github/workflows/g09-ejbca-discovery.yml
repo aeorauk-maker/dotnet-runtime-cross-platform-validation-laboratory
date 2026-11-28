@@ -1,0 +1,35 @@
+name: G09-L016 EJBCA issuer discovery
+
+on:
+  push:
+    branches:
+      - pa30-rank10-g09l016-ejbca-issuer-20261128-a
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Probe pinned EJBCA CE startup and admin tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE='keyfactor/ejbca-ce@sha256:ef574ed81c1e2bb335902f1097b09f9408fe32f2c3abbccfe80999d1c9b50164'
+          docker pull "$IMAGE"
+          docker image inspect "$IMAGE" --format 'G09_IMAGE_ID={{.Id}} G09_ARCH={{.Architecture}}'
+          docker run -d --rm --name g09-ejbca-rank10             -p 127.0.0.1:19443:8443             -h g09-ejbca-rank10             -e TLS_SETUP_ENABLED=simple             -e JAVA_OPTS_CUSTOM=-XX:-UseBASE64Intrinsics             "$IMAGE" >/dev/null
+          trap 'docker inspect g09-ejbca-rank10 --format "G09_EXIT_STATE={{.State.Status}}" 2>/dev/null || true; docker stop -t 20 g09-ejbca-rank10 >/dev/null 2>&1 || true' EXIT
+          READY=0
+          for n in $(seq 1 120); do
+            STATUS=$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 3 https://127.0.0.1:19443/ejbca/adminweb/ || true)
+            if [[ "$STATUS" == 200 || "$STATUS" == 302 || "$STATUS" == 303 ]]; then READY=1; break; fi
+            sleep 5
+          done
+          echo "G09_READY=$READY G09_STATUS=$STATUS"
+          test "$READY" -eq 1
+          docker exec g09-ejbca-rank10 sh -lc 'find /opt -type f -name ejbca.sh -o -name cesecore.sh 2>/dev/null | head -20'
+          docker exec g09-ejbca-rank10 sh -lc 'ls -la /opt/keyfactor/ejbca/bin /opt/primekey/ejbca/bin 2>/dev/null | head -50 || true'
+          docker exec g09-ejbca-rank10 sh -lc 'for f in /opt/keyfactor/ejbca/bin/ejbca.sh /opt/primekey/ejbca/bin/ejbca.sh; do if test -f "$f"; then echo "G09_CLI=$f"; "$f" ca importca --help 2>&1 | head -70 || true; fi; done'
