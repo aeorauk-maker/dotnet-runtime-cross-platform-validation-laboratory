@@ -48,6 +48,7 @@ jobs:
       - name: Normal and Basic-first role-separated exact-SDK runs
         shell: bash
         run: |
+          set +e
           set -uo pipefail
           cd nu001
           rc=0
