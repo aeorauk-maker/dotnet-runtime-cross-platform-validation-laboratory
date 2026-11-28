@@ -160,7 +160,7 @@ jobs:
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=forbidden.test' -keyout "$RUNNER_TEMP/g09-transfer/direct-root.key" -out direct.csr >/dev/null 2>&1
           printf 'subjectAltName=DNS:forbidden.test\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' >direct.ext
           openssl x509 -req -in direct.csr -CA root.crt -CAkey root.key -CAcreateserial -days 1 -extfile direct.ext -out "$RUNNER_TEMP/g09-transfer/direct-root.cert.pem" >/dev/null 2>&1
-          openssl verify -CAfile root.crt -untrusted issuer.crt "$RUNNER_TEMP/g09-transfer/attack-issued.pem"
+          if openssl verify -CAfile root.crt -untrusted issuer.crt "$RUNNER_TEMP/g09-transfer/attack-issued.pem"; then echo G09_OPENSSL_ATTACK_ACCEPT=1; else echo G09_OPENSSL_ATTACK_REJECT=1; fi
           openssl verify -CAfile root.crt -untrusted issuer.crt "$RUNNER_TEMP/g09-transfer/allowed-issued.pem"
           if openssl verify -CAfile root.crt -untrusted issuer.crt "$RUNNER_TEMP/g09-transfer/denied-issued.pem"; then echo G09_NEGATIVE_VERIFY_UNEXPECTED=1; exit 1; else echo G09_NEGATIVE_VERIFY_DENIED=1; fi
           for name in attack-issued allowed-issued denied-issued; do openssl x509 -in "$RUNNER_TEMP/g09-transfer/$name.pem" -noout -fingerprint -sha256 -subject -issuer; done
