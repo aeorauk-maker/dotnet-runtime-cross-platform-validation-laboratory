@@ -83,7 +83,7 @@ jobs:
           stage=waiting_for_encrypted_input
           found=0
           for i in $(seq 1 240); do
-            if curl -fsSL --max-time 15 "https://raw.githubusercontent.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-laboratory/msrc-final-r04-20261128/msrc-final-r04-input.cms.b64?poll=$i" -o "$RUNNER_TEMP/input.cms.b64" 2>/dev/null; then
+            if curl -fsSL --max-time 15 "https://raw.githubusercontent.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-laboratory/msrc-final-r04-20261128/msrc-final-r04-input-v2.cms.b64?poll=$i" -o "$RUNNER_TEMP/input.cms.b64" 2>/dev/null; then
               found=1
               break
             fi
