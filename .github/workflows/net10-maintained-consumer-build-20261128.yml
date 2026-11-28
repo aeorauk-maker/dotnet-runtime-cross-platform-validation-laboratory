@@ -52,7 +52,7 @@ jobs:
           dotnet --list-runtimes | grep 'Microsoft.AspNetCore.App 10.0.15'
           if [ "$code" = 000 ]; then exit 1; fi
           python3 - <<'PY'
-          import json
+          import json, base64, uuid, time
           import urllib.request, urllib.parse, urllib.error
           from http.cookiejar import CookieJar
           from html.parser import HTMLParser
@@ -89,8 +89,27 @@ jobs:
           post = urllib.request.Request(urllib.parse.urljoin(base + '/', parser.action or '/Account/Login'), data=form, method='POST')
           with client.open(post, timeout=8) as response:
               response.read()
-          identity_cookie = any('Identity.Application' in cookie.name for cookie in jar)
-          print('identity_cookie_present', identity_cookie)
+          identity_cookie = next((cookie for cookie in jar if 'Identity.Application' in cookie.name), None)
+          print('identity_cookie_present', identity_cookie is not None)
+          assert identity_cookie is not None
+          frozen_cookie = identity_cookie.name + '=' + identity_cookie.value
+          protected_blob = base64.urlsafe_b64decode(identity_cookie.value + '=' * (-len(identity_cookie.value) % 4))
+          cookie_header_valid = protected_blob[:4] == bytes.fromhex('09f0c9f0') and len(protected_blob) >= 20
+          print('identity_cookie_dp_header_valid', cookie_header_valid)
+          assert cookie_header_valid
+          cookie_key = uuid.UUID(bytes_le=protected_blob[4:20])
+          def frozen_get():
+              request = urllib.request.Request(base + '/Identity/Account/Manage/Email', headers={'Cookie': frozen_cookie})
+              no_redirect = urllib.request.build_opener(NoRedirect())
+              try:
+                  with no_redirect.open(request, timeout=8) as response:
+                      return response.status, response.read().decode('utf-8', 'replace')
+              except urllib.error.HTTPError as failure:
+                  return failure.code, failure.read().decode('utf-8', 'replace')
+          frozen_before_status, frozen_before_body = frozen_get()
+          frozen_before_form = frozen_before_status == 200 and 'id="email-form"' in frozen_before_body
+          print('frozen_cookie_before_revoke_form', frozen_before_form)
+          assert frozen_before_form
           with client.open(base + '/Identity/Account/Manage/Email', timeout=8) as response:
               protected = response.read().decode('utf-8', 'replace')
               protected_status = response.status
@@ -117,7 +136,8 @@ jobs:
           import glob
           key_data = json.loads(key_api_body)
           items = key_data.get('items', key_data.get('Items', []))
-          selected = next((item for item in items if str(item.get('kind', item.get('Kind', ''))).lower() == 'dataprotection'), None)
+          selected = next((item for item in items if str(item.get('kind', item.get('Kind', ''))).lower() == 'dataprotection' and uuid.UUID(str(item.get('id', item.get('Id')))) == cookie_key), None)
+          print('cookie_key_found_in_admin_list', selected is not None)
           key_id = selected.get('id', selected.get('Id')) if selected else None
           print('data_protection_key_selected', bool(key_id))
           assert key_id
@@ -132,14 +152,16 @@ jobs:
           print('authorized_revoke_status', revoke_status)
           marker_count = len(glob.glob('/tmp/r21-keys/revocation-*.xml'))
           print('revocation_marker_present', marker_count > 0)
-          previous_cookie = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect())
-          try:
-              with previous_cookie.open(base + '/Identity/Account/Manage/Email', timeout=8) as response:
-                  old_cookie_status = response.status
-          except urllib.error.HTTPError as failure:
-              old_cookie_status = failure.code
-          print('old_cookie_after_revoke_status', old_cookie_status)
-          assert revoke_status in (200, 204) and marker_count > 0 and old_cookie_status in (302, 303, 307, 401, 403)
+          old_cookie_status, old_cookie_body = frozen_get()
+          old_cookie_form = old_cookie_status == 200 and 'id="email-form"' in old_cookie_body
+          print('frozen_cookie_after_revoke_status', old_cookie_status)
+          print('frozen_cookie_after_revoke_form', old_cookie_form)
+          time.sleep(2)
+          retry_status, retry_body = frozen_get()
+          retry_form = retry_status == 200 and 'id="email-form"' in retry_body
+          print('frozen_cookie_retry_status', retry_status)
+          print('frozen_cookie_retry_form', retry_form)
+          assert revoke_status in (200, 204) and marker_count > 0 and not old_cookie_form and not retry_form
           PY
       - uses: actions/upload-artifact@v4
         if: always()
