@@ -104,6 +104,16 @@ jobs:
               denied_status = failure.code
           print('anonymous_email_status', denied_status)
           assert identity_cookie and protected_form and denied_status in (302, 303, 307, 401, 403)
+          try:
+              with client.open(base + '/api/IAuthenticatedEncryptorDescriptor', timeout=8) as response:
+                  key_api_status = response.status
+                  key_api_body = response.read()
+          except urllib.error.HTTPError as failure:
+              key_api_status = failure.code
+              key_api_body = b''
+          print('authorized_key_api_status', key_api_status)
+          print('authorized_key_api_nonempty', bool(key_api_body))
+          assert key_api_status == 200 and bool(key_api_body)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
