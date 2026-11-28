@@ -114,6 +114,32 @@ jobs:
           print('authorized_key_api_status', key_api_status)
           print('authorized_key_api_nonempty', bool(key_api_body))
           assert key_api_status == 200 and bool(key_api_body)
+          import glob
+          key_data = json.loads(key_api_body)
+          items = key_data.get('items', key_data.get('Items', []))
+          selected = next((item for item in items if str(item.get('kind', item.get('Kind', ''))).lower() == 'dataprotection'), None)
+          key_id = selected.get('id', selected.get('Id')) if selected else None
+          print('data_protection_key_selected', bool(key_id))
+          assert key_id
+          revoke_url = base + '/api/IAuthenticatedEncryptorDescriptor/' + urllib.parse.quote(key_id) + '?reason=controlled-validation'
+          revoke_request = urllib.request.Request(revoke_url, method='DELETE')
+          try:
+              with client.open(revoke_request, timeout=12) as response:
+                  revoke_status = response.status
+                  response.read()
+          except urllib.error.HTTPError as failure:
+              revoke_status = failure.code
+          print('authorized_revoke_status', revoke_status)
+          marker_count = len(glob.glob('/tmp/r21-keys/revocation-*.xml'))
+          print('revocation_marker_present', marker_count > 0)
+          previous_cookie = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect())
+          try:
+              with previous_cookie.open(base + '/Identity/Account/Manage/Email', timeout=8) as response:
+                  old_cookie_status = response.status
+          except urllib.error.HTTPError as failure:
+              old_cookie_status = failure.code
+          print('old_cookie_after_revoke_status', old_cookie_status)
+          assert revoke_status in (200, 204) and marker_count > 0 and old_cookie_status in (302, 303, 307, 401, 403)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
