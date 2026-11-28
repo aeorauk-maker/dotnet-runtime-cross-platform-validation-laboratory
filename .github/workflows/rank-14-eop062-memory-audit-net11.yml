@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           test "$(dotnet --version)" = 11.0.100
           test "$(sha256sum eop062-landlock-launch.c | cut -d ' ' -f 1)" = 9cf4a46b27cdf7fe4480b9f6d24d9cc2de2ae72149c447450a818adf1441d55b
-          test "$(sha256sum eop062-memory-audit.py | cut -d ' ' -f 1)" = 83c1ba4142f5e34a77b6e01ceb0a37eda908c7c3c7551fc4dd9e5370b232c78c
+          test "$(sha256sum eop062-memory-audit.py | cut -d ' ' -f 1)" = 232191d0379981ff08de4f03e62e56d23fba7f7a496a41967c679a40f659bb48
           python3 -m py_compile eop062-memory-audit.py
           cc -O2 -Wall -Wextra -o landlock-launch eop062-landlock-launch.c
           timeout 90s python3 eop062-memory-audit.py
