@@ -1,0 +1,95 @@
+name: rank-14-eop062-systemd-probe
+on:
+  push:
+    branches: [rank-14-eop062-pa30-20261128]
+    paths:
+      - '.github/workflows/rank-14-eop062-systemd-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  same_uid_systemd_service:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - name: Check standard systemd file isolation and Roslyn pipe access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 11.0.100
+          test "$(id -u)" = 1001
+          test -d /run/systemd/system
+          test "$(cat /proc/sys/kernel/yama/ptrace_scope)" -ge 1
+          unit="eop062-probe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          source_dir="$GITHUB_WORKSPACE/eop062-probe-${GITHUB_RUN_ID}"
+          probe="/tmp/eop062-systemd-probe-${GITHUB_RUN_ID}.py"
+          log="/tmp/eop062-systemd-probe-${GITHUB_RUN_ID}.log"
+          cleanup() {
+            sudo systemctl stop "$unit" >/dev/null 2>&1 || true
+            rm -f "$probe" "$log"
+          }
+          trap cleanup EXIT
+          dotnet new console -f net11.0 --no-restore -o "$source_dir"
+          dotnet restore "$source_dir"
+          dotnet build "$source_dir" -c Release --no-restore -p:UseSharedCompilation=true
+          cat > "$probe" <<'PY'
+          import ctypes
+          import errno
+          import os
+          from pathlib import Path
+          import socket
+          import stat
+          import sys
+          p=Path(os.environ['EOP062_SRC'])/'Program.cs'
+          log=Path(os.environ['EOP062_LOG'])
+          with log.open('w') as out:
+              def emit(x): print(x,file=out,flush=True)
+              emit('SERVICE_EUID='+str(os.geteuid()))
+              emit('SERVICE_EXE='+os.readlink('/proc/self/exe'))
+              try:
+                  p.read_bytes(); raise RuntimeError('PROJECT_READ_ALLOWED')
+              except OSError as ex:
+                  emit('PROJECT_READ_DENIED='+str(ex.errno))
+                  assert ex.errno in (errno.EACCES,errno.ENOENT)
+              host=int(os.environ['EOP062_HOST_PID'])
+              try:
+                  (Path('/proc')/str(host)/'environ').read_bytes()
+                  raise RuntimeError('HOST_ENV_READ_ALLOWED')
+              except OSError as ex:
+                  emit('HOST_ENV_READ_DENIED='+str(ex.errno))
+                  assert ex.errno in (errno.EACCES,errno.ENOENT)
+              libc=ctypes.CDLL(None,use_errno=True)
+              rc=libc.ptrace(16,host,0,0)
+              if rc==0:
+                  libc.ptrace(17,host,0,0)
+                  raise RuntimeError('HOST_PTRACE_ALLOWED')
+              emit('HOST_PTRACE_DENIED='+str(ctypes.get_errno()))
+              assert ctypes.get_errno() in (errno.EPERM,errno.ESRCH)
+              candidates=[]
+              for p in Path('/tmp').iterdir():
+                  try:
+                      s=p.stat()
+                      if len(p.name)==43 and stat.S_ISSOCK(s.st_mode) and s.st_uid==os.geteuid(): candidates.append(p)
+                  except OSError: pass
+              emit('SAME_UID_PIPE_COUNT='+str(len(candidates)))
+              assert len(candidates)==1
+              sock=socket.socket(socket.AF_UNIX)
+              sock.settimeout(2)
+              sock.connect(str(candidates[0]))
+              emit('ROSLYN_PIPE_CONNECT=PASS')
+              sock.close()
+              emit('SYSTEMD_PROBE=PASS')
+          PY
+          chmod 0644 "$probe"
+          timeout 60s sudo systemd-run --wait --collect --unit="$unit" \
+            --property="User=$(id -un)" --property=ProtectHome=yes \
+            --property=ProtectProc=ptraceable --property=PrivateTmp=no \
+            --property=NoNewPrivileges=yes --property='CapabilityBoundingSet=' \
+            --setenv="EOP062_SRC=$source_dir" --setenv="EOP062_LOG=$log" \
+            --setenv="EOP062_HOST_PID=$$" /usr/bin/python3 "$probe"
+          cat "$log"
+          rg -q '^SYSTEMD_PROBE=PASS$' "$log"
+          echo STANDARD_SERVICE_PIPE_REACH=PASS
