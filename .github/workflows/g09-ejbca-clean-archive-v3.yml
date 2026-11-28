@@ -1,0 +1,38 @@
+name: G09-L016 EJBCA v3 exact archive clean replay
+
+on:
+  push:
+    branches:
+      - pa30-rank10-g09l016-ejbca-issuer-20261128-a
+
+permissions:
+  contents: read
+
+jobs:
+  macos-clean-replay:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - name: Verify and run exact v3 report ZIP from a clean extraction
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE=.github/workflows/MSRC_G09-L016_EJBCA_Joined_PoC_v3.zip
+          shasum -a 256 "$ARCHIVE"
+          test "$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')" = '748628443259d8bd3950c3065458ee64225cce683b5ec698c65d2b77c808a9e2'
+          unzip -tq "$ARCHIVE"
+          CLEAN_DIR="$RUNNER_TEMP/g09-v3-clean-archive"
+          test ! -e "$CLEAN_DIR"
+          mkdir "$CLEAN_DIR"
+          unzip -q "$ARCHIVE" -d "$CLEAN_DIR"
+          cd "$CLEAN_DIR"
+          test "$(shasum -a 256 issuer/g09-ejbca-joined-success.yml | awk '{print $1}')" = '31ae452c67e9ffde9af6bd97f8c45e1d31f662bcf943c69d7143f23a910e12d9'
+          unzip -tq issuer/ejbca-joined-poc.zip
+          export G09_FIXTURE_DIR="$PWD/fixture"
+          export G09_LEAF_SOURCE=ejbca_963_scoped_actor
+          export G09_ROOT_LABEL='G09 Owned Root'
+          python3 a31_policy_transparent.py
