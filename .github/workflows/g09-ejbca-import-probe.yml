@@ -57,7 +57,7 @@ jobs:
           [ca_ext]
           basicConstraints=critical,CA:TRUE,pathlen:0
           keyUsage=critical,keyCertSign,cRLSign
-          nameConstraints=critical,permitted;DNS:allowed.test,excluded;DNS:forbidden.test
+          nameConstraints=critical,excluded;DNS:forbidden.test
           subjectKeyIdentifier=hash
           authorityKeyIdentifier=keyid:always,issuer
           EOF
@@ -122,7 +122,6 @@ jobs:
           run_probe ADD_MEMBER docker exec g09-ejbca-rank10 "$CLI" roles addrolemember --role G09Requester --caname '' --with CliAuthenticationToken:USERNAME --value g09actor
           run_probe ACTOR_AUTH docker exec g09-ejbca-rank10 "$CLI" ca info --caname G09Constrained -u g09actor --clipassword=file:/tmp/g09-actor.pass
           run_probe ACTOR_OTHER_CA docker exec g09-ejbca-rank10 "$CLI" ca info --caname ManagementCA -u g09actor --clipassword=file:/tmp/g09-actor.pass
-          run_probe ACTOR_ROLE_EDIT docker exec g09-ejbca-rank10 "$CLI" roles changerule --name G09Requester --rule /ca_functionality/edit_certificate_profiles/ --state UNUSED -u g09actor --clipassword=file:/tmp/g09-actor.pass
           run_probe ACTOR_FORBIDDEN_NO_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09forbidden --password "$ACTOR_PASS" --dn 'CN=forbidden.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
           run_probe ACTOR_ALLOWED_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09allowed --password "$ACTOR_PASS" --dn 'CN=allowed.test' --altname 'dNSName=allowed.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
           run_probe ACTOR_FORBIDDEN_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09badSan --password "$ACTOR_PASS" --dn 'CN=allowed.test' --altname 'dNSName=forbidden.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
@@ -146,4 +145,54 @@ jobs:
               echo "G09_${username}_P12=0"
             fi
           done
+          run_probe ACTOR_ROLE_EDIT docker exec g09-ejbca-rank10 "$CLI" roles changerule --name G09Requester --rule /ca/G09Constrained/ --state UNUSED -u g09actor --clipassword=file:/tmp/g09-actor.pass
+          mkdir -p "$RUNNER_TEMP/g09-transfer"
+          cp root.crt "$RUNNER_TEMP/g09-transfer/root.pem"
+          cp issuer.crt "$RUNNER_TEMP/g09-transfer/issuer.pem"
+          cp g09forbidden.crt "$RUNNER_TEMP/g09-transfer/attack-issued.pem"
+          cp g09allowed.crt "$RUNNER_TEMP/g09-transfer/allowed-issued.pem"
+          openssl pkcs12 -in g09forbidden.p12 -nocerts -nodes -passin "pass:$ACTOR_PASS" -out "$RUNNER_TEMP/g09-transfer/actor-leaf.key" >/dev/null 2>&1
+          openssl pkcs12 -in g09allowed.p12 -nocerts -nodes -passin "pass:$ACTOR_PASS" -out "$RUNNER_TEMP/g09-transfer/allowed-leaf.key" >/dev/null 2>&1
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=forbidden.test' -keyout denied.key -out denied.csr >/dev/null 2>&1
+          printf 'subjectAltName=DNS:forbidden.test\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' >denied.ext
+          openssl x509 -req -in denied.csr -CA issuer.crt -CAkey issuer.key -CAcreateserial -days 1 -extfile denied.ext -out "$RUNNER_TEMP/g09-transfer/denied-issued.pem" >/dev/null 2>&1
+          cp denied.key "$RUNNER_TEMP/g09-transfer/denied-leaf.key"
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=forbidden.test' -keyout "$RUNNER_TEMP/g09-transfer/direct-root.key" -out direct.csr >/dev/null 2>&1
+          printf 'subjectAltName=DNS:forbidden.test\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' >direct.ext
+          openssl x509 -req -in direct.csr -CA root.crt -CAkey root.key -CAcreateserial -days 1 -extfile direct.ext -out "$RUNNER_TEMP/g09-transfer/direct-root.cert.pem" >/dev/null 2>&1
+          openssl verify -CAfile root.crt -untrusted issuer.crt "$RUNNER_TEMP/g09-transfer/attack-issued.pem"
+          openssl verify -CAfile root.crt -untrusted issuer.crt "$RUNNER_TEMP/g09-transfer/allowed-issued.pem"
+          if openssl verify -CAfile root.crt -untrusted issuer.crt "$RUNNER_TEMP/g09-transfer/denied-issued.pem"; then echo G09_NEGATIVE_VERIFY_UNEXPECTED=1; exit 1; else echo G09_NEGATIVE_VERIFY_DENIED=1; fi
+          for name in attack-issued allowed-issued denied-issued; do openssl x509 -in "$RUNNER_TEMP/g09-transfer/$name.pem" -noout -fingerprint -sha256 -subject -issuer; done
+          echo G09_TRANSFER_READY=1
           echo G09_ACTOR_SETUP_END=1
+      - name: Transfer inert leaf fixtures to macOS verifier
+        uses: actions/upload-artifact@v4
+        with:
+          name: g09-ejbca-inert-leaves
+          path: ${{ runner.temp }}/g09-transfer/
+          if-no-files-found: error
+          retention-days: 1
+
+  macos-verify:
+    needs: probe
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: g09-ejbca-inert-leaves
+          path: g09-fixture
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - name: Replay exact EJBCA actor leaf through stock macOS TLS and protected write
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q ejbca-joined-poc.zip -d g09-poc
+          export G09_FIXTURE_DIR="$PWD/g09-fixture"
+          export G09_LEAF_SOURCE=ejbca_963_scoped_actor
+          export G09_ROOT_LABEL='G09 Owned Root'
+          python3 g09-poc/a31_policy_transparent.py
