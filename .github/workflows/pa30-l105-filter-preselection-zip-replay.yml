@@ -1,0 +1,38 @@
+name: EOP03 L105 filter preselection exact ZIP replay
+on:
+  push:
+    branches: [pa30-rank01-l105-filter-matrix-20261128]
+    paths:
+      - .github/workflows/pa30-l105-filter-preselection-zip-replay.yml
+      - .github/MSRC_EOP03-L105_Filter_Preselection_PoC.zip
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: filter-${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [held, nohold]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.100
+      - name: Clean extract and run exact archive
+        shell: pwsh
+        env:
+          PA30_MODE: ${{ matrix.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:GITHUB_WORKSPACE '.github/MSRC_EOP03-L105_Filter_Preselection_PoC.zip'
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '50225fdbf0d85c1ef79ca2b7ee42b550d39c8a10588d2c28089ba1b8be0b33db'
+          Write-Host "EXACT_ZIP_SHA256=$actual"
+          if ($actual -ne $expected) { throw 'ZIP SHA mismatch' }
+          $fresh = Join-Path $env:RUNNER_TEMP ('Pa30FilterZip-' + $env:PA30_MODE)
+          if (Test-Path $fresh) { throw 'Extract directory not fresh' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $fresh
+          & (Join-Path $fresh 'runner/run.ps1') -Mode $env:PA30_MODE
