@@ -109,7 +109,18 @@ def server_process():
         except OSError:
             pass
     if len(found) != 1:
-        raise RuntimeError(f"expected exactly one real same-UID compiler server; found={found}")
+        candidates = []
+        for proc in Path("/proc").iterdir():
+            if not proc.name.isdigit():
+                continue
+            try:
+                command = (proc / "cmdline").read_bytes().replace(b"\0", b" ")
+                if b"VBCS" in command or b"dotnet" in command:
+                    candidates.append((proc.name, command[:180].decode(errors="replace")))
+            except OSError:
+                pass
+        sockets = [p.name for p in Path("/tmp").iterdir() if p.is_socket()]
+        raise RuntimeError(f"expected one real same-UID compiler server; found={found} candidates={candidates[:12]} tmp_sockets={sockets[:12]}")
     return found[0]
 
 
@@ -126,7 +137,7 @@ def host():
     assert subprocess.check_output(["dotnet", "--version"], text=True).strip() == "11.0.100"
     assert int(Path("/proc/sys/kernel/yama/ptrace_scope").read_text()) >= 1
     source_dir = Path(os.environ["GITHUB_WORKSPACE"]) / f"eop062-memory-audit-{os.environ['GITHUB_RUN_ID']}"
-    subprocess.run(["dotnet", "new", "console", "-f", "net11.0", "--no-restore", "-o", str(source_dir)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["dotnet", "new", "web", "-f", "net11.0", "--no-restore", "-o", str(source_dir)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["dotnet", "restore", str(source_dir)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["dotnet", "build", str(source_dir), "-c", "Release", "--no-restore", "-p:UseSharedCompilation=true"], check=True, stdout=subprocess.DEVNULL)
     server = server_process()
