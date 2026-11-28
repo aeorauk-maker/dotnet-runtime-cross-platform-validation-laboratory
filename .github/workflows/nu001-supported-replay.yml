@@ -28,6 +28,23 @@ jobs:
           s = p.read_text()
           assert s.count('sonatype/nexus3:3.76.0') == 1
           s = s.replace('sonatype/nexus3:3.76.0', 'sonatype/nexus3:3.87.4')
+          anchor = '            proxy_body = {'
+          assert s.count(anchor) == 1
+          eula = '''            eula_status, eula_data = api("/service/rest/v1/system/eula")
+                      result["eula_get_status"] = eula_status
+                      if eula_status != 200:
+                          result["error"] = "EULA status unavailable"
+                          return result
+                      eula_record = json.loads(eula_data)
+                      if not eula_record.get("accepted"):
+                          eula_accept_status, _ = api("/service/rest/v1/system/eula", "POST",
+                              {"disclaimer":eula_record["disclaimer"], "accepted":True})
+                          result["eula_accept_status"] = eula_accept_status
+                          if eula_accept_status not in (200, 204):
+                              result["error"] = "EULA acceptance rejected"
+                              return result
+          '''
+          s = s.replace(anchor, eula + anchor, 1)
           p.write_text(s)
           r = Path('scripts/runner_nu001_nexus_env_v41_reverse.py')
           assert s.count('("nobasic0","basic1","nobasic2","basic3")') == 1
@@ -52,7 +69,7 @@ jobs:
           set -uo pipefail
           cd nu001
           rc=0
-          for kind in normal; do
+          for kind in normal reverse; do
             script=scripts/runner_nu001_nexus_env_v41.py
             if [[ "$kind" == reverse ]]; then script=scripts/runner_nu001_nexus_env_v41_reverse.py; fi
             python3 "$script" > "$kind.json"
@@ -67,6 +84,8 @@ jobs:
             'kind':kind,'pass':d.get('pass',False),
             'error':d.get('error'),'detail':d.get('detail'),
             'upload_status':d.get('hosted_admin_baseline_status'),
+            'eula_get_status':d.get('eula_get_status'),
+            'eula_accept_status':d.get('eula_accept_status'),
             'sdk':d.get('sdk'),
             'image':d.get('image'),'vinfo_preserved':d.get('vinfo_preserved'),
             'role':d.get('source_role_privileges'),
