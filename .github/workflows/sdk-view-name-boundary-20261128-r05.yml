@@ -23,7 +23,8 @@ jobs:
           sudo install -d -m 0755 /tmp/nameonly
           sudo install -d -o builder -g builder -m 0700 /tmp/nameonly/project
           sudo install -d -o low -g low -m 0755 /tmp/nameonly/request
-          sudo -H -u builder dotnet new mvc -lang F# -n App -o /tmp/nameonly/project --no-restore
+          sudo install -d -o builder -g builder -m 0700 /tmp/nameonly/builder-runtime
+          sudo -H -u builder env XDG_RUNTIME_DIR=/tmp/nameonly/builder-runtime DOTNET_CLI_HOME=/home/builder DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet new mvc -lang F# -n App -o /tmp/nameonly/project --no-restore
           sudo -H -u builder sh -c "printf 'INERT_PRIVATE_BUILDER_MARKER\n' > /tmp/nameonly/project/Private.env; chmod 0600 /tmp/nameonly/project/Private.env"
           if sudo -u low cat /tmp/nameonly/project/Private.env >/dev/null 2>&1; then exit 10; fi
           if sudo -u low sh -c 'printf bad > /tmp/nameonly/project/App.fsproj' >/dev/null 2>&1; then exit 11; fi
@@ -32,7 +33,7 @@ jobs:
           from pathlib import Path
           Path('/tmp/nameonly/request/name').write_text('LineA\nLineB')
           PY
-          sudo -H -u builder python3 - <<'PY'
+          sudo -H -u builder env XDG_RUNTIME_DIR=/tmp/nameonly/builder-runtime DOTNET_CLI_HOME=/home/builder DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 python3 - <<'PY'
           from pathlib import Path
           import hashlib
           import os
