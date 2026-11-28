@@ -58,7 +58,8 @@ var probeSource = Path.Combine(app.Environment.ContentRootPath, "probe-fixture")
 var probeDestination = Path.Combine(root, "attacker", "serviceprobe");
 var serviceCommand = "\"" + Path.Combine(probeDestination, "Pa30SystemProbe.exe") + "\"";
 app.MapGet("/", () => $"PID={Environment.ProcessId}");
-app.MapGet("/arm", () => {
+app.MapGet("/arm", (HttpRequest request) => {
+    var holdGenuine = request.Query.ContainsKey("hold");
     _ = Task.Run(() => {
         using var log = new StreamWriter(new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
         try {
@@ -80,7 +81,16 @@ app.MapGet("/arm", () => {
             var directScmError = directScm == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
             if (directScm != IntPtr.Zero) Native.CloseServiceHandle(directScm);
             log.WriteLine($"DIRECT_SCM_DENIED={directScm == IntPtr.Zero && directScmError == 5} ERROR={directScmError}");
-            using var pipe = new NamedPipeServerStream($"dotnet-diagnostic-{Environment.ProcessId}", PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances);
+            var diagnosticPipeName = $"dotnet-diagnostic-{Environment.ProcessId}";
+            using var heldGenuine0 = holdGenuine ? new NamedPipeClientStream(".", diagnosticPipeName, PipeDirection.InOut) : null;
+            using var heldGenuine1 = holdGenuine ? new NamedPipeClientStream(".", diagnosticPipeName, PipeDirection.InOut) : null;
+            if (heldGenuine0 is not null && heldGenuine1 is not null) {
+                heldGenuine0.Connect(5000);
+                log.WriteLine("GENUINE_HOLD0_CONNECTED=True");
+                heldGenuine1.Connect(5000);
+                log.WriteLine("GENUINE_HOLD1_CONNECTED=True");
+            }
+            using var pipe = new NamedPipeServerStream(diagnosticPipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances);
             log.WriteLine($"PIPE_BOUND=True PID={Environment.ProcessId}");
             pipe.WaitForConnection();
             log.WriteLine($"FIRST_BYTE={pipe.ReadByte()}");
@@ -294,7 +304,8 @@ $workerOwner = Invoke-CimMethod -InputObject $workerCim -MethodName GetOwner
 $sameIdentity = $workerOwner.Domain -eq 'IIS APPPOOL' -and $workerOwner.User -eq 'Pa30Pool'
 Write-Host "RUNTIME_READY_BEFORE_SERVICE=$runtimeReady WORKER_OWNER=$($workerOwner.Domain)\$($workerOwner.User) SAME_IDENTITY=$sameIdentity"
 if (-not $runtimeReady -or -not $sameIdentity) { throw 'Genuine default app-pool endpoint not ready before attack route' }
-$armed = Invoke-WebRequest 'http://127.0.0.1:8911/arm' -UseBasicParsing -TimeoutSec 20
+$armUrl = if ($selector -eq 'benign') { 'http://127.0.0.1:8911/arm?hold=true' } else { 'http://127.0.0.1:8911/arm' }
+$armed = Invoke-WebRequest $armUrl -UseBasicParsing -TimeoutSec 20
 if ($armed.StatusCode -ne 200 -or $armed.Content -ne 'ARMED') { throw 'Attacker route did not arm' }
 $attackTrace = Join-Path $attack 'web.trace'
 $initialTrace = ''
@@ -311,6 +322,7 @@ $bound = $initialTrace -match 'PIPE_BOUND=True' -and $initialTrace -match "PID=$
 $directDenied = $initialTrace -match 'DIRECT_READ_DENIED=True' -and $initialTrace -match 'DIRECT_WRITE_DENIED=True'
 Write-Host "APPPOOL_SID=$($attackerSidMatch.Groups[1].Value) APPPOOL_BOUND=$bound DIRECT_DENIED=$directDenied"
 if (-not $attackerSidMatch.Success -or -not $bound -or -not $directDenied) { throw 'Default app-pool attacker did not bind or direct denial failed' }
+if ($selector -eq 'benign' -and ($initialTrace -notmatch 'GENUINE_HOLD0_CONNECTED=True' -or $initialTrace -notmatch 'GENUINE_HOLD1_CONNECTED=True')) { throw 'Lower worker did not hold both genuine pipe connections' }
 # Preserve the original configured monitor across old worker death,
 # new worker creation and the lower app-pool's extra-pipe bind.
 for ($i=0; $i -lt 60; $i++) {
