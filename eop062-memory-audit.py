@@ -104,7 +104,7 @@ def server_process():
             if proc.stat().st_uid != os.geteuid():
                 continue
             command = (proc / "cmdline").read_bytes()
-            if b"VBCSCompiler.dll" in command and b"dotnet" in command:
+            if b"VBCSCompiler" in command and b"-pipename:" in command:
                 found.append(int(proc.name))
         except OSError:
             pass
