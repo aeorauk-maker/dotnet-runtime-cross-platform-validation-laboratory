@@ -1,0 +1,65 @@
+name: Rank 21 maintained EF repository fault
+on:
+  push:
+    branches:
+      - r21-maintained-ef-sqlite-20261128
+    paths:
+      - .github/workflows/r21-maintained-ef-sqlite-20261128.yml
+      - r21-maintained-ef-fault-20261128.enc
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - name: Fetch and build pinned public consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/Aguafrommars/TheIdServer.git consumer
+          test "$(git -C consumer rev-parse HEAD)" = c33395d5f0354b7efed9d664c8c62de27312306d
+          dotnet build consumer/src/Aguacongas.TheIdServer.Duende/Aguacongas.TheIdServer.Duende.csproj -c Release --nologo > consumer-build.log 2>&1
+          dotnet --list-runtimes | grep 'Microsoft.AspNetCore.App 10.0.15'
+          tail -n 8 consumer-build.log
+      - name: Clean-extract sealed private discriminator
+        shell: bash
+        env:
+          PRIVATE_KEY: ${{ secrets.PA30_R21_LAB_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$PRIVATE_KEY"
+          mkdir -p "$RUNNER_TEMP/r21-ef-private"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$GITHUB_WORKSPACE/r21-maintained-ef-fault-20261128.enc" -out "$RUNNER_TEMP/r21-ef-private/private.zip" -pass env:PRIVATE_KEY
+          printf '%s  %s\n' 'dd7b7a661442c422f22ec4a6f214ebe38473baff89157192769eb5546be3f1c5' "$RUNNER_TEMP/r21-ef-private/private.zip" | sha256sum -c - >/dev/null
+          unzip -t "$RUNNER_TEMP/r21-ef-private/private.zip" >/dev/null
+          unzip -q "$RUNNER_TEMP/r21-ef-private/private.zip" -d "$RUNNER_TEMP/r21-ef-private"
+          cd "$RUNNER_TEMP/r21-ef-private"
+          sha256sum -c manifest.sha256 >/dev/null
+      - name: Probe EF SQLite refresh under finite pressure
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/r21-ef-private/private_probe.py" > private.stdout 2>&1
+      - name: Seal owned evidence
+        if: always()
+        shell: bash
+        env:
+          PRIVATE_KEY: ${{ secrets.PA30_R21_LAB_KEY }}
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/r21-ef-private/evidence.tar.gz" --ignore-failed-read private.stdout private-result consumer-build.log 2>/dev/null || true
+          test -s "$RUNNER_TEMP/r21-ef-private/evidence.tar.gz"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$RUNNER_TEMP/r21-ef-private/evidence.tar.gz" -out "$GITHUB_WORKSPACE/r21-maintained-ef-evidence.enc" -pass env:PRIVATE_KEY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r21-maintained-ef-evidence-sealed
+          path: r21-maintained-ef-evidence.enc
+          if-no-files-found: ignore
+          retention-days: 1
