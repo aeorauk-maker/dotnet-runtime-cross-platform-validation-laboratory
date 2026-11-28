@@ -110,6 +110,8 @@ jobs:
             /ca_functionality/create_certificate/ \
             /ca_functionality/use_username/ \
             /ra_functionality/create_end_entity/ \
+            /ra_functionality/view_end_entity/ \
+            /ra_functionality/edit_end_entity/ \
             /endentityprofilesrules/EMPTY/ \
             /endentityprofilesrules/EMPTY/create_end_entity/ \
             /endentityprofilesrules/EMPTY/view_end_entity/ \
