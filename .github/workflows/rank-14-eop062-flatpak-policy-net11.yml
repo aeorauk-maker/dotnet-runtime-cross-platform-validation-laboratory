@@ -24,6 +24,7 @@ jobs:
           dbus-run-session -- bash -euo pipefail <<'SESSION'
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Platform//25.08
+          flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Sdk//25.08
           flatpak --version
           flatpak --user list --runtime --columns=application,branch,version | head -12
           for kind in shared private; do
