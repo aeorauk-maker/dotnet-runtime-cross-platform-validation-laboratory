@@ -1,0 +1,31 @@
+name: rank-14-eop062-memory-audit-net11
+on:
+  push:
+    branches: [rank-14-eop062-pa30-20261128]
+    paths:
+      - 'eop062-memory-audit.py'
+      - '.github/workflows/rank-14-eop062-memory-audit-net11.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  landlock_process_authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rank-14-eop062-pa30-20261128
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - name: Audit direct process and file authorities
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 11.0.100
+          test "$(sha256sum eop062-landlock-launch.c | cut -d ' ' -f 1)" = 9cf4a46b27cdf7fe4480b9f6d24d9cc2de2ae72149c447450a818adf1441d55b
+          test "$(sha256sum eop062-memory-audit.py | cut -d ' ' -f 1)" = 83c1ba4142f5e34a77b6e01ceb0a37eda908c7c3c7551fc4dd9e5370b232c78c
+          python3 -m py_compile eop062-memory-audit.py
+          cc -O2 -Wall -Wextra -o landlock-launch eop062-landlock-launch.c
+          timeout 90s python3 eop062-memory-audit.py
