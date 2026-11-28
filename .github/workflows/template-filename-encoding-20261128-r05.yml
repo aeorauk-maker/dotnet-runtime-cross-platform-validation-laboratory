@@ -1,0 +1,39 @@
+name: Template filename encoding probe
+on:
+  push:
+    branches:
+      - template-filename-encoding-20261128-r05-a
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Check released partial-view filename generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet new mvc -n Sample -o Sample --no-restore
+          dotnet add Sample/Sample.csproj package Microsoft.VisualStudio.Web.CodeGeneration.Design --version 10.0.3
+          dotnet tool install --tool-path "$RUNNER_TEMP/tool" dotnet-aspnet-codegenerator --version 10.0.3
+          dotnet restore Sample/Sample.csproj
+          dotnet build Sample/Sample.csproj --no-restore
+          cd Sample
+          "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/Sample.csproj" --no-build view Safe Empty -partial -outDir Views/Home/Contrib
+          name=$'LineA\nLineB'
+          "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/Sample.csproj" --no-build view "$name" Empty -partial -outDir Views/Home/Contrib
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          base = Path('Views/Home/Contrib')
+          safe = (base / 'Safe.cshtml').read_bytes()
+          encoded = (base / 'LineA\nLineB.cshtml').read_bytes()
+          assert safe == encoded
+          assert b'LineA' not in encoded
+          print('lf_filename=True fixed_content=True sha256=' + hashlib.sha256(encoded).hexdigest())
+          PY
