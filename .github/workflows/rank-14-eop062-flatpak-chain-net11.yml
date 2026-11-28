@@ -26,8 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(dotnet --version)" = 11.0.100
-          test "$(sha256sum eop062-flatpak-actor.py | cut -d ' ' -f 1)" = 8dc666ec3674391f23c338445b913cc03420a1a8df4b44ed3cc0932b20f0cde9
-          test "$(sha256sum eop062-flatpak-net11.py | cut -d ' ' -f 1)" = 84cd9cedbd4e6c97893db1ce08b527f82441b4a0e88719cd6d5e225dedcf8766
+          test "$(sha256sum eop062-flatpak-actor.py | cut -d ' ' -f 1)" = 1e932ba40286a9230ceb8cbd11465e8cfbb4d5b638b03bb43ae7c016b8e6bb05
+          test "$(sha256sum eop062-flatpak-net11.py | cut -d ' ' -f 1)" = 115e0e3638bf6846336cbc520c3ff8996b97ad4f11ccff3cb794f5a8a2f2a205
           python3 -m py_compile eop062-flatpak-actor.py eop062-flatpak-net11.py
           sudo apt-get update -qq
           sudo apt-get install -y -qq flatpak dbus-user-session
