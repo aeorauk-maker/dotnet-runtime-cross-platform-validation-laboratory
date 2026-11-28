@@ -323,19 +323,11 @@ $recycleTrace = Get-Content $attackTrace -Raw
 $recycleReceived = $recycleTrace -match 'FIRST_BYTE=' -or $recycleTrace -match 'SCM_EFFECT_COMPLETE=True'
 Write-Host "RECYCLE_MONITOR_ALIVE_AFTER_NEW_BIND=$recycleMonitorAlive RECYCLE_MONITOR_FAKE_RECEIVED=$recycleReceived"
 if ($recycleMonitorAlive) { Stop-Process -Id $recycleMonitor.Id -Force }
-if ($selector -eq 'benign') {
-  if (-not $recycleReceived) {
-    Write-Host 'BENIGN_FILTER_NO_FAKE_CONTACT_OBSERVED=True'
-    & $appcmd stop apppool Pa30Pool | Out-Host
-    & $appcmd stop apppool Pa30BenignPool | Out-Host
-    return
-  }
-  Write-Host 'BENIGN_FILTER_PRESELECTION_CONTACT_OBSERVED=True'
-}
 $fakeReceived = $recycleReceived
 $freshReceived = $false
 if (-not $recycleReceived) {
-  # Same new worker and pipe; only the configured monitor connection is fresh.
+  # Same new worker and pipe; the fresh monitor must enumerate both pools
+  # before it can apply the configured target or benign process filter.
   $freshMonitor = Start-Process -FilePath $monitorTool -ArgumentList @('collect','--urls','http://127.0.0.1:52409','--metricUrls','http://127.0.0.1:52410','--temp-apikey') -PassThru -RedirectStandardOutput (Join-Path $root 'monitor-fresh.out') -RedirectStandardError (Join-Path $root 'monitor-fresh.err')
   for ($i=0; $i -lt 90; $i++) {
     Start-Sleep -Milliseconds 500
@@ -345,6 +337,15 @@ if (-not $recycleReceived) {
   Write-Host "FRESH_MONITOR_ALIVE=$(-not $freshMonitor.HasExited) FRESH_MONITOR_FAKE_RECEIVED=$freshReceived"
   if (-not $freshMonitor.HasExited) { Stop-Process -Id $freshMonitor.Id -Force }
   $fakeReceived = $freshReceived
+}
+if ($selector -eq 'benign') {
+  if (-not $fakeReceived) {
+    Write-Host 'BENIGN_FILTER_NO_FAKE_CONTACT_OBSERVED=True'
+    & $appcmd stop apppool Pa30Pool | Out-Host
+    & $appcmd stop apppool Pa30BenignPool | Out-Host
+    return
+  }
+  Write-Host 'BENIGN_FILTER_PRESELECTION_CONTACT_OBSERVED=True'
 }
 Remove-Item Env:DotnetMonitor_DefaultProcess__Filters__0__ProcessName
 Remove-Item Env:DotnetMonitor_DefaultProcess__Filters__1__CommandLine
