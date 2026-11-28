@@ -18,8 +18,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(dotnet --version)" = 11.0.100
-          sudo useradd -m -u 1001 low
-          sudo useradd -m -u 2002 builder
+          sudo useradd -m -u 41005 low
+          sudo useradd -m -u 42005 builder
           sudo install -d -m 0755 /tmp/nameonly
           sudo install -d -o builder -g builder -m 0700 /tmp/nameonly/project
           sudo install -d -o low -g low -m 0755 /tmp/nameonly/request
