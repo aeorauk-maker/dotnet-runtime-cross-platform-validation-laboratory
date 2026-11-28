@@ -1,0 +1,61 @@
+name: rank-14-eop062-flatpak-natural-idle-net11
+on:
+  push:
+    branches: [rank-14-eop062-pa30-20261128]
+    paths:
+      - 'eop062-flatpak-idle-actor.py'
+      - 'eop062-flatpak-idle-net11.py'
+      - '.github/workflows/rank-14-eop062-flatpak-natural-idle-net11.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flatpak_natural_idle:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [completed, malformed]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rank-14-eop062-pa30-20261128
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - name: Wait for natural compiler-server idle, then test the actual protected chain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 11.0.100
+          test "$(sha256sum eop062-flatpak-idle-actor.py | cut -d ' ' -f 1)" = baf0d74ff0238d9bcbde965883dd4c51e85096da08f451c4d1169a9f4193e104
+          test "$(sha256sum eop062-flatpak-idle-net11.py | cut -d ' ' -f 1)" = eeb772cd49530539fc28a6feb5f8a891045c01711f1c06c1c799ff62b327a4b3
+          python3 -m py_compile eop062-flatpak-idle-actor.py eop062-flatpak-idle-net11.py
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak dbus-user-session
+          dbus-run-session -- bash -euo pipefail <<'SESSION'
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Platform//25.08
+          flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Sdk//25.08
+          for kind in Shared Private; do
+            app="org.example.Eop062$kind"
+            build="/tmp/eop062-flatpak-idle-build-$kind"
+            repo="/tmp/eop062-flatpak-idle-repo-$kind"
+            flatpak build-init "$build" "$app" org.freedesktop.Sdk org.freedesktop.Platform 25.08
+            install -Dm755 eop062-flatpak-idle-actor.py "$build/files/bin/eop062-flatpak-actor"
+            if [ "$kind" = Shared ]; then
+              flatpak build-finish "$build" --command=eop062-flatpak-actor --filesystem=/tmp --share=network
+            else
+              flatpak build-finish "$build" --command=eop062-flatpak-actor --share=network
+            fi
+            flatpak build-export "$repo" "$build"
+            flatpak --user install -y --noninteractive "$repo" "$app"
+            printf 'PERMISSIONS_%s\n' "$kind"
+            flatpak --user info --show-permissions "$app"
+          done
+          export GITHUB_WORKSPACE="$PWD"
+          EOP062_MODE=${{ matrix.mode }} timeout 870s python3 eop062-flatpak-idle-net11.py
+          printf 'NATURAL_IDLE_FLATPAK_CASE=PASS mode=${{ matrix.mode }}\n'
+          SESSION
