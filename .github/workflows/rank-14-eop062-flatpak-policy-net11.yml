@@ -1,0 +1,70 @@
+name: rank-14-eop062-flatpak-policy-net11
+on:
+  push:
+    branches: [rank-14-eop062-pa30-20261128]
+    paths:
+      - '.github/workflows/rank-14-eop062-flatpak-policy-net11.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flatpak_policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - name: Check real Flatpak host-tmp and home isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak dbus-user-session
+          mkdir -p "$HOME/eop062-protected-project"
+          printf 'inert protected source\n' > "$HOME/eop062-protected-project/Program.cs"
+          printf 'host temporary sentinel\n' > /tmp/eop062-flatpak-host-sentinel
+          dbus-run-session -- bash -euo pipefail <<'SESSION'
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Platform//25.08
+          flatpak --version
+          flatpak --user list --runtime --columns=application,branch,version | head -12
+          for kind in shared private; do
+            app="org.example.Eop062${kind^}"
+            build="/tmp/eop062-flatpak-build-$kind"
+            repo="/tmp/eop062-flatpak-repo-$kind"
+            flatpak build-init "$build" "$app" org.freedesktop.Sdk org.freedesktop.Platform 25.08
+            install -d "$build/files/bin"
+            cat > "$build/files/bin/eop062-policy-probe" <<'PROBE'
+          #!/bin/sh
+          set -eu
+          printf 'FLATPAK_ID=%s UID=%s\n' "$FLATPAK_ID" "$(id -u)"
+          if [ -f /tmp/eop062-flatpak-host-sentinel ]; then echo HOST_TMP_SENTINEL=VISIBLE; else echo HOST_TMP_SENTINEL=HIDDEN; fi
+          if [ -r "$EOP062_PROTECTED/Program.cs" ]; then echo PROJECT_DIRECT_READ=ALLOWED; else echo PROJECT_DIRECT_READ=DENIED; fi
+          if [ -r "/proc/$EOP062_HOST_PID/environ" ]; then echo PARENT_ENV_DIRECT_READ=ALLOWED; else echo PARENT_ENV_DIRECT_READ=DENIED; fi
+          if command -v python3 >/dev/null 2>&1; then echo RUNTIME_PYTHON=YES; else echo RUNTIME_PYTHON=NO; fi
+          if command -v perl >/dev/null 2>&1; then echo RUNTIME_PERL=YES; else echo RUNTIME_PERL=NO; fi
+          PROBE
+            chmod 755 "$build/files/bin/eop062-policy-probe"
+            if [ "$kind" = shared ]; then
+              flatpak build-finish "$build" --command=eop062-policy-probe --filesystem=/tmp
+            else
+              flatpak build-finish "$build" --command=eop062-policy-probe
+            fi
+            flatpak build-export "$repo" "$build"
+            flatpak --user install -y --noninteractive "$repo" "$app"
+            printf 'MANIFEST_%s_BEGIN\n' "$kind"
+            flatpak --user info --show-permissions "$app"
+            printf 'MANIFEST_%s_END\n' "$kind"
+          done
+          export EOP062_PROTECTED="$HOME/eop062-protected-project"
+          export EOP062_HOST_PID="$$"
+          printf 'SHARED_PROBE_BEGIN\n'
+          shared_out="$(flatpak run --env=EOP062_PROTECTED="$EOP062_PROTECTED" --env=EOP062_HOST_PID="$EOP062_HOST_PID" org.example.Eop062Shared)"
+          printf '%s\n' "$shared_out"
+          printf 'PRIVATE_PROBE_BEGIN\n'
+          private_out="$(flatpak run --env=EOP062_PROTECTED="$EOP062_PROTECTED" --env=EOP062_HOST_PID="$EOP062_HOST_PID" org.example.Eop062Private)"
+          printf '%s\n' "$private_out"
+          grep -qx 'HOST_TMP_SENTINEL=VISIBLE' <<< "$shared_out"
+          grep -qx 'HOST_TMP_SENTINEL=HIDDEN' <<< "$private_out"
+          grep -qx 'PROJECT_DIRECT_READ=DENIED' <<< "$shared_out"
+          grep -qx 'PROJECT_DIRECT_READ=DENIED' <<< "$private_out"
+          printf 'FLATPAK_POLICY_DISCRIMINATOR=PASS\n'
+          SESSION
