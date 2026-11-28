@@ -1,0 +1,57 @@
+name: SDK view-name boundary probe
+on:
+  push:
+    branches:
+      - template-filename-encoding-20261128-r05-a
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Check restricted name to fixed SDK view
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 11.0.100
+          sudo useradd -m -u 1001 low
+          sudo useradd -m -u 2002 builder
+          sudo install -d -m 0755 /tmp/nameonly
+          sudo install -d -o builder -g builder -m 0700 /tmp/nameonly/project
+          sudo install -d -o low -g low -m 0755 /tmp/nameonly/request
+          sudo -H -u builder dotnet new mvc -lang F# -n App -o /tmp/nameonly/project --no-restore
+          sudo -H -u builder sh -c "printf 'INERT_PRIVATE_BUILDER_MARKER\n' > /tmp/nameonly/project/Private.env; chmod 0600 /tmp/nameonly/project/Private.env"
+          if sudo -u low cat /tmp/nameonly/project/Private.env >/dev/null 2>&1; then exit 10; fi
+          if sudo -u low sh -c 'printf bad > /tmp/nameonly/project/App.fsproj' >/dev/null 2>&1; then exit 11; fi
+          if sudo -u low sh -c 'printf bad > /tmp/nameonly/project/Views/Home/Index.cshtml' >/dev/null 2>&1; then exit 12; fi
+          sudo -u low python3 - <<'PY'
+          from pathlib import Path
+          Path('/tmp/nameonly/request/name').write_text('LineA\nLineB')
+          PY
+          sudo -H -u builder python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import os
+          import subprocess
+          project = Path('/tmp/nameonly/project')
+          output = project / 'Views/Home/Contrib'
+          name = Path('/tmp/nameonly/request/name').read_text()
+          for view_name in ('Safe', name):
+              subprocess.run(['dotnet', 'new', 'view', '-n', view_name, '-o', str(output)], cwd=project, check=True)
+          safe = (output / 'Safe.cshtml').read_bytes()
+          generated = (output / (name + '.cshtml')).read_bytes()
+          assert safe == generated
+          assert b'LineA' not in generated
+          print('builder_uid=' + str(os.getuid()) + ' lf_name=True fixed_bytes=' + hashlib.sha256(generated).hexdigest())
+          PY
+          if sudo -u low cat /tmp/nameonly/project/Views/Home/Contrib/Safe.cshtml >/dev/null 2>&1; then exit 13; fi
+          if sudo -u low sh -c 'printf bad > /tmp/nameonly/project/Views/Home/Contrib/Safe.cshtml' >/dev/null 2>&1; then exit 14; fi
+          sudo -u low python3 - <<'PY'
+          from pathlib import Path
+          assert Path('/tmp/nameonly/request/name').read_text() == 'LineA\nLineB'
+          print('low_uid_name_only=True direct_builder_access_denied=True')
+          PY
