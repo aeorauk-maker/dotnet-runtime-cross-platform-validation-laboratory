@@ -1,0 +1,136 @@
+name: G09-L012 isolated ADCS duplicate-CSR issuer discriminator
+on:
+  push:
+    branches:
+      - pa30-rank11-g09l012-adcsissuer-20261128-v1
+permissions:
+  contents: read
+concurrency:
+  group: g09-l012-adcsissuer-v1
+  cancel-in-progress: false
+jobs:
+  adcs-probe:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - name: Check standalone CA availability
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Write-Host "OS=$([System.Environment]::OSVersion.VersionString)"
+          $principal=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+          Write-Host "Admin=$($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+          Get-WindowsFeature ADCS-Cert-Authority | Select-Object Name,InstallState | Format-Table
+      - name: Install isolated standalone CA
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Install-WindowsFeature ADCS-Cert-Authority -IncludeManagementTools | Format-List Success,RestartNeeded,ExitCode
+          Import-Module ADCSDeployment
+          Install-AdcsCertificationAuthority -CAType StandaloneRootCA -CACommonName 'G09-L012-Inert-ADCS-V1' -KeyLength 2048 -HashAlgorithmName SHA256 -ValidityPeriod Days -ValidityPeriodUnits 30 -Force | Format-List *
+          Get-Service CertSvc | Select-Object Name,Status | Format-Table
+      - name: Generate signed inert CSR controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          npm install --no-save --silent node-forge@1.3.1
+          New-Item -ItemType Directory -Force private,evidence | Out-Null
+          @'
+          const forge=require('node-forge'), fs=require('fs');
+          const pki=forge.pki, keys=pki.rsa.generateKeyPair(2048);
+          fs.writeFileSync('private/leaf.key',pki.privateKeyToPem(keys.privateKey));
+          function make(label,names){
+            const csr=pki.createCertificationRequest();
+            csr.publicKey=keys.publicKey;
+            csr.setSubject([{name:'commonName',value:'allowed.test'}]);
+            csr.setAttributes([{name:'extensionRequest',extensions:names.map(value=>({name:'subjectAltName',altNames:[{type:2,value}]}))}]);
+            csr.sign(keys.privateKey,forge.md.sha256.create());
+            if(!csr.verify())throw new Error('Invalid CSR signature');
+            fs.writeFileSync('private/'+label+'.pem',pki.certificationRequestToPem(csr));
+          }
+          make('allowed',['allowed.test']);
+          make('forbidden',['forbidden.test']);
+          make('forbidden-first',['forbidden.test','allowed.test']);
+          make('reversed',['allowed.test','forbidden.test']);
+          '@ | Set-Content -Encoding ascii make-csrs.js
+          node make-csrs.js
+          foreach($label in @('allowed','forbidden','forbidden-first','reversed')){
+            $raw=Get-Content -Raw "private/$label.pem"
+            if($raw -notmatch 'BEGIN CERTIFICATE REQUEST'){throw "missing CSR $label"}
+            Write-Host "$label signed CSR generated; body withheld"
+          }
+      - name: Submit and independently approve pending requests
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $cfg="$env:COMPUTERNAME\G09-L012-Inert-ADCS-V1"
+          & certutil -config $cfg -ca.cert evidence/ca.cer | Out-Null
+          $rows=@()
+          foreach($label in @('allowed','forbidden','forbidden-first','reversed')){
+            $csr="private/$label.pem"; $cer="evidence/$label.cer"
+            $output=(& certreq -submit -config $cfg $csr $cer 2>&1 | Out-String)
+            $submitExit=$LASTEXITCODE
+            $match=[regex]::Match($output,'(?im)RequestId\s*[:=]\s*(\d+)')
+            $id=if($match.Success){$match.Groups[1].Value}else{''}
+            $approveExit=-1; $retrieveExit=-1
+            if($id){
+              $approval=(& certutil -config $cfg -resubmit $id 2>&1 | Out-String)
+              $approveExit=$LASTEXITCODE
+              $retrieval=(& certreq -retrieve -config $cfg $id $cer 2>&1 | Out-String)
+              $retrieveExit=$LASTEXITCODE
+            }
+            $safe=($output -replace '[A-Za-z0-9+/=]{80,}','[long-value-redacted]')
+            $safe=$safe.Substring(0,[Math]::Min($safe.Length,500))
+            Write-Host "$label submit=$submitExit id=$id approve=$approveExit retrieve=$retrieveExit cert=$([bool](Test-Path $cer))"
+            if(-not $id){Write-Host "submit diagnostic: $safe"}
+            $rows += [pscustomobject]@{label=$label;submitExit=$submitExit;requestId=$id;approveExit=$approveExit;retrieveExit=$retrieveExit;certificateExists=[bool](Test-Path $cer)}
+          }
+          $rows | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 evidence/issuance.json
+          Get-Content evidence/issuance.json
+      - name: Audit exact issued DER and SAN OID order
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m pip install --disable-pip-version-check -q asn1crypto==1.5.1
+          @'
+          import base64, hashlib, json, pathlib
+          from asn1crypto import pem, x509
+          root=pathlib.Path('evidence');rows=[]
+          for label in ('allowed','forbidden','forbidden-first','reversed'):
+              f=root/(label+'.cer')
+              if not f.exists():
+                  rows.append({'label':label,'issued':False});continue
+              b=f.read_bytes()
+              if pem.detect(b): b=pem.unarmor(b)[2]
+              cert=x509.Certificate.load(b)
+              sans=[]
+              for ext in cert['tbs_certificate']['extensions']:
+                  if ext['extn_id'].dotted=='2.5.29.17':
+                      sans.append([str(x.native) for x in ext['extn_value'].parsed])
+              rows.append({'label':label,'issued':True,'der_sha256':hashlib.sha256(b).hexdigest(),'san_count':len(sans),'ordered_sans':sans,'subject':cert.subject.human_friendly,'issuer':cert.issuer.human_friendly})
+              (root/(label+'.der')).write_bytes(b)
+          (root/'der-audit.json').write_text(json.dumps(rows,indent=2,sort_keys=True))
+          print(json.dumps(rows,sort_keys=True))
+          if not rows[0]['issued']: raise SystemExit('Allowed single-SAN control did not issue; issuer setup inconclusive')
+          '@ | Set-Content -Encoding utf8 audit.py
+          python audit.py
+      - name: Remove disposable CA configuration
+        if: always()
+        continue-on-error: true
+        shell: powershell
+        run: |
+          if(Get-Command Uninstall-AdcsCertificationAuthority -ErrorAction SilentlyContinue){
+            Uninstall-AdcsCertificationAuthority -Force -ErrorAction Continue | Out-Null
+          }
+          if(Get-WindowsFeature ADCS-Cert-Authority -ErrorAction SilentlyContinue){
+            Uninstall-WindowsFeature ADCS-Cert-Authority | Out-Null
+          }
+          Write-Host 'Disposable ADCS runner cleanup attempted; runner itself is ephemeral.'
+      - name: Upload public certificates and sanitized diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g09-l012-adcsissuer-v1
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
