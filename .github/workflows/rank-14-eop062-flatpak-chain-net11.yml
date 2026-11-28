@@ -1,0 +1,60 @@
+name: rank-14-eop062-flatpak-chain-net11
+on:
+  push:
+    branches: [rank-14-eop062-pa30-20261128]
+    paths:
+      - 'eop062-flatpak-actor.py'
+      - 'eop062-flatpak-net11.py'
+      - '.github/workflows/rank-14-eop062-flatpak-chain-net11.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flatpak_compiler_chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rank-14-eop062-pa30-20261128
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - name: Install real minimal Flatpak actor
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 11.0.100
+          test "$(sha256sum eop062-flatpak-actor.py | cut -d ' ' -f 1)" = 8dc666ec3674391f23c338445b913cc03420a1a8df4b44ed3cc0932b20f0cde9
+          test "$(sha256sum eop062-flatpak-net11.py | cut -d ' ' -f 1)" = 84cd9cedbd4e6c97893db1ce08b527f82441b4a0e88719cd6d5e225dedcf8766
+          python3 -m py_compile eop062-flatpak-actor.py eop062-flatpak-net11.py
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak dbus-user-session
+          dbus-run-session -- bash -euo pipefail <<'SESSION'
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Platform//25.08
+          flatpak --user install -y --noninteractive --no-related flathub org.freedesktop.Sdk//25.08
+          for kind in Shared Private; do
+            app="org.example.Eop062$kind"
+            build="/tmp/eop062-flatpak-build-$kind"
+            repo="/tmp/eop062-flatpak-repo-$kind"
+            flatpak build-init "$build" "$app" org.freedesktop.Sdk org.freedesktop.Platform 25.08
+            install -Dm755 eop062-flatpak-actor.py "$build/files/bin/eop062-flatpak-actor"
+            if [ "$kind" = Shared ]; then
+              flatpak build-finish "$build" --command=eop062-flatpak-actor --filesystem=/tmp --share=network
+            else
+              flatpak build-finish "$build" --command=eop062-flatpak-actor --share=network
+            fi
+            flatpak build-export "$repo" "$build"
+            flatpak --user install -y --noninteractive "$repo" "$app"
+            printf 'PERMISSIONS_%s\n' "$kind"
+            flatpak --user info --show-permissions "$app"
+          done
+          export GITHUB_WORKSPACE="$PWD"
+          for mode in completed malformed completed; do
+            printf 'FLATPAK_CASE_BEGIN=%s\n' "$mode"
+            EOP062_MODE="$mode" timeout 180s python3 eop062-flatpak-net11.py
+          done
+          printf 'FLATPAK_CHAIN=PASS\n'
+          SESSION
