@@ -1,0 +1,35 @@
+name: rank-14-eop062-flatpak-v3-zip-replay
+on:
+  push:
+    branches: [rank-14-eop062-pa30-20261128]
+    paths:
+      - 'MSRC_EOP02-EOP-062_Flatpak_v3.zip'
+      - '.github/workflows/rank-14-eop062-flatpak-v3-zip-replay.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact_flatpak_zip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rank-14-eop062-pa30-20261128
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - name: Hash check and clean-extract exact ZIP, then run documented command
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 11.0.100
+          test "$(sha256sum MSRC_EOP02-EOP-062_Flatpak_v3.zip | cut -d ' ' -f 1)" = 7bfb00aaf762e0307a2d90ce9b4a464284bb054e5a666a6aaa69297a0acfd088
+          unzip -t MSRC_EOP02-EOP-062_Flatpak_v3.zip
+          clean="$(mktemp -d "$GITHUB_WORKSPACE/.eop062-flatpak-clean.XXXXXX")"
+          unzip -q MSRC_EOP02-EOP-062_Flatpak_v3.zip -d "$clean"
+          cd "$clean"
+          test -x ./run.sh
+          ./run.sh
+          printf 'EXACT_FLATPAK_ZIP_REPLAY=PASS\n'
