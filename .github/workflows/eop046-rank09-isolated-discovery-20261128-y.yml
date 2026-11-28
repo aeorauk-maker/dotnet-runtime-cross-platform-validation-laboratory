@@ -1,0 +1,246 @@
+name: EOP046 isolated untargeted peer prerequisites
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - eop046-rank09-isolated-discovery-20261128-y
+
+permissions:
+  contents: read
+
+jobs:
+  maui-template-watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [valid, peer, prestart]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Materialize isolated inert lab
+        shell: bash
+        run: |
+          cat <<'EOP046_MAUI_LAB_BASE64' | base64 --decode | tar -xz -C .
+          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
+          AA==
+          EOP046_MAUI_LAB_BASE64
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.100'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned MAUI Android workload and SDK image
+        shell: bash
+        run: |
+          test "$(dotnet --version)" = 11.0.100
+          sudo -H env -u XDG_RUNTIME_DIR ANDROID_HOME="$ANDROID_HOME" DOTNET_CLI_HOME="$RUNNER_TEMP/eop046-root-dotnet" "$(command -v dotnet)" workload install maui-android --version 11.0.100.1
+          dotnet workload list
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --install 'system-images;android-35;google_apis;x86_64' 'platforms;android-37.0' 'build-tools;37.0.0' 'platform-tools'
+          set -o pipefail
+          test -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Generate official MAUI app and build both app identities
+        shell: bash
+        working-directory: labs/eop046
+        run: |
+          python3 prepare_maui.py
+          dotnet build MauiWatch046/MauiWatch046.csproj -f net11.0-android -c Debug --nologo
+          dotnet build peer/peer046.csproj -c Release --nologo -p:AndroidPackageFormat=apk -p:DebugSymbols=false -p:AndroidEnableFastDeployment=false
+          AVD_HOME="$RUNNER_TEMP/eop046-maui-avds"
+          mkdir -p "$AVD_HOME"
+          echo "ANDROID_AVD_HOME=$AVD_HOME" >> "$GITHUB_ENV"
+          echo no | ANDROID_AVD_HOME="$AVD_HOME" "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n eop046_maui_android35 -k 'system-images;android-35;google_apis;x86_64' -p "$AVD_HOME/eop046_maui_android35.avd" --force
+          test -f "$AVD_HOME/eop046_maui_android35.ini"
+      - name: Boot owned Android 35 emulator
+        shell: bash
+        run: |
+          test -e /dev/kvm
+          test -f "$ANDROID_AVD_HOME/eop046_maui_android35.ini"
+          sudo chown "$USER" /dev/kvm
+          nohup "$ANDROID_HOME/emulator/emulator" -avd eop046_maui_android35 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/eop046-maui-emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device
+          for attempt in $(seq 1 150); do
+            if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && adb -s emulator-5554 shell cmd package list packages -3 >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Test genuine MAUI watch with separate Android app UID
+        shell: bash
+        env:
+          EOP046_MODE: ${{ matrix.case }}
+        run: |
+          mapfile -t peer_apks < <(find labs/eop046/peer/bin/Release/net11.0-android -maxdepth 4 -type f -name "*-Signed.apk" -print)
+          if [ "${#peer_apks[@]}" -eq 0 ]; then
+            mapfile -t peer_apks < <(find labs/eop046/peer/bin/Release/net11.0-android -maxdepth 4 -type f -name "*.apk" -print)
+          fi
+          test "${#peer_apks[@]}" -eq 1
+          if "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "${peer_apks[0]}" | grep -q "^application-debuggable"; then
+            echo "Peer APK unexpectedly debuggable" >&2
+            exit 1
+          fi
+          adb -s emulator-5554 install -r "${peer_apks[0]}"
+          python3 labs/eop046/check_android_crossapp_full_delta.py
+      - name: Preserve redacted evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop046-isolated-${{ matrix.case }}-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            labs/eop046/template-metadata.json
+            labs/eop046/crossapp-*.json
+            ${{ runner.temp }}/eop046-maui-emulator.log
