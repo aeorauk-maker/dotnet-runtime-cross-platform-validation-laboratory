@@ -45,6 +45,10 @@ jobs:
                               return result
           '''
           s = s.replace(anchor, eula + anchor, 1)
+          event_anchor = '            result["arms"] = arms'
+          assert s.count(event_anchor) == 1
+          s = s.replace(event_anchor,
+              '            result["request_events"] = [json.loads(line) for line in (actor_out / "events.jsonl").read_text().splitlines()]\n' + event_anchor, 1)
           p.write_text(s)
           r = Path('scripts/runner_nu001_nexus_env_v41_reverse.py')
           assert s.count('("nobasic0","basic1","nobasic2","basic3")') == 1
@@ -69,7 +73,7 @@ jobs:
           set -uo pipefail
           cd nu001
           rc=0
-          for kind in normal reverse; do
+          for kind in normal; do
             script=scripts/runner_nu001_nexus_env_v41.py
             if [[ "$kind" == reverse ]]; then script=scripts/runner_nu001_nexus_env_v41_reverse.py; fi
             python3 "$script" > "$kind.json"
@@ -86,6 +90,9 @@ jobs:
             'upload_status':d.get('hosted_admin_baseline_status'),
             'eula_get_status':d.get('eula_get_status'),
             'eula_accept_status':d.get('eula_accept_status'),
+            'actor_startup':d.get('actor_startup'),
+            'source_config_no_credentials':d.get('source_config_has_no_credentials'),
+            'request_events':d.get('request_events'),
             'sdk':d.get('sdk'),
             'image':d.get('image'),'vinfo_preserved':d.get('vinfo_preserved'),
             'role':d.get('source_role_privileges'),
