@@ -3,7 +3,7 @@ on:
   push:
     branches: [rank-14-eop062-pa30-20261128]
     paths:
-      - 'MSRC_EOP02-EOP-062_Flatpak_v1.zip'
+      - 'MSRC_EOP02-EOP-062_Flatpak_v2.zip'
       - '.github/workflows/rank-14-eop062-flatpak-zip-replay.yml'
   workflow_dispatch:
 permissions:
@@ -25,10 +25,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(dotnet --version)" = 11.0.100
-          test "$(sha256sum MSRC_EOP02-EOP-062_Flatpak_v1.zip | cut -d ' ' -f 1)" = 2ad22aac21a972ca355f92739060df9243fc4d3376b422481c7c3899f08f85eb
-          unzip -t MSRC_EOP02-EOP-062_Flatpak_v1.zip
-          clean="$(mktemp -d)"
-          unzip -q MSRC_EOP02-EOP-062_Flatpak_v1.zip -d "$clean"
+          test "$(sha256sum MSRC_EOP02-EOP-062_Flatpak_v2.zip | cut -d ' ' -f 1)" = 5c74a22738481e06910544b581a04ea6900c092e2a1b96b144cfaf2002f7d885
+          unzip -t MSRC_EOP02-EOP-062_Flatpak_v2.zip
+          clean="$(mktemp -d "$GITHUB_WORKSPACE/.eop062-flatpak-clean.XXXXXX")"
+          unzip -q MSRC_EOP02-EOP-062_Flatpak_v2.zip -d "$clean"
           cd "$clean"
           test -x ./run.sh
           ./run.sh
