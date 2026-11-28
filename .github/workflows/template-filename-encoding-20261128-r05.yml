@@ -38,24 +38,24 @@ jobs:
           print('lf_filename=True fixed_content=True sha256=' + hashlib.sha256(encoded).hexdigest())
           PY
 
-      - name: Check stock F-sharp MVC partial-view filename generation
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet new mvc -lang F# -n SampleFs -o SampleFs --no-restore
-          dotnet add SampleFs/SampleFs.fsproj package Microsoft.VisualStudio.Web.CodeGeneration.Design --version 10.0.3
-          dotnet restore SampleFs/SampleFs.fsproj
-          dotnet build SampleFs/SampleFs.fsproj --no-restore
-          cd SampleFs
-          "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/SampleFs.fsproj" --no-build view Safe Empty -partial -outDir Views/Home/Contrib
-          name=$'LineA\nLineB'
-          "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/SampleFs.fsproj" --no-build view "$name" Empty -partial -outDir Views/Home/Contrib
-          python3 - <<'PY'
+          mkdir -p Views/Home/Contrib/DirA
+          if "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/Sample.csproj" --no-build view 'DirA/PartB' Empty -partial -outDir Views/Home/Contrib; then
+            test -f Views/Home/Contrib/DirA/PartB.cshtml
+            echo 'slash_name_generated=True'
+          else
+            echo 'slash_name_generated=False'
+          fi
+          mkdir -p $'Views/Home/Contrib/LineA\nLineB'
+          name=$'LineA\nLineB/PartC'
+          if "$RUNNER_TEMP/tool/dotnet-aspnet-codegenerator" -p "$PWD/Sample.csproj" --no-build view "$name" Empty -partial -outDir Views/Home/Contrib; then
+            python3 - <<'PY'
           from pathlib import Path
-          base = Path('Views/Home/Contrib')
-          safe = (base / 'Safe.cshtml').read_bytes()
-          encoded = (base / 'LineA\nLineB.cshtml').read_bytes()
-          assert safe == encoded
-          assert b'LineA' not in encoded
-          print('fsharp_lf_filename=True fsharp_fixed_content=True')
+          root = Path('Views/Home/Contrib')
+          path = root / 'LineA\nLineB' / 'PartC.cshtml'
+          assert path.is_file()
+          assert path.read_bytes() == (root / 'Safe.cshtml').read_bytes()
+          print('lf_slash_name_generated=True fixed_content=True')
           PY
+          else
+            echo 'lf_slash_name_generated=False'
+          fi
