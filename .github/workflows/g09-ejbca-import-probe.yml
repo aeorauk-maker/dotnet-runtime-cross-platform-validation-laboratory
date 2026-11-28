@@ -108,6 +108,9 @@ jobs:
           for rule in \
             /ca/G09Constrained/ \
             /ca_functionality/create_certificate/ \
+            /ca_functionality/use_username/ \
+            /ra_functionality/create_end_entity/ \
+            /endentityprofilesrules/EMPTY/ \
             /endentityprofilesrules/EMPTY/create_end_entity/ \
             /endentityprofilesrules/EMPTY/view_end_entity/ \
             /endentityprofilesrules/EMPTY/edit_end_entity/; do
@@ -122,4 +125,23 @@ jobs:
           run_probe ACTOR_ALLOWED_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09allowed --password "$ACTOR_PASS" --dn 'CN=allowed.test' --altname 'dNSName=allowed.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
           run_probe ACTOR_FORBIDDEN_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09badSan --password "$ACTOR_PASS" --dn 'CN=allowed.test' --altname 'dNSName=forbidden.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
           docker exec g09-ejbca-rank10 "$CLI" ra setclearpwd --help 2>&1 | grep -Ei 'username|password|clear|clipassword|usage' | head -30 || true
+          docker exec -u 0 g09-ejbca-rank10 sh -c 'mkdir -p /tmp/g09-p12 && chown 10001:0 /tmp/g09-p12 && chmod 700 /tmp/g09-p12'
+          for username in g09forbidden g09allowed g09badSan; do
+            run_probe "CLEARPWD_${username}" docker exec g09-ejbca-rank10 "$CLI" ra setclearpwd --username "$username" --password "$ACTOR_PASS" -u g09actor --clipassword=file:/tmp/g09-actor.pass
+            run_probe "BATCH_${username}" docker exec g09-ejbca-rank10 "$CLI" batch --username "$username" -dir /tmp/g09-p12 -u g09actor --clipassword=file:/tmp/g09-actor.pass
+            if docker exec g09-ejbca-rank10 test -f "/tmp/g09-p12/${username}.p12"; then
+              echo "G09_${username}_P12=1"
+              docker cp "g09-ejbca-rank10:/tmp/g09-p12/${username}.p12" "${username}.p12"
+              if openssl pkcs12 -in "${username}.p12" -clcerts -nokeys -passin "pass:$ACTOR_PASS" -out "${username}.crt" >/dev/null 2>&1; then
+                echo "G09_${username}_CERT_EXTRACT=1"
+                openssl x509 -in "${username}.crt" -noout -fingerprint -sha256 -subject -issuer
+                openssl x509 -in "${username}.crt" -noout -text | grep -A3 -E 'X509v3 Subject Alternative Name|X509v3 Extended Key Usage' || true
+                openssl verify -CAfile root.crt -untrusted issuer.crt "${username}.crt" || true
+              else
+                echo "G09_${username}_CERT_EXTRACT=0"
+              fi
+            else
+              echo "G09_${username}_P12=0"
+            fi
+          done
           echo G09_ACTOR_SETUP_END=1
