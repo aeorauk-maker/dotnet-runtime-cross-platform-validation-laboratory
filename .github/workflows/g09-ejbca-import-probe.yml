@@ -84,3 +84,42 @@ jobs:
           for spec in 'roles addrolemember' 'roles changerule' 'ra addendentity' 'batch'; do
             docker exec g09-ejbca-rank10 /opt/keyfactor/ejbca/bin/ejbca.sh $spec --help 2>&1 | grep -Ei 'match|with|rule|state|role|username|password|certificate|profile|token|directory|caname' | head -65 || true
           done
+          CLI=/opt/keyfactor/ejbca/bin/ejbca.sh
+          echo G09_ACTOR_SETUP_BEGIN=1
+          ACTOR_PASS=$(openssl rand -hex 20)
+          echo "::add-mask::$ACTOR_PASS"
+          printf '%s\n' "$ACTOR_PASS" >actor.pass
+          docker cp actor.pass g09-ejbca-rank10:/tmp/g09-actor.pass
+          docker exec -u 0 g09-ejbca-rank10 sh -c 'chown 10001:0 /tmp/g09-actor.pass && chmod 600 /tmp/g09-actor.pass'
+          docker exec g09-ejbca-rank10 sh -c 'test -r /tmp/g09-actor.pass && echo G09_ACTOR_PASS_READABLE=1'
+          run_probe() {
+            local label="$1"
+            shift
+            local rc=0
+            "$@" >"$label.log" 2>&1 || rc=$?
+            echo "G09_${label}_STATUS=$rc"
+            grep -Ei 'not authorized|authorized|error|fail|success|added|created|name constraints|profile|cannot|not found|certificate|available|must' "$label.log" | tail -12 || true
+            return 0
+          }
+          run_probe ACTOR_EE docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09actor --password "$ACTOR_PASS" --dn 'CN=G09 Actor' --caname ManagementCA --type 1 --token USERGENERATED --certprofile ENDUSER --eeprofile EMPTY
+          run_probe ADD_ROLE docker exec g09-ejbca-rank10 "$CLI" roles addrole --role G09Requester
+          echo G09_CA_RULES_BEGIN=1
+          docker exec g09-ejbca-rank10 "$CLI" roles changerule --help 2>&1 | grep -E '/ca/|/endentityprofilesrules/EMPTY/|/ca_functionality/create_certificate/' | head -70 || true
+          for rule in \
+            /ca/G09Constrained/ \
+            /ca_functionality/create_certificate/ \
+            /endentityprofilesrules/EMPTY/create_end_entity/ \
+            /endentityprofilesrules/EMPTY/view_end_entity/ \
+            /endentityprofilesrules/EMPTY/edit_end_entity/; do
+            safe_rule=$(printf %s "$rule" | tr -c 'A-Za-z0-9' '_')
+            run_probe "RULE_${safe_rule}" docker exec g09-ejbca-rank10 "$CLI" roles changerule --name G09Requester --rule "$rule" --state ACCEPT
+          done
+          run_probe ADD_MEMBER docker exec g09-ejbca-rank10 "$CLI" roles addrolemember --role G09Requester --caname '' --with CliAuthenticationToken:USERNAME --value g09actor
+          run_probe ACTOR_AUTH docker exec g09-ejbca-rank10 "$CLI" ca info --caname G09Constrained -u g09actor --clipassword=file:/tmp/g09-actor.pass
+          run_probe ACTOR_OTHER_CA docker exec g09-ejbca-rank10 "$CLI" ca info --caname ManagementCA -u g09actor --clipassword=file:/tmp/g09-actor.pass
+          run_probe ACTOR_ROLE_EDIT docker exec g09-ejbca-rank10 "$CLI" roles changerule --name G09Requester --rule /ca_functionality/edit_certificate_profiles/ --state UNUSED -u g09actor --clipassword=file:/tmp/g09-actor.pass
+          run_probe ACTOR_FORBIDDEN_NO_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09forbidden --password "$ACTOR_PASS" --dn 'CN=forbidden.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
+          run_probe ACTOR_ALLOWED_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09allowed --password "$ACTOR_PASS" --dn 'CN=allowed.test' --altname 'dNSName=allowed.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
+          run_probe ACTOR_FORBIDDEN_SAN docker exec g09-ejbca-rank10 "$CLI" ra addendentity --username g09badSan --password "$ACTOR_PASS" --dn 'CN=allowed.test' --altname 'dNSName=forbidden.test' --caname G09Constrained --type 1 --token P12 --certprofile SERVER --eeprofile EMPTY -u g09actor --clipassword=file:/tmp/g09-actor.pass
+          docker exec g09-ejbca-rank10 "$CLI" ra setclearpwd --help 2>&1 | grep -Ei 'username|password|clear|clipassword|usage' | head -30 || true
+          echo G09_ACTOR_SETUP_END=1
