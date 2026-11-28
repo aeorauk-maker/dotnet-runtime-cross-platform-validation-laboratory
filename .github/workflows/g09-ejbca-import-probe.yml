@@ -70,6 +70,8 @@ jobs:
           echo "::add-mask::$P12_PASS"
           openssl pkcs12 -export -inkey issuer.key -in issuer.crt -certfile root.crt -out issuer.p12 -passout "pass:$P12_PASS"
           docker cp issuer.p12 g09-ejbca-rank10:/tmp/g09-issuer.p12
+          docker exec -u 0 g09-ejbca-rank10 sh -c 'chown 10001:0 /tmp/g09-issuer.p12 && chmod 600 /tmp/g09-issuer.p12'
+          docker exec g09-ejbca-rank10 sh -c 'test -r /tmp/g09-issuer.p12 && echo G09_P12_READABLE=1'
           set +e
           docker exec g09-ejbca-rank10 /opt/keyfactor/ejbca/bin/ejbca.sh ca importca --caname G09Constrained --p12 /tmp/g09-issuer.p12 -kspassword "$P12_PASS" --autoactivate true >import.log 2>&1
           IMPORT_STATUS=$?
