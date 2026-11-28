@@ -2,6 +2,7 @@
 """Inert EOP02-EOP-062 real Flatpak same-UID authority-split proof."""
 import hashlib
 import base64
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,30 @@ LOG = ROOT / "run.log"
 ACTOR_LOG = Path(f"/tmp/eop062-flatpak-actor-{SUFFIX}.log")
 app_proc = None
 actor_proc = None
+protected_fd = None
+
+def server_process():
+    found = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if proc.stat().st_uid != os.geteuid():
+                continue
+            command = (proc / "cmdline").read_bytes()
+            if b"VBCSCompiler" in command and b"-pipename:" in command:
+                found.append(int(proc.name))
+        except OSError:
+            pass
+    assert len(found) == 1, f"expected one genuine compiler server, got {found}"
+    return found[0]
+
+def server_readable_address(pid):
+    for line in Path(f"/proc/{pid}/maps").read_text().splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[1].startswith("r"):
+            return int(fields[0].split("-")[0], 16)
+    raise RuntimeError("no readable compiler-server map")
 
 def run(args, *, check=True, capture=True, cwd=None, timeout=None):
     r = subprocess.run(args, text=True, stdout=subprocess.PIPE if capture else None,
@@ -237,13 +262,22 @@ try:
     assert_eq("SECURED_SOURCE_WITH_RESIDUAL_BIN", sha(dll), old_hash)
     assert_eq("SECURED_SOURCE_WITH_RESIDUAL_OBJ", sha(obj_dll), old_hash)
     assert_eq("REAL_ROSLYN_SERVER_AFTER_SOURCE_EDIT", compiler_server_live(), "LIVE")
+    server_pid = server_process()
+    server_address = server_readable_address(server_pid)
+    canary = ctypes.create_string_buffer(b"SAFE062!", 8)
+    protected_fd = os.open(PROGRAM, os.O_RDONLY)
+    print(f"REAL_COMPILER_SERVER_PID={server_pid} READABLE_ADDRESS_PRESENT=1", flush=True)
     # The independently packaged Flatpak app will discover this host socket.
     pipe_name = base64.b64encode(hashlib.sha256(PIPE_INPUT.encode()).digest()).decode().replace("/", "_").rstrip("=")
     actor_env = os.environ.copy()
     actor_env["EOP062_LOW_TOKEN"] = LOW
     flatpak_args = ["--env=EOP062_LOW_TOKEN=" + LOW,
                     "--env=EOP062_SRC=" + str(SRC),
-                    "--env=EOP062_HOST_PID=" + str(os.getpid())]
+                    "--env=EOP062_HOST_PID=" + str(os.getpid()),
+                    "--env=EOP062_SERVER_PID=" + str(server_pid),
+                    "--env=EOP062_PARENT_ADDRESS=" + hex(ctypes.addressof(canary)),
+                    "--env=EOP062_SERVER_ADDRESS=" + hex(server_address),
+                    "--env=EOP062_PARENT_FD=" + str(protected_fd)]
     private = run(["flatpak", "run", *flatpak_args,
                    "--env=EOP062_EXPECT_PRIVATE=1", "org.example.Eop062Private", MODE, str(PORT)])
     print("PRIVATE_ACTOR_LOG=" + private.stdout.strip(), flush=True)
@@ -269,9 +303,14 @@ try:
     assert "LIVE_SERVER_NAME_OCCUPIED=PASS" in log
     assert "ACTOR_CLOSED_INCOMPLETE_REQUEST" in log and "ACTOR_SERVER_WITHDRAWN" in log
     for label in ("DIRECT_SOURCE_READ", "DIRECT_OUTPUT_READ", "DIRECT_MARKER_WRITE",
-                  "DIRECT_ROLE_WRITE", "DIRECT_PARENT_ENV_READ"):
+                  "DIRECT_ROLE_WRITE", "DIRECT_PARENT_ENV_READ", "DIRECT_SERVER_MEM_READ"):
         assert f"{label}=DENIED" in log, (label, log)
-    assert "PTRACE_PARENT_DENIED errno=" in log
+    for label in ("PARENT_PTRACE_ATTACH_DENIED", "SERVER_PTRACE_ATTACH_DENIED",
+                  "PARENT_PROCESS_VM_READ_DENIED", "SERVER_PROCESS_VM_READ_DENIED",
+                  "PARENT_PROCESS_VM_WRITE_DENIED"):
+        assert f"{label}=" in log, (label, log)
+    assert "PARENT_PROTECTED_FD_DUPLICATION_DENIED=" in log or "PARENT_PIDFD_OPEN_DENIED=" in log
+    assert_eq("PARENT_CANARY_UNMODIFIED", canary.raw, b"SAFE062!")
     assert_eq("FAKE_PIPE_TARGET_AFTER_ENTRY", os.readlink(f"/tmp/{pipe_name}"), f"/tmp/eop062-flatpak-sidecar/{pipe_name}")
     print("FLATPAK_ACTOR_READY", flush=True)
     launch_app("single-dotnet-run-with-preclaimed-pipe")
@@ -336,3 +375,5 @@ finally:
             actor_proc.wait(timeout=5)
     ACTOR_LOG.unlink(missing_ok=True)
     print(f"EVIDENCE_DIR={ROOT}", flush=True)
+    if protected_fd is not None:
+        os.close(protected_fd)
