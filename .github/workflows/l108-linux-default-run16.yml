@@ -1,10 +1,10 @@
-name: Owned L108 scheduled job-token release run14
+name: Owned L108 Linux default signing run16
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - pa30-rank23-l108-job-release-run14-20261128
+      - pa30-rank23-l108-linux-default-run16-20261128
 
 permissions:
   contents: read
@@ -1498,7 +1498,7 @@ jobs:
                   "export PATH=\"/usr/share/dotnet:$PATH\"\n"
                   "export DOTNET_CLI_HOME=\"$CI_PROJECT_DIR/.owned-cli\"\n"
                   "export NUGET_PACKAGES=\"$CI_PROJECT_DIR/.owned-packages\"\n"
-                  "export DOTNET_NUGET_SIGNATURE_VERIFICATION=true\n"
+                  "test -z \"${DOTNET_NUGET_SIGNATURE_VERIFICATION+x}\" || exit 17\n"
                   "dotnet --version\n"
                   "dotnet tool exec " + scheduled_id +
                   " --configfile NuGet.Config --no-http-cache --verbosity minimal\n"
@@ -1753,7 +1753,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: owned-l108-job-release-run14-result
+          name: owned-l108-linux-default-run16-result
           path: l108-result.json
           if-no-files-found: ignore
 
