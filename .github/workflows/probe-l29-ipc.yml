@@ -16,41 +16,37 @@ jobs:
           sudo -n useradd -m -s /bin/bash attacker 2>/dev/null || true
           umask
           true
-      - name: Root multi-proc build with node reuse
+      - name: Root multi-proc build (no XDG_RUNTIME_DIR, shared tmp fallback)
         shell: bash
         run: |
           set +e
           sudo -n -H mkdir -p /root/ipcwork
-          timeout -k 5 240 sudo -n -H sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 MSBUILDUSESERVER=1; cd /root/ipcwork && dotnet new console -n A --force >/dev/null 2>&1; dotnet new console -n B --force >/dev/null 2>&1; dotnet msbuild A/A.csproj B/B.csproj -m:2 -nodeReuse:true -v:m >/tmp/root-build.log 2>&1; echo BUILD_RC=$?'
+          timeout -k 5 240 sudo -n -H env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 MSBUILDUSESERVER=1; cd /root/ipcwork && dotnet new console -n A --force >/dev/null 2>&1; dotnet new console -n B --force >/dev/null 2>&1; dotnet msbuild A/A.csproj B/B.csproj -m:2 -nodeReuse:true -v:m >/tmp/root-build.log 2>&1; echo BUILD_RC=$?'
           echo '--- /tmp MSBuild paths (root view) ---'
           sudo -n find /tmp -maxdepth 1 -name 'MSBuild*' -printf '%M|%u|%g|%s|%p\n' 2>/dev/null || true
-          echo '--- unix sockets in /tmp owned by root ---'
+          echo '--- /tmp .dotnet tree modes ---'
+          sudo -n find /tmp/.dotnet -maxdepth 4 -printf '%M|%u|%g|%s|%p\n' 2>/dev/null | head -40 || true
+          echo '--- unix sockets in /tmp ---'
           sudo -n find /tmp -maxdepth 1 -type s -printf '%M|%u|%g|%p\n' 2>/dev/null | head -30 || true
-          echo '--- ss unix listening (all, root) ---'
+          echo '--- ss unix listening (msbuild) ---'
           sudo -n ss -xlp 2>/dev/null | grep -i 'msbuild' | head -20 || true
+          echo '--- MSBuild server state (root, clean env) ---'
+          sudo -n -H env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1; dotnet build-server shutdown 2>&1 | head -5; echo SHUTDOWN_ROOT_RC=$?'
           echo '--- dotnet/MSBuild processes ---'
           ps -eo pid,user,args 2>/dev/null | grep -Ei 'MSBuild|dotnet' | grep -v grep | head -20 || true
           echo '--- build log tail ---'
-          sudo -n tail -8 /tmp/root-build.log 2>/dev/null || true
+          sudo -n tail -10 /tmp/root-build.log 2>/dev/null || true
           true
-      - name: Attacker probes sockets and build-server shutdown
+      - name: Attacker probes (clean env)
         shell: bash
         run: |
           set +e
           echo '--- attacker ls /tmp/MSBuild* ---'
-          sudo -n -u attacker sh -c 'ls -la /tmp/MSBuild* 2>&1' || true
+          sudo -n -u attacker env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS sh -c 'ls -la /tmp/MSBuild* 2>&1; ls -la /tmp/.dotnet 2>&1' || true
           echo '--- attacker connect attempts ---'
-          sudo -n -u attacker python3 /tmp/apex-l29.py 2>&1 || true
-          echo '--- attacker dotnet build-server shutdown (full output) ---'
-          sudo -n -u attacker -H sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; timeout -k 3 30 dotnet build-server shutdown 2>&1; echo SHUTDOWN_RC=$?' || true
-          echo '--- root server node processes after attacker shutdown ---'
-          ps -eo pid,user,args 2>/dev/null | grep -Ei 'MSBuild' | grep -v grep | head -10 || true
-          true
-      - name: Root view of surviving sockets after probes
-        shell: bash
-        run: |
-          set +e
-          sudo -n find /tmp -maxdepth 1 -name 'MSBuild*' -printf '%M|%u|%g|%s|%p\n' 2>/dev/null || true
-          sudo -n ss -xlp 2>/dev/null | grep -i msbuild | head -20 || true
+          sudo -n -u attacker env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS python3 /tmp/apex-l29.py 2>&1 || true
+          echo '--- attacker dotnet build-server shutdown (clean env) ---'
+          sudo -n -u attacker -H env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; timeout -k 3 30 dotnet build-server shutdown 2>&1; echo SHUTDOWN_RC=$?' || true
+          echo '--- root nodes after attacker shutdown ---'
           ps -eo pid,user,args 2>/dev/null | grep -Ei 'MSBuild' | grep -v grep | head -10 || true
           true
