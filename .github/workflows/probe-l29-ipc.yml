@@ -12,6 +12,7 @@ jobs:
         shell: bash
         run: |
           set +e
+          install -m 0644 probe/l29_connect.py /tmp/apex-l29.py
           sudo -n useradd -m -s /bin/bash attacker 2>/dev/null || true
           umask
           dotnet --version
@@ -22,12 +23,12 @@ jobs:
           set +e
           sudo -n -H mkdir -p /root/ipcwork
           timeout -k 5 180 sudo -n -H sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 MSBUILDUSESERVER=1; cd /root/ipcwork && dotnet new sln -n S --force >/dev/null 2>&1; dotnet new console -n A --force >/dev/null 2>&1; dotnet new console -n B --force >/dev/null 2>&1; dotnet sln S.sln add A/A.csproj B/B.csproj >/dev/null 2>&1; dotnet build S.sln -m:2 -nodeReuse:true >/tmp/root-build.log 2>&1; echo BUILD_RC=$?'
-          echo '--- /tmp MSBuild sockets (root view) ---'
+          echo '--- /tmp MSBuild paths (root view) ---'
           sudo -n find /tmp -maxdepth 1 -name 'MSBuild*' -printf '%M|%u|%g|%s|%p\n' 2>/dev/null || true
-          echo '--- all unix sockets in /tmp (root) ---'
+          echo '--- unix sockets in /tmp (root) ---'
           sudo -n find /tmp -maxdepth 1 -type s -printf '%M|%u|%g|%p\n' 2>/dev/null | head -30 || true
           echo '--- ss unix listening ---'
-          sudo -n ss -xlp 2>/dev/null | grep -i msbuild | head -20 || true
+          sudo -n ss -xlp 2>/dev/null | grep -i 'msbuild\|MSBuild' | head -20 || true
           echo '--- dotnet/MSBuild processes ---'
           ps -eo pid,user,args 2>/dev/null | grep -Ei 'MSBuild|dotnet' | grep -v grep | head -20 || true
           echo '--- build log tail ---'
@@ -40,25 +41,7 @@ jobs:
           echo '--- attacker ls /tmp/MSBuild* ---'
           sudo -n -u attacker sh -c 'ls -la /tmp/MSBuild* 2>&1' || true
           echo '--- attacker connect attempts ---'
-          sudo -n -u attacker python3 - <<'PY' || true
-import glob, socket
-for path in sorted(glob.glob('/tmp/MSBuild*')):
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(2)
-    try:
-        s.connect(path)
-        print("CONNECT_OK", path)
-        try:
-            s.sendall(b'\x00\x01PROBE')
-            data = s.recv(64)
-            print("RECV", path, data[:32])
-        except Exception as e:
-            print("IO_FAIL", path, type(e).__name__, str(e)[:80])
-    except Exception as e:
-        print("CONNECT_FAIL", path, type(e).__name__, str(e)[:80])
-    finally:
-        s.close()
-PY
+          sudo -n -u attacker python3 /tmp/apex-l29.py 2>&1 || true
           echo '--- attacker dotnet build-server shutdown (cross-user effect?) ---'
           sudo -n -u attacker -H sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; timeout -k 3 30 dotnet build-server shutdown 2>&1; echo SHUTDOWN_RC=$?' || true
           echo '--- root server node processes after attacker shutdown ---'
