@@ -27,29 +27,37 @@ jobs:
       - name: Build
         working-directory: poc/kg-font-probe
         run: dotnet build -c Release
-      - name: Free loopback SMB port
+      - name: Prepare loopback share
         shell: pwsh
         run: |
-          Stop-Service LanmanServer -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 2
+          New-Item -ItemType Directory -Force -Path C:\kgprobe | Out-Null
+          Copy-Item C:\Windows\Fonts\arial.ttf C:\kgprobe\arial.ttf -Force
+          if (-not (Get-SmbShare -Name kgprobe -ErrorAction SilentlyContinue)) {
+            New-SmbShare -Name kgprobe -Path C:\kgprobe -FullAccess "$env:USERNAME" | Out-Null
+          }
+          Get-SmbShare -Name kgprobe | Format-List
+          Write-Host "SMB_CONNECTIONS_BASELINE:"; Get-SmbConnection -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Host
       - name: Run cases
         shell: pwsh
         env:
           KG_XAML_FONT: ${{ secrets.KG_XAML_FONT }}
           KG_XAML_IMG: ${{ secrets.KG_XAML_IMG }}
           KG_XAML_GLYPHS: ${{ secrets.KG_XAML_GLYPHS }}
+          KG_FONT_DIRECT: ${{ secrets.KG_FONT_DIRECT }}
         run: |
           $exe = "poc/kg-font-probe/bin/Release/net11.0-windows/kg-font-probe.exe"
-          foreach ($c in @('img','glyphs','font','font-plain')) {
+          foreach ($c in @('img','glyphs','font','font-plain','direct-font')) {
             Write-Host "===== CASE $c ====="
-            if ($c -eq 'img')      { $env:KG_XAML = $env:KG_XAML_IMG;    $env:KG_RESTRICTIVE = "1" }
-            if ($c -eq 'glyphs')   { $env:KG_XAML = $env:KG_XAML_GLYPHS; $env:KG_RESTRICTIVE = "1" }
-            if ($c -eq 'font')     { $env:KG_XAML = $env:KG_XAML_FONT;   $env:KG_RESTRICTIVE = "1" }
-            if ($c -eq 'font-plain'){ $env:KG_XAML = $env:KG_XAML_FONT;  $env:KG_RESTRICTIVE = "0" }
+            $env:KG_MODE = "xaml"
+            if ($c -eq 'img')       { $env:KG_XAML = $env:KG_XAML_IMG;    $env:KG_RESTRICTIVE = "1" }
+            if ($c -eq 'glyphs')    { $env:KG_XAML = $env:KG_XAML_GLYPHS; $env:KG_RESTRICTIVE = "1" }
+            if ($c -eq 'font')      { $env:KG_XAML = $env:KG_XAML_FONT;   $env:KG_RESTRICTIVE = "1" }
+            if ($c -eq 'font-plain'){ $env:KG_XAML = $env:KG_XAML_FONT;   $env:KG_RESTRICTIVE = "0" }
+            if ($c -eq 'direct-font'){ $env:KG_MODE = "direct"; $env:KG_FONT = $env:KG_FONT_DIRECT }
             & $exe
             Start-Sleep -Seconds 2
+            Write-Host "SMB_CONNECTIONS_AFTER_$c`:"
+            Get-SmbConnection -ErrorAction SilentlyContinue | Where-Object { $_.ServerName -like '127.0.0.1*' -or $_.ServerName -like 'localhost*' } | Format-Table -AutoSize | Out-String | Write-Host
+            Write-Host "SMB_SESSIONS_AFTER_$c`:"
+            Get-SmbSession -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Host
           }
-      - name: Restore loopback SMB service
-        if: always()
-        shell: pwsh
-        run: Start-Service LanmanServer -ErrorAction SilentlyContinue
