@@ -1,0 +1,46 @@
+name: L35 dotnet test testhost channel recon
+on:
+  push:
+    branches:
+      - 'apex-l35-testhost*'
+
+jobs:
+  recon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        shell: bash
+        run: |
+          set +e
+          sudo -n useradd -m -s /bin/bash attacker 2>/dev/null || true
+          cp probe/l35_probe.py /tmp/l35_probe.py; chmod 755 /tmp/l35_probe.py
+          sudo -n -H mkdir -p /root/t35
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/t35 && dotnet new xunit -n T --force >/tmp/t35-new.log 2>&1; echo NEW_RC=$?'
+          sudo -n cp probe/l35_test.cs /root/t35/T/UnitTest1.cs
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/t35/T && timeout 180 dotnet build -v q >/tmp/t35-build.log 2>&1; echo BUILD_RC=$?'
+          true
+      - name: Root test run in background + recon
+        shell: bash
+        run: |
+          set +e
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/t35/T && timeout 90 dotnet test -v q >/tmp/t35-test.log 2>&1' &
+          ROOTJOB=$!
+          sleep 14
+          echo '--- ss -ltnp (root) ---'
+          sudo -n ss -ltnp > /tmp/l35-ss.txt 2>&1
+          sudo -n cat /tmp/l35-ss.txt | head -30
+          echo '--- processes (root) ---'
+          ps -eo pid,user,args 2>/dev/null | grep -Ei 'testhost|vstest|dotnet|T.dll' | grep -v grep | head -20
+          echo '--- /tmp sockets ---'
+          sudo -n find /tmp -maxdepth 2 -type s -printf '%M|%u|%g|%p\n' 2>/dev/null | head -20
+          echo '--- testhost/vstest cmdlines (root) ---'
+          sudo -n sh -c 'for p in $(ls /proc | grep -E "^[0-9]+$"); do c=$(tr "\0" " " < /proc/$p/cmdline 2>/dev/null); case "$c" in *testhost*|*vstest*|*T.dll*) echo "PID $p: $c";; esac; done' | head -10
+          echo '--- attacker probe ---'
+          sudo -n -u attacker env -u XDG_RUNTIME_DIR python3 /tmp/l35_probe.py 2>&1 || true
+          echo '--- attacker ss -ltn ---'
+          sudo -n -u attacker ss -ltn 2>/dev/null | head -20 || true
+          wait $ROOTJOB 2>/dev/null
+          echo '--- test log tail ---'
+          sudo -n tail -8 /tmp/t35-test.log 2>/dev/null || true
+          true
