@@ -1,0 +1,43 @@
+name: winauth clean replay
+
+on:
+  push:
+    branches: [ "lab-winauth-replay-*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Extract to a fresh directory and run
+        shell: powershell
+        run: |
+          $zip = Join-Path $env:GITHUB_WORKSPACE "lab\winauth-ops-clean.zip"
+          $dir = Join-Path $env:RUNNER_TEMP ("winauth-clean-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          Write-Host ("L4|CLEAN|zip=" + $zip + "|dir=" + $dir + "|sha256=" + (Get-FileHash -Path $zip -Algorithm SHA256).Hash)
+          Get-ChildItem -Path $dir | ForEach-Object { Write-Host ("L4|CLEAN|entry=" + $_.Name) }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir "run.ps1") -Suite full
+          exit $LASTEXITCODE
+  replay2022:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Extract to a fresh directory and run (compat)
+        shell: powershell
+        run: |
+          $zip = Join-Path $env:GITHUB_WORKSPACE "lab\winauth-ops-clean.zip"
+          $dir = Join-Path $env:RUNNER_TEMP ("winauth-clean-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          Write-Host ("L4|CLEAN|zip=" + $zip + "|dir=" + $dir + "|sha256=" + (Get-FileHash -Path $zip -Algorithm SHA256).Hash)
+          & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir "run.ps1") -Suite compat
+          exit $LASTEXITCODE
