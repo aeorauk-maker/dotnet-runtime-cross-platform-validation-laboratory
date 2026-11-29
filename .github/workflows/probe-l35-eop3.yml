@@ -41,6 +41,10 @@ jobs:
           echo '=== executionComplete.json files ==='
           sudo -n find / -maxdepth 6 -name 'executionComplete.json' -printf '%p %s bytes\n' 2>/dev/null | head -5
           for p in $(sudo -n find / -maxdepth 6 -name 'executionComplete.json' 2>/dev/null | head -2); do echo "--- $p"; sudo -n grep -ao 'InvokedDataCollectors[^]]*]' "$p" | head -2; done
+          echo '=== diag: run complete / collect / abort / errors ==='
+          sudo -n grep -aiE 'TestRunComplete|OnRunCompletion|CollectArtifacts|ArtifactProcessingManager|OnTestRunAbort|Exception|Error:|aborted' /tmp/l35e-diag.txt 2>/dev/null | head -30
+          echo '=== diag tail 30 ==='
+          sudo -n tail -30 /tmp/l35e-diag.txt 2>/dev/null
           echo '=== diag size + artifact lines ==='
           sudo -n ls -la /tmp/l35e-diag.txt 2>/dev/null
           sudo -n grep -aiE 'ArtifactProcessing|CollectArtifacts|executionComplete|PostProcess|DataCollectorAttachmentsProcessorsFactory|InvokedDataCollector' /tmp/l35e-diag.txt 2>/dev/null | head -20
