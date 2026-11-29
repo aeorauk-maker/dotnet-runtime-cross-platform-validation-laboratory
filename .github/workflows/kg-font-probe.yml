@@ -1,0 +1,52 @@
+name: inert font render probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes
+      - name: Runtime assembly hashes
+        shell: pwsh
+        run: |
+          $base = "C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App\11.0.0"
+          Get-ChildItem "$base\PresentationFramework.dll","$base\PresentationCore.dll","$base\WindowsBase.dll" |
+            ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+      - name: Build
+        working-directory: poc/kg-font-probe
+        run: dotnet build -c Release
+      - name: Free loopback SMB port
+        shell: pwsh
+        run: |
+          Stop-Service LanmanServer -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+      - name: Run cases
+        shell: pwsh
+        env:
+          KG_XAML_FONT: ${{ secrets.KG_XAML_FONT }}
+          KG_XAML_IMG: ${{ secrets.KG_XAML_IMG }}
+          KG_XAML_GLYPHS: ${{ secrets.KG_XAML_GLYPHS }}
+        run: |
+          $exe = "poc/kg-font-probe/bin/Release/net11.0-windows/kg-font-probe.exe"
+          foreach ($c in @('img','glyphs','font','font-plain')) {
+            Write-Host "===== CASE $c ====="
+            if ($c -eq 'img')      { $env:KG_XAML = $env:KG_XAML_IMG;    $env:KG_RESTRICTIVE = "1" }
+            if ($c -eq 'glyphs')   { $env:KG_XAML = $env:KG_XAML_GLYPHS; $env:KG_RESTRICTIVE = "1" }
+            if ($c -eq 'font')     { $env:KG_XAML = $env:KG_XAML_FONT;   $env:KG_RESTRICTIVE = "1" }
+            if ($c -eq 'font-plain'){ $env:KG_XAML = $env:KG_XAML_FONT;  $env:KG_RESTRICTIVE = "0" }
+            & $exe
+            Start-Sleep -Seconds 2
+          }
+      - name: Restore loopback SMB service
+        if: always()
+        shell: pwsh
+        run: Start-Service LanmanServer -ErrorAction SilentlyContinue
