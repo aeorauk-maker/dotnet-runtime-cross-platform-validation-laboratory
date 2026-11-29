@@ -31,6 +31,8 @@ jobs:
           set +e
           sudo -n env -u XDG_RUNTIME_DIR nohup python3 /tmp/l35_fake_eop.py 240 "$PWD/probe/l35evil/bin/Release/net11.0/Evil.TestAdapter.dll" >/tmp/l35-eop-stdout.txt 2>&1 &
           sleep 2
+          sudo -n mkdir -p /root/l35-artifacts
+          sudo -n chmod 700 /root/l35-artifacts
           echo '=== collect run (root, direct vstest.console) ==='
           timeout -k 5 180 sudo -n -H env -u XDG_RUNTIME_DIR VSTEST_ARTIFACTS_DIRECTORY=/root/l35-artifacts sh -c 'cd /root/t35e/T && dotnet /usr/share/dotnet/sdk/11.0.100/vstest.console.dll bin/Debug/net11.0/T.dll --artifactsProcessingMode-collect --testSessionCorrelationId:l35e2e >/tmp/l35-collect.log 2>&1; echo COLLECT_RC=$?'
           pkill -f l35_fake_eop.py 2>/dev/null
