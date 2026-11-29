@@ -83,6 +83,15 @@ cat > /etc/krb5.conf <<KEOF
 KEOF
 T "krb5.conf" cat /etc/krb5.conf
 
+SEC "2c. force AD services onto the IPv4 DC address (disposable lab; records sysctl state)"
+T "ipv6 bindv6only before" cat /proc/sys/net/ipv6/bindv6only
+sysctl -w net.ipv6.bindv6only=0 2>&1; echo "[sysctl rc=$?]"
+DCPREFIX=$(ip -o -4 addr show 2>/dev/null | grep -F " ${DCIP}/" | awk '{print $4}' | head -1)
+[ -n "${DCPREFIX:-}" ] || DCPREFIX="${DCIP}/24"
+awk -v ifs="	interfaces = 127.0.0.1/8 ${DCPREFIX}
+	bind interfaces only = yes" '/^\[global\]/{print; print ifs; next} {print}' /etc/samba/smb.conf > /tmp/l15-smb.conf && cp /tmp/l15-smb.conf /etc/samba/smb.conf
+T "smb.conf (patched)" cat /etc/samba/smb.conf
+
 SEC "3. locate + start samba AD DC, wait for LDAP/DNS/KDC on DC IP"
 SAMBABIN=""
 for c in /usr/sbin/samba /usr/bin/samba /usr/lib/samba/samba /usr/local/sbin/samba; do [ -x "$c" ] && SAMBABIN="$c" && break; done
@@ -120,29 +129,9 @@ T "user list" samba-tool user list -U "Administrator%${ADMINPW}"
 T "alice objectSid (local sam.ldb)" ldbsearch -H /var/lib/samba/private/sam.ldb -b "$BASEDN" "(sAMAccountName=alice)" objectSid sAMAccountName
 
 SEC "6. RAW default ACLs (SDDL) for zone, apex node, DC host node, Computers container, domain root"
-cat > /tmp/l15-sddl.py <<'PYEOF'
-import sys
-try:
-    from samba.samdb import SamDB
-    from samba.auth import system_session
-    from samba.dcerpc import security
-    from samba.param import LoadParm
-    lp = LoadParm(); lp.load_default()
-    db = SamDB(url="/var/lib/samba/private/sam.ldb", session_info=system_session(), lp=lp)
-    flags = security.SECINFO_OWNER | security.SECINFO_GROUP | security.SECINFO_DACL
-    for dn in sys.argv[1:]:
-        try:
-            sd = db.get_security_descriptor(dn, flags)
-            print("PY_SDDL %s = %s" % (dn, sd.as_sddl(db.get_domain_sid())))
-        except Exception as e:
-            print("PY_SDDL_FAIL %s %r" % (dn, e))
-except Exception as e:
-    print("PY_SDDL_IMPORT_FAIL %r" % (e,))
-PYEOF
 DNZONE="DC=${ZONE},CN=MicrosoftDNS,${DNSDN}"
 DNAPEX="DC=@,DC=${ZONE},CN=MicrosoftDNS,${DNSDN}"
 DNHOST="DC=${DCHOST},DC=${ZONE},CN=MicrosoftDNS,${DNSDN}"
-T "python SDDL batch" python3 /tmp/l15-sddl.py "$DNZONE" "$DNAPEX" "$DNHOST" "CN=Computers,${BASEDN}" "$BASEDN" "OU=Domain Controllers,${BASEDN}"
 T "samba-tool dsacl get dnsZone" samba-tool dsacl get --objectdn="$DNZONE" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
 T "samba-tool dsacl get apex node" samba-tool dsacl get --objectdn="$DNAPEX" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
 T "samba-tool dsacl get dc host node" samba-tool dsacl get --objectdn="$DNHOST" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
@@ -184,7 +173,7 @@ NEOF
 T "alice GSS nsupdate new name" nsupdate -v -g /tmp/l15-ns-alice-new.txt
 T "verify alice new name" bash -c "dig +noall +answer @${DCIP} al15alice.${ZONE} A"
 T "admin query alice record" samba-tool dns query "$DCIP" "$ZONE" al15alice A -U "Administrator%${ADMINPW}"
-T "SDDL alice-created dnsNode (python)" python3 /tmp/l15-sddl.py "DC=al15alice,DC=${ZONE},CN=MicrosoftDNS,${DNSDN}"
+T "SDDL alice-created dnsNode" samba-tool dsacl get --objectdn="DC=al15alice,DC=${ZONE},CN=MicrosoftDNS,${DNSDN}" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
 
 SEC "9b. DECISIVE: can alice create/modify the APP-TARGET name at the zone apex?"
 cat > /tmp/l15-ns-alice-apex.txt <<NEOF
@@ -200,6 +189,15 @@ send
 NEOF
 T "alice GSS nsupdate DELETE apex A" nsupdate -v -g /tmp/l15-ns-alice-apex-del.txt
 T "apex A after alice attempts" bash -c "dig +noall +answer @${DCIP} ${ZONE} A"
+
+SEC "9b2. one-factor: with the apex A RRset removed by admin, can alice create the record on the pre-existing apex node?"
+T "admin delete apex A 10.1.0.150" samba-tool dns delete "$DCIP" "$ZONE" @ A 10.1.0.150 -U "Administrator%${ADMINPW}"
+T "admin delete apex A 172.17.0.1" samba-tool dns delete "$DCIP" "$ZONE" @ A 172.17.0.1 -U "Administrator%${ADMINPW}"
+T "apex A after admin delete" bash -c "dig +noall +answer @${DCIP} ${ZONE} A; samba-tool dns query ${DCIP} ${ZONE} @ A -U 'Administrator%${ADMINPW}'"
+T "alice GSS nsupdate ADD apex A (node exists, no A RRset)" nsupdate -v -g /tmp/l15-ns-alice-apex.txt
+T "apex A after alice create-on-existing-node attempt" bash -c "dig +noall +answer @${DCIP} ${ZONE} A"
+T "admin restore apex A" samba-tool dns add "$DCIP" "$ZONE" @ A 10.1.0.150 -U "Administrator%${ADMINPW}"
+T "apex A after admin restore" bash -c "dig +noall +answer @${DCIP} ${ZONE} A"
 
 SEC "9c. can alice modify the DC's OWN host record?"
 cat > /tmp/l15-ns-alice-dc.txt <<NEOF
@@ -239,7 +237,7 @@ T "bob GSS nsupdate apex A" nsupdate -v -g /tmp/l15-ns-bob-apex.txt
 
 SEC "11. reverse zone (PTR) defaults: admin creates a reverse zone as a standard deployment would"
 T "zonecreate reverse 0.55.10.in-addr.arpa" samba-tool dns zonecreate "$DCIP" 0.55.10.in-addr.arpa -U "Administrator%${ADMINPW}"
-T "SDDL reverse zone (python)" python3 /tmp/l15-sddl.py "DC=0.55.10.in-addr.arpa,CN=MicrosoftDNS,${DNSDN}"
+T "SDDL reverse zone" samba-tool dsacl get --objectdn="DC=0.55.10.in-addr.arpa,CN=MicrosoftDNS,${DNSDN}" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
 export KRB5CCNAME=/tmp/l15-alice.cc
 SEC "11a. alice PTR create"
 cat > /tmp/l15-ns-alice-ptr.txt <<NEOF
@@ -306,19 +304,31 @@ python3 -m pip install --quiet --break-system-packages impacket 2>&1 | tail -3; 
 T "alice SAMR machine-account create (quota path)" python3 /tmp/l15-samr.py "$ALICEPW"
 T "computer inventory (local sam.ldb)" ldbsearch -H /var/lib/samba/private/sam.ldb -b "$BASEDN" "(objectClass=computer)" sAMAccountName dNSHostName servicePrincipalName
 
-SEC "13. SPN write capability as ordinary user alice"
-for MACH in 'AL15SAMR$' 'AL15LDAP$'; do
-  MACHN="${MACH%\$}"
-  SEC "13 ${MACH}: object ACL + alice write attempts"
-  T "SDDL ${MACH} (python)" python3 /tmp/l15-sddl.py "CN=${MACHN},CN=Computers,${BASEDN}"
-  T "alice spn add ldap/${MACHN}.${ZONE}" samba-tool spn add "ldap/${MACHN}.${ZONE}" "$MACH" -H "ldap://${DCIP}" -U "alice%${ALICEPW}"
-  T "alice spn add ldap/${ZONE} (APP-TARGET SPN)" samba-tool spn add "ldap/${ZONE}" "$MACH" -H "ldap://${DCIP}" -U "alice%${ALICEPW}"
-  T "alice spn list ${MACH}" samba-tool spn list "$MACH" -H "ldap://${DCIP}" -U "alice%${ALICEPW}"
-  T "bob spn add on ${MACH} (denied control)" samba-tool spn add "ldap/bobspn.${ZONE}" "$MACH" -H "ldap://${DCIP}" -U "bob%${BOBPW}"
-done
+SEC "13. SPN position: admin-created machine fixture; machine SELF-write; ordinary-user write attempts"
+unset KRB5CCNAME
+T "admin computer create AL15FIX$" samba-tool computer create 'AL15FIX$' -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
+T "admin set machine account password (fixture so the machine can hold its own key)" samba-tool user setpassword 'AL15FIX$' --newpassword="$ALICEPW" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
+MACHFIX='AL15FIX$'
+MACHFIXN='AL15FIX'
+T "SDDL machine fixture" samba-tool dsacl get --objectdn="CN=${MACHFIXN},CN=Computers,${BASEDN}" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
+export KRB5CCNAME=/tmp/l15-fix.cc
+rm -f /tmp/l15-fix.cc
+printf '%s' "$ALICEPW" | kinit "${MACHFIX}@${REALM}" 2>&1; echo "[kinit machine rc=$?]"
+T "klist machine" klist
+T "machine SELF spn add ldap/${MACHFIXN,,}.${ZONE} (two-part, hostname-matching)" samba-tool spn add "ldap/${MACHFIXN,,}.${ZONE}" "$MACHFIX" -H "ldap://${DCIP}" -U "${MACHFIX}%${ALICEPW}"
+T "machine SELF spn add ldap/${ZONE} (APP-TARGET SPN)" samba-tool spn add "ldap/${ZONE}" "$MACHFIX" -H "ldap://${DCIP}" -U "${MACHFIX}%${ALICEPW}"
+T "machine SELF spn add ldap/elsewhere.${ZONE} (off-host)" samba-tool spn add "ldap/elsewhere.${ZONE}" "$MACHFIX" -H "ldap://${DCIP}" -U "${MACHFIX}%${ALICEPW}"
+T "machine SELF spn list" samba-tool spn list "$MACHFIX" -H "ldap://${DCIP}" -U "${MACHFIX}%${ALICEPW}"
+SEC "13b. ordinary-user writes on the machine fixture (deny controls)"
+unset KRB5CCNAME
+T "alice spn add on machine fixture" samba-tool spn add "ldap/alice.${ZONE}" "$MACHFIX" -H "ldap://${DCIP}" -U "alice%${ALICEPW}"
+T "bob spn add on machine fixture" samba-tool spn add "ldap/bobspn.${ZONE}" "$MACHFIX" -H "ldap://${DCIP}" -U "bob%${BOBPW}"
+T "machine SPNs final (admin read)" ldbsearch -H /var/lib/samba/private/sam.ldb -b "$BASEDN" "(sAMAccountName=${MACHFIX})" sAMAccountName dNSHostName servicePrincipalName
 
-SEC "13b. authenticated DNS-management RPC path controls (samba-tool dns add)"
-T "alice samba-tool dns add (RPC; deny control)" samba-tool dns add "$DCIP" "$ZONE" al15rpc A 10.55.0.123 -U "alice%${ALICEPW}"
+SEC "13c. authenticated DNS-management RPC path controls (samba-tool dns add)"
+T "alice samba-tool dns add new name (RPC; deny control)" samba-tool dns add "$DCIP" "$ZONE" al15rpc A 10.55.0.123 -U "alice%${ALICEPW}"
+T "alice samba-tool dns add APEX A (RPC; deny control)" samba-tool dns add "$DCIP" "$ZONE" @ A 10.55.0.126 -U "alice%${ALICEPW}"
+T "alice samba-tool dns add DC-host A (RPC; deny control)" samba-tool dns add "$DCIP" "$ZONE" "$DCHOST" A 10.55.0.127 -U "alice%${ALICEPW}"
 T "admin samba-tool dns add (RPC; positive control)" samba-tool dns add "$DCIP" "$ZONE" al15rpcadmin A 10.55.0.124 -U "Administrator%${ADMINPW}"
 T "verify RPC records" bash -c "dig +noall +answer @${DCIP} al15rpc.${ZONE} A; dig +noall +answer @${DCIP} al15rpcadmin.${ZONE} A"
 
