@@ -114,9 +114,9 @@ foreach (var p in compAlgType.GetProperties(BindingFlags.Public | BindingFlags.S
         byte[] ek = (byte[])compType.GetMethod("ExportEncapsulationKey", Type.EmptyTypes).Invoke(key, null);
         byte[] dk = (byte[])compType.GetMethod("ExportDecapsulationKey", Type.EmptyTypes).Invoke(key, null);
         var encapMi = compType.GetMethod("Encapsulate", new[]{ typeof(byte[]).MakeByRefType(), typeof(byte[]).MakeByRefType() });
-        object[] args = new object[]{null, null};
-        encapMi.Invoke(key, args);
-        byte[] ct = (byte[])args[0], ss = (byte[])args[1];
+        object[] encapArgs = new object[]{null, null};
+        encapMi.Invoke(key, encapArgs);
+        byte[] ct = (byte[])encapArgs[0], ss = (byte[])encapArgs[1];
         var decapMi = compType.GetMethod("Decapsulate", new[]{ typeof(byte[]) });
         byte[] ss2 = (byte[])decapMi.Invoke(key, new object[]{ct});
         Console.WriteLine($"  ek={ek.Length} dk={dk.Length} ct={ct.Length} ss={ss.Length} match={B(ss.SequenceEqual(ss2))}");
