@@ -1,0 +1,131 @@
+name: Archive link entry probe
+on:
+  push:
+    branches:
+      - apex-l13-probe-*
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - name: Environment
+        shell: bash
+        run: |
+          dotnet --list-sdks
+
+      - name: Write probe app
+        shell: bash
+        run: |
+          mkdir -p /c/l13probe
+          cat > /c/l13probe/l13probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <InvariantGlobalization>true</InvariantGlobalization>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > /c/l13probe/Program.cs <<'CSPROG'
+          using System.Formats.Tar;
+          using System.Text;
+
+          var root = @"C:\l13-work";
+          if (Directory.Exists(root)) Directory.Delete(root, true);
+          var outside = Path.Combine(root, "outside");
+          var destRoot = Path.Combine(root, "dest");
+          Directory.CreateDirectory(outside);
+          Directory.CreateDirectory(destRoot);
+          File.WriteAllText(Path.Combine(outside, "target.txt"), "ORIGINAL-OUTSIDE\n");
+
+          static void AddFile(TarWriter tw, string name, string content)
+          {
+              var e = new PaxTarEntry(TarEntryType.RegularFile, name)
+              { DataStream = new MemoryStream(Encoding.UTF8.GetBytes(content)) };
+              tw.WriteEntry(e);
+          }
+          static void AddHl(TarWriter tw, string name, string target)
+          {
+              tw.WriteEntry(new PaxTarEntry(TarEntryType.HardLink, name) { LinkName = target });
+          }
+          static void AddSl(TarWriter tw, string name, string target)
+          {
+              tw.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target });
+          }
+
+          var cases = new (string label, Action<TarWriter> add)[]
+          {
+              ("hl-fwd-outside",   tw => AddHl(tw, "hl", "../outside/target.txt")),
+              ("hl-back-outside",  tw => AddHl(tw, "hl", @"..\outside\target.txt")),
+              ("hl-abs-outside",   tw => AddHl(tw, "hl", @"C:\l13-work\outside\target.txt")),
+              ("hl-unc-outside",   tw => AddHl(tw, "hl", @"\\localhost\C$\l13-work\outside\target.txt")),
+              ("hl-inside",        tw => { AddFile(tw, "safe-a.txt", "SAFE-A\n"); AddHl(tw, "hl", "safe-a.txt"); }),
+              ("sl-back-then-write", tw => { AddSl(tw, "lnk", @"..\outside"); AddFile(tw, "lnk/esc.txt", "ESCAPED-PAYLOAD\n"); }),
+              ("sl-abs-then-write",  tw => { AddSl(tw, "lnk", @"C:\l13-work\outside"); AddFile(tw, "lnk/esc.txt", "ESCAPED-PAYLOAD\n"); }),
+              ("sl-inside",        tw => { AddFile(tw, "safe-a.txt", "SAFE-A\n"); AddSl(tw, "lnk", "safe-a.txt"); }),
+          };
+
+          foreach (var (label, add) in cases)
+          {
+              var tarPath = Path.Combine(root, "case-" + label + ".tar");
+              try
+              {
+                  using (var fs = File.Create(tarPath))
+                  using (var tw = new TarWriter(fs, TarEntryFormat.Pax, leaveOpen: false))
+                  {
+                      add(tw);
+                  }
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine("TARWRITE_FAIL " + label + " " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' '));
+                  continue;
+              }
+
+              var dest = Path.Combine(destRoot, label);
+              Directory.CreateDirectory(dest);
+              string outcome;
+              try
+              {
+                  TarFile.ExtractToDirectory(tarPath, dest, overwriteFiles: true);
+                  outcome = "EXTRACT_OK";
+              }
+              catch (Exception ex)
+              {
+                  outcome = "EXCEPTION " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' ');
+              }
+              Console.WriteLine("CASE " + label + " | " + outcome);
+          }
+
+          Console.WriteLine("--- OUTSIDE DIR ---");
+          foreach (var f in Directory.GetFiles(outside)) Console.WriteLine("OUTSIDE_FILE " + f + " len=" + new FileInfo(f).Length);
+          Console.WriteLine("--- ESC FILES ANYWHERE UNDER WORK ROOT ---");
+          foreach (var f in Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories))
+          {
+              var fi = new FileInfo(f);
+              string link = "";
+              try { link = fi.LinkTarget ?? ""; } catch { }
+              if (f.Contains("esc", StringComparison.OrdinalIgnoreCase) || link.Length > 0)
+                  Console.WriteLine("ENTRY " + f + " | link=" + link);
+          }
+          CSPROG
+
+      - name: Build and run probe
+        shell: bash
+        run: |
+          cd /c/l13probe && dotnet run -c Release 2>&1 | tee /c/l13-output.txt
+          echo "=== exit: $? ==="
+
+      - name: Independent observer
+        shell: pwsh
+        run: |
+          Write-Host "--- outside dir ---"
+          Get-ChildItem -Force -Recurse C:\l13-work\outside | Select-Object FullName,Length | Format-Table -AutoSize
+          Write-Host "--- outside content ---"
+          Get-Content C:\l13-work\outside\target.txt -ErrorAction SilentlyContinue
+          Write-Host "--- link targets anywhere in dest ---"
+          Get-ChildItem -Force -Recurse C:\l13-work\dest | Where-Object { $_.LinkType } | Select-Object FullName,LinkType,Target | Format-Table -AutoSize
+          Write-Host "--- esc payloads anywhere under work root ---"
+          Get-ChildItem -Force -Recurse C:\l13-work -Filter '*esc*' -ErrorAction SilentlyContinue | Select-Object FullName | Format-Table -AutoSize
