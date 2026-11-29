@@ -3,6 +3,7 @@
 // The fragment/string is supplied at run time and is not stored in this repository.
 using System;
 using System.IO;
+using System.Windows.Documents;
 using System.Windows;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -20,7 +21,21 @@ internal static class Program
 
         try
         {
-            if (mode == "direct")
+            if (mode == "paste")
+            {
+                string doc = Environment.GetEnvironmentVariable("KG_XAML_PASTE") ?? string.Empty;
+                var rtb = new System.Windows.Controls.RichTextBox();
+                var range = new TextRange(rtb.Document.ContentStart, rtb.Document.ContentEnd);
+                using (var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(doc)))
+                {
+                    range.Load(ms, System.Windows.DataFormats.Xaml);
+                }
+                rtb.Measure(new Size(320, 120));
+                rtb.Arrange(new Rect(0, 0, 320, 120));
+                rtb.UpdateLayout();
+                outcome = "PASTE_LOADED blocks=" + rtb.Document.Blocks.Count;
+            }
+            else if (mode == "direct")
             {
                 string ff = Environment.GetEnvironmentVariable("KG_FONT") ?? string.Empty;
                 var family = new FontFamily(ff);
