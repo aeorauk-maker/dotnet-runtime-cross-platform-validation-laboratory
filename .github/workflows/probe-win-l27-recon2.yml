@@ -1,0 +1,49 @@
+name: Windows SystemTemp ACL and junction recon
+on:
+  push:
+    branches:
+      - 'apex-l27-recon*'
+
+jobs:
+  recon2:
+    runs-on: windows-latest
+    steps:
+      - name: User and ACLs
+        shell: pwsh
+        run: |
+          net user attacker 'L27-Pass!234' /add 2>$null
+          net localgroup Users attacker /add 2>$null
+          foreach ($p in @('C:\Windows\SystemTemp','C:\Windows\Temp')) {
+            Write-Host "=== ACL $p ==="
+            if (Test-Path $p) { icacls $p } else { Write-Host MISSING }
+          }
+      - name: Standard-user write/junction probe via scheduled task
+        shell: pwsh
+        run: |
+          $inner = @'
+          $out = 'C:\Windows\Temp\l27-probe2.txt'
+          "user=$(whoami)" | Out-File $out -Encoding utf8 -Append
+          foreach ($p in @('C:\Windows\SystemTemp','C:\Windows\Temp')) {
+            $f = Join-Path $p ('l27u-' + [guid]::NewGuid().ToString('N') + '.txt')
+            try { 'x' | Out-File $f -Encoding ascii -ErrorAction Stop; "WRITE_OK $f" | Out-File $out -Encoding utf8 -Append } catch { "WRITE_DENIED $p : $($_.Exception.Message)" | Out-File $out -Encoding utf8 -Append }
+            $d = Join-Path $p ('l27d-' + [guid]::NewGuid().ToString('N'))
+            try { New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; "MKDIR_OK $d" | Out-File $out -Encoding utf8 -Append } catch { "MKDIR_DENIED $p : $($_.Exception.Message)" | Out-File $out -Encoding utf8 -Append }
+          }
+          # junction creation test (no admin needed)
+          try { New-Item -ItemType Junction -Path 'C:\Windows\SystemTemp\l27-junction' -Target 'C:\Windows\Temp' -ErrorAction Stop | Out-Null; "JUNCTION_OK SystemTemp" | Out-File $out -Encoding utf8 -Append } catch { "JUNCTION_DENIED SystemTemp : $($_.Exception.Message)" | Out-File $out -Encoding utf8 -Append }
+          try { New-Item -ItemType Junction -Path 'C:\Windows\Temp\l27-junction' -Target 'C:\Windows\System32' -ErrorAction Stop | Out-Null; "JUNCTION_OK WindowsTemp" | Out-File $out -Encoding utf8 -Append } catch { "JUNCTION_DENIED WindowsTemp : $($_.Exception.Message)" | Out-File $out -Encoding utf8 -Append }
+          '@
+          $inner | Out-File 'C:\Windows\Temp\l27-inner.ps1' -Encoding utf8
+          schtasks /Create /TN l27att /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\l27-inner.ps1" /SC ONCE /ST 23:59 /RU attacker /RP 'L27-Pass!234' /RL LIMITED /F
+          schtasks /Run /TN l27att
+          Start-Sleep -Seconds 20
+          Get-Content 'C:\Windows\Temp\l27-probe2.txt' -ErrorAction SilentlyContinue
+      - name: Result listing
+        shell: pwsh
+        run: |
+          Write-Host '--- SystemTemp contents (non-standard) ---'
+          Get-ChildItem C:\Windows\SystemTemp -Force -ErrorAction SilentlyContinue | Select-Object -First 20 Name,Mode
+          Write-Host '--- junction targets if any ---'
+          Get-ChildItem C:\Windows\SystemTemp,C:\Windows\Temp -Force -ErrorAction SilentlyContinue | Where-Object { $_.LinkType } | Select-Object FullName,LinkType,Target
+          Write-Host '--- attacker-created entries ---'
+          Get-ChildItem C:\Windows\SystemTemp,C:\Windows\Temp -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'l27*' } | Select-Object FullName,Mode
