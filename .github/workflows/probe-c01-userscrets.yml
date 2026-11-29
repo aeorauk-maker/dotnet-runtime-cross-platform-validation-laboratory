@@ -20,6 +20,7 @@ jobs:
           sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/c01/clean && dotnet restore -v q >/root/c01-restore-clean.log 2>&1; echo CLEAN_RESTORE_RC=$?; cd /root/c01/hooked && dotnet restore -v q >/root/c01-restore-hooked.log 2>&1; echo HOOKED_RESTORE_RC=$?'
           sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; timeout 180 dotnet tool install --tool-path /root/tools dotnet-user-secrets >/tmp/c01-toolinstall.log 2>&1; echo TOOLINSTALL_RC=$?'
           sudo -n ls -la /root/tools/ 2>/dev/null | head -5
+          sudo -n find /root/tools -name 'dotnet-user-secrets.dll' -printf '%p\n' 2>/dev/null | head -3
           echo '--- restore clean tail ---'; sudo -n tail -5 /root/c01-restore-clean.log 2>/dev/null
           echo '--- restore hooked tail ---'; sudo -n tail -5 /root/c01-restore-hooked.log 2>/dev/null
           true
@@ -27,22 +28,22 @@ jobs:
         shell: bash
         run: |
           set +e
-          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; /root/tools/dotnet-user-secrets set C01Clean SECRET-CLEAN --project /root/c01/clean/c01.csproj >/tmp/c01-clean.log 2>&1; echo CLEAN_RC=$?'
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; TOOL=$(sudo -n find /root/tools -name "dotnet-user-secrets.dll" | head -1); echo "TOOL=$TOOL"; timeout 120 sudo -n -H env -u XDG_RUNTIME_DIR dotnet "$TOOL" set C01Clean SECRET-CLEAN --project /root/c01/clean/c01.csproj >/tmp/c01-clean.log 2>&1; echo CLEAN_RC=$?'
           echo "CONTROL_CANARY=$(sudo -n test -e /root/c01-canary && echo yes || echo no)"
-          sudo -n tail -4 /tmp/c01-clean.log 2>/dev/null
+          echo '--- clean log ---'; sudo -n cat /tmp/c01-clean.log 2>/dev/null | head -15
           true
       - name: Attack - hooked project
         shell: bash
         run: |
           set +e
           sudo -n rm -f /root/c01-canary /tmp/c01-ps.txt
-          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; /root/tools/dotnet-user-secrets set C01Secret SECRET-CANARY-C01-123 --project /root/c01/hooked/c01.csproj >/tmp/c01-attack.log 2>&1; echo ATTACK_RC=$?'
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; TOOL=$(sudo -n find /root/tools -name "dotnet-user-secrets.dll" | head -1); echo "TOOL=$TOOL"; timeout 120 sudo -n -H env -u XDG_RUNTIME_DIR dotnet "$TOOL" set C01Secret SECRET-CANARY-C01-123 --project /root/c01/hooked/c01.csproj >/tmp/c01-attack.log 2>&1; echo ATTACK_RC=$?'
           echo "ATTACK_CANARY_ROOT=$(sudo -n test -e /root/c01-canary && echo yes || echo no)"
           echo '--- canary content ---'; sudo -n cat /root/c01-canary 2>/dev/null
           echo '--- ps snapshot grep for secret ---'
           sudo -n grep -a 'SECRET-CANARY-C01-123' /tmp/c01-ps.txt 2>/dev/null | head -3
           echo '--- ps snapshot id line ---'; sudo -n tail -2 /tmp/c01-ps.txt 2>/dev/null
-          echo '--- attack log tail ---'; sudo -n tail -6 /tmp/c01-attack.log 2>/dev/null
+          echo '--- attack log ---'; sudo -n cat /tmp/c01-attack.log 2>/dev/null | head -20
           true
       - name: C-02 - UserSecretsId dot-segment escape
         shell: bash
@@ -50,9 +51,9 @@ jobs:
           set +e
           sudo -n rm -rf /root/c02 && sudo -n mkdir -p /root/c02/proj
           sudo -n cp probe/c02_proj/c02.csproj probe/c02_proj/Program.cs /root/c02/proj/
-          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/c02/proj && dotnet restore -v q >/dev/null 2>&1; /root/tools/dotnet-user-secrets set EscapeKey ESCAPED-VALUE --project /root/c02/proj/c02.csproj >/root/c02.log 2>&1; echo C02_RC=$?'
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/c02/proj && dotnet restore -v q >/dev/null 2>&1; TOOL=$(sudo -n find /root/tools -name "dotnet-user-secrets.dll" | head -1); timeout 120 sudo -n -H env -u XDG_RUNTIME_DIR dotnet "$TOOL" set EscapeKey ESCAPED-VALUE --project /root/c02/proj/c02.csproj >/root/c02.log 2>&1; echo C02_RC=$?'
           echo "C02_ROOT_MICROSOFT_SECRETS=$(sudo -n test -e /root/.microsoft/secrets.json && echo yes || echo no)"
           sudo -n find /root/.microsoft -maxdepth 3 -name 'secrets.json' -printf '%p\n' 2>/dev/null | head -5
           sudo -n cat /root/.microsoft/secrets.json 2>/dev/null | head -8
-          sudo -n tail -4 /root/c02.log 2>/dev/null
+          echo '--- c02 log ---'; sudo -n cat /root/c02.log 2>/dev/null | head -15
           true
