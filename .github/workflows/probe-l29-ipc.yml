@@ -15,26 +15,25 @@ jobs:
           install -m 0644 probe/l29_connect.py /tmp/apex-l29.py
           sudo -n useradd -m -s /bin/bash attacker 2>/dev/null || true
           umask
-          dotnet --version
           true
-      - name: Root multi-project build with node reuse and MSBuild server
+      - name: Root multi-proc build with node reuse
         shell: bash
         run: |
           set +e
           sudo -n -H mkdir -p /root/ipcwork
-          timeout -k 5 180 sudo -n -H sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 MSBUILDUSESERVER=1; cd /root/ipcwork && dotnet new sln -n S --force >/dev/null 2>&1; dotnet new console -n A --force >/dev/null 2>&1; dotnet new console -n B --force >/dev/null 2>&1; dotnet sln S.sln add A/A.csproj B/B.csproj >/dev/null 2>&1; dotnet build S.sln -m:2 -nodeReuse:true >/tmp/root-build.log 2>&1; echo BUILD_RC=$?'
+          timeout -k 5 240 sudo -n -H sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 MSBUILDUSESERVER=1; cd /root/ipcwork && dotnet new console -n A --force >/dev/null 2>&1; dotnet new console -n B --force >/dev/null 2>&1; dotnet msbuild A/A.csproj B/B.csproj -m:2 -nodeReuse:true -v:m >/tmp/root-build.log 2>&1; echo BUILD_RC=$?'
           echo '--- /tmp MSBuild paths (root view) ---'
           sudo -n find /tmp -maxdepth 1 -name 'MSBuild*' -printf '%M|%u|%g|%s|%p\n' 2>/dev/null || true
-          echo '--- unix sockets in /tmp (root) ---'
+          echo '--- unix sockets in /tmp owned by root ---'
           sudo -n find /tmp -maxdepth 1 -type s -printf '%M|%u|%g|%p\n' 2>/dev/null | head -30 || true
-          echo '--- ss unix listening ---'
-          sudo -n ss -xlp 2>/dev/null | grep -i 'msbuild\|MSBuild' | head -20 || true
+          echo '--- ss unix listening (all, root) ---'
+          sudo -n ss -xlp 2>/dev/null | grep -i 'msbuild' | head -20 || true
           echo '--- dotnet/MSBuild processes ---'
           ps -eo pid,user,args 2>/dev/null | grep -Ei 'MSBuild|dotnet' | grep -v grep | head -20 || true
           echo '--- build log tail ---'
-          sudo -n tail -6 /tmp/root-build.log 2>/dev/null || true
+          sudo -n tail -8 /tmp/root-build.log 2>/dev/null || true
           true
-      - name: Attacker probes sockets
+      - name: Attacker probes sockets and build-server shutdown
         shell: bash
         run: |
           set +e
@@ -42,8 +41,16 @@ jobs:
           sudo -n -u attacker sh -c 'ls -la /tmp/MSBuild* 2>&1' || true
           echo '--- attacker connect attempts ---'
           sudo -n -u attacker python3 /tmp/apex-l29.py 2>&1 || true
-          echo '--- attacker dotnet build-server shutdown (cross-user effect?) ---'
+          echo '--- attacker dotnet build-server shutdown (full output) ---'
           sudo -n -u attacker -H sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; timeout -k 3 30 dotnet build-server shutdown 2>&1; echo SHUTDOWN_RC=$?' || true
           echo '--- root server node processes after attacker shutdown ---'
+          ps -eo pid,user,args 2>/dev/null | grep -Ei 'MSBuild' | grep -v grep | head -10 || true
+          true
+      - name: Root view of surviving sockets after probes
+        shell: bash
+        run: |
+          set +e
+          sudo -n find /tmp -maxdepth 1 -name 'MSBuild*' -printf '%M|%u|%g|%s|%p\n' 2>/dev/null || true
+          sudo -n ss -xlp 2>/dev/null | grep -i msbuild | head -20 || true
           ps -eo pid,user,args 2>/dev/null | grep -Ei 'MSBuild' | grep -v grep | head -10 || true
           true
