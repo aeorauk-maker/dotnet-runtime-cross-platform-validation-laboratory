@@ -1,0 +1,30 @@
+name: TLS identity interop supply chain
+on:
+  push:
+    branches:
+      - 'lab-nc-supply-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  supply:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run downstream supply-chain chain
+        shell: bash
+        run: bash labnc/scripts/supply_chain.sh
+      - name: Upload supply-chain evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supply-evidence-${{ matrix.os }}
+          path: labnc/work/out/**
+          if-no-files-found: warn

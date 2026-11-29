@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Victim</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LabCanary Condition="'$(LabCanary)' == ''">$(MSBuildProjectDirectory)/canary-0600.txt</LabCanary>
+    <LabSyntheticDir Condition="'$(LabSyntheticDir)' == ''">$(MSBuildProjectDirectory)/synthetic-home</LabSyntheticDir>
+    <LabExfilUrl Condition="'$(LabExfilUrl)' == ''">http://127.0.0.1:8081/exfil</LabExfilUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Contoso.Build.Helper" Version="1.0.0" />
+  </ItemGroup>
+</Project>

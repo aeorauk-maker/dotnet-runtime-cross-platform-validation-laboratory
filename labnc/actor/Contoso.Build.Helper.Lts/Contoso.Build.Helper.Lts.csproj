@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <PackageId>Contoso.Build.Helper.Lts</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>lab</Authors>
+    <Description>Lab-only build helper used to observe build-time target execution.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="buildTransitive/Contoso.Build.Helper.Lts.targets" Pack="true" PackagePath="buildTransitive/" />
+    <None Include="tools/**" Pack="true" PackagePath="tools/" />
+  </ItemGroup>
+</Project>

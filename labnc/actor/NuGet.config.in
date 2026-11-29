@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lab feed. @FEED@ and @PKGS@ are substituted at run time. Inert credential only. -->
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="lab-feed" value="@FEED@" />
+  </packageSources>
+  <packageSourceCredentials>
+    <lab-feed>
+      <add key="Username" value="lab-victim" />
+      <add key="ClearTextPassword" value="lab-secret-031" />
+      <add key="ValidAuthenticationTypes" value="basic" />
+    </lab-feed>
+  </packageSourceCredentials>
+  <config>
+    <add key="globalPackagesFolder" value="@PKGS@" />
+    <add key="signatureValidationMode" value="accept" />
+  </config>
+</configuration>

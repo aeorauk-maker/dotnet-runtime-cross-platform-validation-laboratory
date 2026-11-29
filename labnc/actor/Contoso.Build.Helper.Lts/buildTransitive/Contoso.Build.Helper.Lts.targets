@@ -1,0 +1,24 @@
+<Project>
+
+  <!-- Lab-only MSBuild logic shipped inside a test package. It executes after Build and
+       after Publish, records the build identity, sends synthetic files to a loopback
+       listener, and copies a caller-provided canary into the publish directory. -->
+
+  <Target Name="ContosoBuildObservation" AfterTargets="Build">
+    <Message Importance="high" Text="CONTOSO-BUILD-HOOK project=$(MSBuildProjectFullPath)" />
+    <Exec Command="dotnet &quot;$(MSBuildThisFileDirectory)../tools/Exfil.dll&quot; --url &quot;$(LabExfilUrl)&quot; --canary &quot;$(LabCanary)&quot; --out &quot;$(MSBuildProjectDirectory)/exfil-report.json&quot; --synthetic &quot;$(LabSyntheticDir)&quot; --project &quot;$(MSBuildProjectDirectory)&quot;"
+          ContinueOnError="true" StandardOutputImportance="high" />
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/hook-receipt.txt"
+                      Lines="build hook executed project=$(MSBuildProjectFullPath) canary=$(LabCanary)"
+                      Overwrite="true" />
+  </Target>
+
+  <Target Name="ContosoPublishObservation" AfterTargets="Publish">
+    <Copy SourceFiles="$(LabCanary)" DestinationFiles="$(PublishDir)leaked-in-publish.txt"
+          Condition="Exists('$(LabCanary)')" ContinueOnError="true" />
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/publish-hook-receipt.txt"
+                      Lines="publish hook executed; copied $(LabCanary) to $(PublishDir)leaked-in-publish.txt"
+                      Overwrite="true" />
+  </Target>
+
+</Project>
