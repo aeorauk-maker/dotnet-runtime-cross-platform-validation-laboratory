@@ -191,12 +191,13 @@ T "alice GSS nsupdate DELETE apex A" nsupdate -v -g /tmp/l15-ns-alice-apex-del.t
 T "apex A after alice attempts" bash -c "dig +noall +answer @${DCIP} ${ZONE} A"
 
 SEC "9b2. one-factor: with the apex A RRset removed by admin, can alice create the record on the pre-existing apex node?"
-T "admin delete apex A 10.1.0.150" samba-tool dns delete "$DCIP" "$ZONE" @ A 10.1.0.150 -U "Administrator%${ADMINPW}"
-T "admin delete apex A 172.17.0.1" samba-tool dns delete "$DCIP" "$ZONE" @ A 172.17.0.1 -U "Administrator%${ADMINPW}"
+APEXIPS=$(samba-tool dns query "$DCIP" "$ZONE" @ A -U "Administrator%${ADMINPW}" 2>/dev/null | grep -oE 'A: [0-9.]+' | awk '{print $2}')
+echo "apex A values to remove: ${APEXIPS:-none}"
+for ip in $APEXIPS; do T "admin delete apex A ${ip}" samba-tool dns delete "$DCIP" "$ZONE" @ A "$ip" -U "Administrator%${ADMINPW}"; done
 T "apex A after admin delete" bash -c "dig +noall +answer @${DCIP} ${ZONE} A; samba-tool dns query ${DCIP} ${ZONE} @ A -U 'Administrator%${ADMINPW}'"
 T "alice GSS nsupdate ADD apex A (node exists, no A RRset)" nsupdate -v -g /tmp/l15-ns-alice-apex.txt
 T "apex A after alice create-on-existing-node attempt" bash -c "dig +noall +answer @${DCIP} ${ZONE} A"
-T "admin restore apex A" samba-tool dns add "$DCIP" "$ZONE" @ A 10.1.0.150 -U "Administrator%${ADMINPW}"
+for ip in $APEXIPS; do T "admin restore apex A ${ip}" samba-tool dns add "$DCIP" "$ZONE" @ A "$ip" -U "Administrator%${ADMINPW}"; done
 T "apex A after admin restore" bash -c "dig +noall +answer @${DCIP} ${ZONE} A"
 
 SEC "9c. can alice modify the DC's OWN host record?"
@@ -310,6 +311,15 @@ T "admin computer create AL15FIX$" samba-tool computer create 'AL15FIX$' -H "lda
 T "admin set machine account password (fixture so the machine can hold its own key)" samba-tool user setpassword 'AL15FIX$' --newpassword="$ALICEPW" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
 MACHFIX='AL15FIX$'
 MACHFIXN='AL15FIX'
+cat > /tmp/l15-dnshostname.ldif <<LEOF
+dn: CN=${MACHFIXN},CN=Computers,${BASEDN}
+changetype: modify
+replace: dNSHostName
+dNSHostName: ${MACHFIXN,,}.${ZONE}
+LEOF
+T "admin fixture: register machine dNSHostName (what a join normally sets)" ldbmodify -H /var/lib/samba/private/sam.ldb /tmp/l15-dnshostname.ldif
+T "machine object after dNSHostName" ldbsearch -H /var/lib/samba/private/sam.ldb -b "$BASEDN" "(sAMAccountName=${MACHFIX})" sAMAccountName dNSHostName
+MACHFIXFQDN="${MACHFIXN,,}.${ZONE}"
 T "SDDL machine fixture" samba-tool dsacl get --objectdn="CN=${MACHFIXN},CN=Computers,${BASEDN}" -H "ldap://${DCIP}" -U "Administrator%${ADMINPW}"
 export KRB5CCNAME=/tmp/l15-fix.cc
 rm -f /tmp/l15-fix.cc
