@@ -1,0 +1,59 @@
+name: L37 zip extraction boundary root test
+on:
+  push:
+    branches:
+      - 'apex-l37-zip*'
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup attacker dest and zips
+        shell: bash
+        run: |
+          set +e
+          sudo -n useradd -m -s /bin/bash attacker 2>/dev/null || true
+          sudo -n mkdir -p /root/l37-canary
+          sudo -n tee /root/l37-canary/canary.txt >/dev/null <<< "ROOT-CANARY-BEFORE"
+          python3 probe/l37_mkzips.py /tmp/l37/zips
+          python3 probe/l37_dest_symlink.py
+          rm -rf /tmp/l37-dest
+          sudo -n -u attacker sh -c 'mkdir -p /tmp/l37-dest && chmod 0777 /tmp/l37-dest && ln -s /root/l37-canary /tmp/l37-dest/sub'
+          ls -la /tmp/l37-dest
+          true
+      - name: Build extractor
+        shell: bash
+        run: |
+          set +e
+          mkdir -p /tmp/l37app && cp probe/l37_extract.cs /tmp/l37app/Program.cs
+          cat > /tmp/l37app/L37.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          ( cd /tmp/l37app && dotnet build -c Release -v q >/tmp/l37-build.log 2>&1 & ) 
+          sleep 40
+          tail -2 /tmp/l37-build.log
+          ls /tmp/l37app/bin/Release/net11.0/L37.dll && echo BUILD_OK || echo BUILD_MISSING
+          true
+      - name: Root extraction of hostile archives
+        shell: bash
+        run: |
+          set +e
+          echo '--- root extracts hostile-name matrix into /tmp/l37/dest-root ---'
+          sudo -n dotnet /tmp/l37app/bin/Release/net11.0/L37.dll /tmp/l37/zips /tmp/l37/dest-root 2>&1 | head -40
+          echo '--- root extracts archive into ATTACKER-OWNED dir containing symlink sub -> /root/l37-canary ---'
+          sudo -n dotnet /tmp/l37app/bin/Release/net11.0/L37.dll /tmp /tmp/l37-dest 2>&1 | head -20
+          echo '--- root canary dir after ---'
+          sudo -n ls -la /root/l37-canary 2>&1
+          echo "PWNED_EXISTS=$(sudo -n test -e /root/l37-canary/pwned.txt && echo yes || echo no)"
+          sudo -n cat /root/l37-canary/pwned.txt 2>/dev/null
+          echo '--- outside canaries ---'
+          for f in /tmp/escape1.txt /tmp/escape2.txt /tmp/escape3.txt /tmp/escape4.txt /tmp/l37-outside-dir/escaped5.txt; do [ -e "$f" ] && echo "OUTSIDE_WRITTEN $f" || echo "absent $f"; done
+          true
