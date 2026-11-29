@@ -1,0 +1,10 @@
+@{
+    var secret = Context.Request.Headers["X-Secret"].ToString();
+    var who = User.Identity?.IsAuthenticated == true ? "auth" : "anon";
+    var name = User.Identity?.Name ?? "(null)";
+    var fw = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
+}
+<cache vary-by-user="true" expires-after="@TimeSpan.FromMinutes(10)">
+    <div id="cached">fw=@fw who=@who name=@name secret=@secret</div>
+</cache>
+<div id="direct">fw=@fw who=@who name=@name secret=@secret</div>

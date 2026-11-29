@@ -1,0 +1,8 @@
+@{
+    var secret = User.FindFirst("secret")?.Value;
+    var sub = User.FindFirst("sub")?.Value;
+}
+<cache vary-by-user="true" expires-after="@TimeSpan.FromMinutes(10)">
+    <div id="cached">cached-secret=@secret sub=@sub</div>
+</cache>
+<div id="direct">direct-secret=@secret sub=@sub</div>
