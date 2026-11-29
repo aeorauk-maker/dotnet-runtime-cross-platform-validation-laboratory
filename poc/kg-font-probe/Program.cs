@@ -50,7 +50,11 @@ internal static class Program
                 using (var sr = new StringReader(text))
                 using (var xr = XmlReader.Create(sr, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }))
                 {
+#if NET11_0_OR_GREATER
                     obj = restrictive ? XamlReader.Load(xr, useRestrictiveXamlReader: true) : XamlReader.Load(xr);
+#else
+                    obj = XamlReader.Load(xr);
+#endif
                 }
                 if (obj is FrameworkElement fe)
                 {

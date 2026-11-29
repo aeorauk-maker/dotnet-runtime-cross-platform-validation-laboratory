@@ -30,45 +30,31 @@ jobs:
       - name: Prepare loopback share
         shell: pwsh
         run: |
-          foreach ($n in @('kgprobe','kgpaste')) {
+          foreach ($n in @('kg11p','kg10p','kg8p','kgprobe')) {
             New-Item -ItemType Directory -Force -Path "C:\$n" | Out-Null
             Copy-Item C:\Windows\Fonts\arial.ttf "C:\$n\arial.ttf" -Force
             if (-not (Get-SmbShare -Name $n -ErrorAction SilentlyContinue)) {
               New-SmbShare -Name $n -Path "C:\$n" -FullAccess "$env:USERNAME" | Out-Null
             }
           }
-          Get-SmbShare -Name kgprobe,kgpaste | Format-Table -AutoSize | Out-String | Write-Host
+          Get-SmbShare -Name kg11p,kg10p,kg8p,kgprobe | Format-Table -AutoSize | Out-String | Write-Host
           Write-Host "SMB_CONNECTIONS_BASELINE:"; Get-SmbConnection -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Host
-      - name: Run cases
+      - name: Run cross-version paste matrix
         shell: pwsh
         env:
-          KG_XAML_FONT: ${{ secrets.KG_XAML_FONT }}
-          KG_XAML_IMG: ${{ secrets.KG_XAML_IMG }}
-          KG_XAML_GLYPHS: ${{ secrets.KG_XAML_GLYPHS }}
-          KG_FONT_DIRECT: ${{ secrets.KG_FONT_DIRECT }}
-          KG_XAML_PASTE: ${{ secrets.KG_XAML_PASTE }}
+          KG_PASTE_TEMPLATE: ${{ secrets.KG_PASTE_TEMPLATE }}
         run: |
-          $exe = "poc/kg-font-probe/bin/Release/net11.0-windows/kg-font-probe.exe"
-          auditpol /set /subcategory:"Logon" /success:enable | Out-Null
-          $baseline = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624} -MaxEvents 200 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Logon Type:\s+3' -and $_.Message -match '127.0.0.1' }).Count
-          Write-Host "LOGON4624_BASELINE=$baseline"
-          foreach ($c in @('paste-xaml','img','glyphs','font','font-plain','direct-font')) {
-            Write-Host "===== CASE $c ====="
-            $env:KG_MODE = "xaml"
-            if ($c -eq 'img')       { $env:KG_XAML = $env:KG_XAML_IMG;    $env:KG_RESTRICTIVE = "1" }
-            if ($c -eq 'glyphs')    { $env:KG_XAML = $env:KG_XAML_GLYPHS; $env:KG_RESTRICTIVE = "1" }
-            if ($c -eq 'font')      { $env:KG_XAML = $env:KG_XAML_FONT;   $env:KG_RESTRICTIVE = "1" }
-            if ($c -eq 'font-plain'){ $env:KG_XAML = $env:KG_XAML_FONT;   $env:KG_RESTRICTIVE = "0" }
-            if ($c -eq 'paste-xaml'){ $env:KG_MODE = "paste"; $env:KG_XAML_PASTE = $env:KG_XAML_PASTE }
-            if ($c -eq 'direct-font'){ $env:KG_MODE = "direct"; $env:KG_FONT = $env:KG_FONT_DIRECT }
+          $tpl = $env:KG_PASTE_TEMPLATE
+          foreach ($row in @(@('11','kg11p'),@('10','kg10p'),@('8','kg8p'))) {
+            $ver = $row[0]; $share = $row[1]
+            Write-Host "===== TFM net$ver.0-windows share $share ====="
+            $env:KG_MODE = "paste"
+            $env:KG_XAML_PASTE = $tpl.Replace('__SHARE__', $share)
+            $exe = "poc/kg-font-probe/bin/Release/net$ver.0-windows/kg-font-probe.exe"
             & $exe
             Start-Sleep -Seconds 2
-            Write-Host "SMB_CONNECTIONS_AFTER_$c`:"
-            Get-SmbConnection -ErrorAction SilentlyContinue | Where-Object { $_.ServerName -like '127.0.0.1*' -or $_.ServerName -like 'localhost*' } | Format-Table -AutoSize | Out-String | Write-Host
-            Write-Host "SMB_SESSIONS_AFTER_$c`:"
+            Write-Host "SMB_CONNECTIONS_AFTER_$share`:"
+            Get-SmbConnection -ErrorAction SilentlyContinue | Where-Object { $_.ShareName -eq $share } | Format-Table -AutoSize | Out-String | Write-Host
+            Write-Host "SMB_SESSIONS_AFTER_$share`:"
             Get-SmbSession -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Host
-            Write-Host "LOGON4624_AFTER_$c`:"
-            Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624} -MaxEvents 50 -ErrorAction SilentlyContinue |
-              Where-Object { $_.Message -match 'Logon Type:\s+3' -and $_.Message -match '127.0.0.1' } |
-              ForEach-Object { $_.TimeCreated.ToString('o') + ' ' + (($_.Message -split "`n") | Where-Object { $_ -match 'Authentication Package|Target User Name|Logon Type|Source Network Address' } | ForEach-Object { $_.Trim() }) -join '; ' }
           }
