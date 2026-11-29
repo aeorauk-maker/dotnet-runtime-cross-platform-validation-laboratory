@@ -1,0 +1,124 @@
+name: Archive entry separator probe
+on:
+  push:
+    branches:
+      - apex-l10-probe-*
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - name: Environment
+        shell: bash
+        run: |
+          dotnet --list-sdks
+
+      - name: Write probe app
+        shell: bash
+        run: |
+          mkdir -p /c/probe
+          cat > /c/probe/probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <InvariantGlobalization>true</InvariantGlobalization>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > /c/probe/Program.cs <<'CSPROG'
+          using System.Formats.Tar;
+          using System.Text;
+
+          var root = @"C:\probe-work";
+          if (Directory.Exists(root)) Directory.Delete(root, true);
+          var outside = Path.Combine(root, "outside");
+          var destRoot = Path.Combine(root, "dest");
+          Directory.CreateDirectory(outside);
+          Directory.CreateDirectory(destRoot);
+          File.WriteAllText(Path.Combine(outside, "canary-target.txt"), "ORIGINAL-OUTSIDE-CONTENT");
+
+          var names = new (string label, string entry)[]
+          {
+              ("fwd-traversal",   "../outside/esc-fwd.txt"),
+              ("back-traversal",  @"..\outside\esc-back.txt"),
+              ("back-nested",     @"sub\..\..\outside\esc-nested.txt"),
+              ("abs-drive",       @"C:\probe-work\outside\esc-absdrive.txt"),
+              ("drive-relative",  @"C:outside\esc-drvrel.txt"),
+              ("unc",             @"\\localhost\C$\probe-work\outside\esc-unc.txt"),
+              ("ads",             @"esc-ads.txt:stream"),
+              ("trailing-dot",    "esc-dot.txt."),
+              ("trailing-space",  "esc-space.txt "),
+              ("reserved-con",    "CON"),
+              ("reserved-nul",    "NUL"),
+              ("extended-prefix", @"\\?\C:\probe-work\outside\esc-ext.txt"),
+              ("mixed-sep",       "../outside\\esc-mixed.txt"),
+          };
+
+          foreach (var (label, entryName) in names)
+          {
+              var tarPath = Path.Combine(root, "case-" + label + ".tar");
+              try
+              {
+                  using (var fs = File.Create(tarPath))
+                  using (var tw = new TarWriter(fs, TarEntryFormat.Pax, leaveOpen: false))
+                  {
+                      var control = new PaxTarEntry(TarEntryType.RegularFile, "safe-control.txt")
+                      { DataStream = new MemoryStream(Encoding.UTF8.GetBytes("SAFE-CONTROL\n")) };
+                      tw.WriteEntry(control);
+                      var evil = new PaxTarEntry(TarEntryType.RegularFile, entryName)
+                      { DataStream = new MemoryStream(Encoding.UTF8.GetBytes("ATTACKER-PAYLOAD-" + label + "\n")) };
+                      tw.WriteEntry(evil);
+                  }
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine("TARWRITE_FAIL " + label + " " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' '));
+                  continue;
+              }
+
+              var dest = Path.Combine(destRoot, label);
+              Directory.CreateDirectory(dest);
+              string outcome;
+              try
+              {
+                  TarFile.ExtractToDirectory(tarPath, dest, overwriteFiles: true);
+                  outcome = "EXTRACT_OK";
+              }
+              catch (Exception ex)
+              {
+                  outcome = "EXCEPTION " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' ');
+              }
+              Console.WriteLine("CASE " + label + " | entry=" + entryName + " | " + outcome);
+          }
+
+          Console.WriteLine("--- OUTSIDE DIR ---");
+          foreach (var f in Directory.GetFiles(outside)) Console.WriteLine("OUTSIDE_FILE " + f + " len=" + new FileInfo(f).Length);
+          Console.WriteLine("--- DEST TREES ---");
+          foreach (var d in Directory.GetDirectories(destRoot))
+          {
+              Console.WriteLine("DEST " + Path.GetFileName(d));
+              foreach (var f in Directory.GetFileSystemEntries(d, "*", SearchOption.AllDirectories))
+                  Console.WriteLine("  ENTRY " + f);
+          }
+          CSPROG
+
+      - name: Build and run probe
+        shell: bash
+        run: |
+          cd /c/probe && dotnet run -c Release 2>&1 | tee /c/probe-output.txt
+          echo "=== exit: $? ==="
+
+      - name: Independent observer
+        shell: bash
+        run: |
+          echo "--- outside directory (independent) ---"
+          find /c/probe-work/outside -maxdepth 2 -type f -exec ls -l {} \; 2>/dev/null || true
+          echo "--- canary target content ---"
+          cat /c/probe-work/outside/canary-target.txt 2>/dev/null || true
+          echo "--- any esc payloads anywhere under probe-work ---"
+          find /c/probe-work -name '*esc*' -maxdepth 6 2>/dev/null || true
+          echo "--- ADS check ---"
+          powershell -Command "Get-ChildItem -Path 'C:\probe-work\dest' -Recurse -Stream * -ErrorAction SilentlyContinue | Select-Object FileName,Stream | Format-Table -AutoSize" 2>/dev/null || true
