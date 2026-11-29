@@ -1,0 +1,30 @@
+name: inert encrypted lab runner
+on:
+  push:
+    branches:
+      - 'apex-esc-kgc10-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: windows-latest
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Materialize caller-supplied payload
+        shell: pwsh
+        env:
+          LAB_B64: ${{ secrets.ESC_KGC10_LAB_B64 }}
+        run: |
+          New-Item -ItemType Directory -Force C:\kg | Out-Null
+          [IO.File]::WriteAllBytes('C:\kg\lab.zip', [Convert]::FromBase64String($env:LAB_B64))
+          Expand-Archive -Path C:\kg\lab.zip -DestinationPath C:\kg -Force
+          Get-ChildItem C:\kg | Format-Table Name,Length | Out-String | Write-Host
+      - name: Run payload
+        shell: pwsh
+        env:
+          ESC_KGC10_EVID_KEY: ${{ secrets.ESC_KGC10_EVID_KEY }}
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File C:\kg\run.ps1
