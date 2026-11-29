@@ -1,0 +1,45 @@
+name: "Inert AD default-ACL capability measurement (Samba AD-equivalent lab)"
+
+# Purpose: measure, as an ordinary authenticated domain user, which AD-integrated DNS record
+# writes, machine-account creation, and SPN writes are permitted by a freshly provisioned
+# domain's DEFAULT ACLs. Uses only disposable lab names and dummy lab passwords.
+on:
+  push:
+    branches: [ "apex-l15-adacl-*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure-default-acls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Samba AD tooling
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            samba samba-common-bin krb5-user dnsutils ldap-utils smbclient ldb-tools python3-pip
+          samba --version || true
+
+      - name: Provision isolated AD domain and measure default-ACL capability (inert lab)
+        run: |
+          set -o pipefail
+          sudo bash lab/l15/ad-acl-measure.sh 2>&1 | tee /tmp/l15-console.log
+          echo "console log lines: $(wc -l < /tmp/l15-console.log)"
+
+      - name: Upload raw measurement log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: l15-ad-default-acl-evidence
+          path: |
+            /tmp/l15-evidence/
+            /tmp/l15-console.log
+          if-no-files-found: warn
