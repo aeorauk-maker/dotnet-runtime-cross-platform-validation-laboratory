@@ -1,0 +1,59 @@
+name: NuGetScratch precreation two-user attack
+on:
+  push:
+    branches:
+      - 'apex-l26-attack*'
+
+jobs:
+  attack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup
+        shell: bash
+        run: |
+          set -x
+          sudo -n useradd -m -s /bin/bash attacker || true
+          sudo -n mkdir -p /root/l26-canary
+          echo CANARY-ONE | sudo -n tee /root/l26-canary/canary1.txt >/dev/null
+          echo CONTROL-OUTSIDE | sudo -n tee /root/l26-control.txt >/dev/null
+          which strace || echo "no strace"
+          sudo -n ls -la /root/l26-canary
+      - name: CONTROL root clean-path clear (bounded 30s, traced)
+        shell: bash
+        run: |
+          set +e
+          date -u
+          sudo -n rm -rf /tmp/NuGetScratchroot
+          timeout -k 3 30 sudo -n -H sh -c 'timeout -k 3 25 strace -f -tt -o /tmp/trace-control.txt -e trace=file,network env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet nuget locals temp --clear' 
+          echo "CONTROL_RC=$?"
+          date -u
+          echo "--- control trace tail ---"; sudo -n tail -15 /tmp/trace-control.txt 2>&1
+      - name: ATTACK root with attacker symlink (bounded 30s, traced)
+        shell: bash
+        run: |
+          set +e
+          date -u
+          sudo -n rm -rf /tmp/NuGetScratchroot
+          sudo -n -u attacker ln -s /root/l26-canary /tmp/NuGetScratchroot
+          ls -la /tmp/NuGetScratchroot
+          timeout -k 3 30 sudo -n -H sh -c 'timeout -k 3 25 strace -f -tt -o /tmp/trace-attack.txt -e trace=file,network env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet nuget locals temp --clear'
+          echo "ATTACK_RC=$?"
+          date -u
+          echo "--- attack trace tail ---"; sudo -n tail -25 /tmp/trace-attack.txt 2>&1
+          echo "--- observe ---"
+          sudo -n ls -la /root/l26-canary /tmp/NuGetScratchroot 2>&1
+          echo "CANARY1=$(sudo -n test -e /root/l26-canary/canary1.txt && echo yes || echo no)"
+          echo "CONTROL=$(sudo -n test -e /root/l26-control.txt && echo yes || echo no)"
+      - name: ATTACK B fixed attacker-owned dir + lock symlink
+        shell: bash
+        run: |
+          set +e
+          sudo -n rm -rf /tmp/NuGetScratchroot
+          sudo -n chown attacker:attacker / 2>/dev/null || true
+          sudo -n -u attacker sh -c 'mkdir -p /tmp/NuGetScratchroot && chmod 0777 /tmp/NuGetScratchroot && ln -s /root/l26-canary /tmp/NuGetScratchroot/lock'
+          ls -la /tmp/NuGetScratchroot 2>&1
+          sudo -n -H mkdir -p /root/l26-proj
+          timeout -k 3 40 sudo -n -H sh -c 'cd /root/l26-proj && timeout -k 3 35 env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 strace -f -tt -o /tmp/trace-b.txt -e trace=file env dotnet new console -n P --force >/dev/null 2>&1 && timeout -k 3 35 env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet restore >/dev/null 2>&1'
+          echo "ATTACKB_RC=$?"
+          sudo -n ls -la /root/l26-canary 2>&1
+          sudo -n find /root/l26-canary -maxdepth 2 2>&1 | head
