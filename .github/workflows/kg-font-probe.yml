@@ -1,5 +1,8 @@
 name: inert font render probe
 on:
+  push:
+    branches:
+      - 'apex-kg-c1-*'
   workflow_dispatch:
 permissions:
   contents: read
