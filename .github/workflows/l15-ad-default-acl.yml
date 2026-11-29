@@ -26,7 +26,9 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             samba samba-common-bin krb5-user dnsutils ldap-utils smbclient ldb-tools python3-pip
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq samba-ad-dc 2>/dev/null || true
           samba --version || true
+          dpkg -L samba 2>/dev/null | grep -E '/(sbin|bin)/' || true
 
       - name: Provision isolated AD domain and measure default-ACL capability (inert lab)
         run: |
