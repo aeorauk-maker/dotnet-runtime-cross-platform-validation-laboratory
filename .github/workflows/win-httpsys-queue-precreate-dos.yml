@@ -1,0 +1,125 @@
+name: Windows HttpSys queue pre-create Create-mode startup DoS probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/win-httpsys-queue-precreate-dos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Build Create-mode app and squatter
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force C:\pre-app-src | Out-Null
+          Set-Location C:\pre-app-src
+          @'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          '@ | Set-Content app.csproj -Encoding UTF8
+          @'
+          using Microsoft.AspNetCore.Server.HttpSys;
+          var builder = WebApplication.CreateBuilder(args);
+          builder.WebHost.UseHttpSys(o =>
+          {
+              o.UrlPrefixes.Add("http://localhost:8099/");
+              o.RequestQueueName = "labqueue";
+              o.RequestQueueMode = RequestQueueMode.Create;
+          });
+          var app = builder.Build();
+          app.MapGet("/", () => "ok");
+          app.Run();
+          '@ | Set-Content Program.cs -Encoding UTF8
+          dotnet publish -c Release -o C:\pre-app
+          New-Item -ItemType Directory -Force C:\pre-squat-src | Out-Null
+          Set-Location C:\pre-squat-src
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          '@ | Set-Content squatter.csproj -Encoding UTF8
+          @'
+          using System.Runtime.InteropServices;
+          internal static class Program
+          {
+              [StructLayout(LayoutKind.Sequential)]
+              private struct HTTPAPI_VERSION { public ushort Major; public ushort Minor; }
+              [DllImport("httpapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              private static extern uint HttpInitialize(HTTPAPI_VERSION version, uint flags, IntPtr reserved);
+              [DllImport("httpapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              private static extern uint HttpTerminate(uint flags, IntPtr reserved);
+              [DllImport("httpapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              private static extern uint HttpCreateRequestQueue(HTTPAPI_VERSION version, string? name, IntPtr securityAttributes, uint flags, out IntPtr handle);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              private static extern bool CloseHandle(IntPtr h);
+              private static void Main(string[] args)
+              {
+                  var version = new HTTPAPI_VERSION { Major = 2, Minor = 0 };
+                  Console.WriteLine($"INIT={HttpInitialize(version, 0x3, IntPtr.Zero)}");
+                  uint rc = HttpCreateRequestQueue(version, "labqueue", IntPtr.Zero, 0 /* CREATE */, out var handle);
+                  Console.WriteLine($"CREATE={rc} handle={handle != IntPtr.Zero}");
+                  if (rc != 0 || handle == IntPtr.Zero) { HttpTerminate(0x3, IntPtr.Zero); return; }
+                  Console.WriteLine("WAIT-CLOSE");
+                  while (!System.IO.File.Exists(@"C:\pre-pub\close.txt")) { System.Threading.Thread.Sleep(200); }
+                  Console.WriteLine("CLOSING");
+                  CloseHandle(handle);
+                  HttpTerminate(0x3, IntPtr.Zero);
+              }
+          }
+          '@ | Set-Content Program.cs -Encoding UTF8
+          dotnet publish -c Release -o C:\pre-squatter
+          icacls C:\pre-squatter /grant 'Users:(OI)(CI)RX' | Out-Null
+      - name: Standard user squats queue, app Create fails, control after close
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $low = 'lablowP'; $pw = 'Lp!' + [guid]::NewGuid().ToString('N').Substring(0,14) + '9a'
+          net user $low $pw /add /y | Out-Null
+          Start-Service seclogon -ErrorAction SilentlyContinue
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$low", $sec)
+          New-Item -ItemType Directory -Force C:\pre-pub | Out-Null
+          icacls C:\pre-pub /grant "${low}:(OI)(CI)M" | Out-Null
+          $sq = Start-Process -FilePath C:\pre-squatter\squatter.exe -Credential $cred -RedirectStandardOutput C:\pre-pub\sq-out.txt -RedirectStandardError C:\pre-pub\sq-err.txt -PassThru
+          Set-Content C:\pre-pub\sq.pid $sq.Id
+          for ($i=0; $i -lt 20; $i++) { if ((Test-Path C:\pre-pub\sq-out.txt) -and ((Get-Content C:\pre-pub\sq-out.txt -Raw) -match 'CREATE=')) { break }; Start-Sleep -Milliseconds 500 }
+          Get-Content C:\pre-pub\sq-out.txt -ErrorAction SilentlyContinue
+          Write-Host '--- start app while queue exists (Create should fail)'
+          $app = Start-Process -FilePath dotnet -ArgumentList 'C:\pre-app\app.dll' -WorkingDirectory C:\pre-app -PassThru -RedirectStandardOutput C:\pre-pub\app1-out.txt -RedirectStandardError C:\pre-pub\app1-err.txt
+          Set-Content C:\pre-pub\app1.pid $app.Id
+          Start-Sleep -Seconds 5
+          $blocked = $true
+          try { $r = Invoke-WebRequest http://localhost:8099/ -UseBasicParsing -TimeoutSec 5 -SkipHttpErrorCheck; if ($r.StatusCode -eq 200) { $blocked = $false; Write-Host "APP1-STATUS=$($r.StatusCode)" } } catch { Write-Host "APP1-ERROR=$($_.Exception.Message)" }
+          Write-Host "APP1-BLOCKED=$blocked"
+          Get-Content C:\pre-pub\app1-out.txt -ErrorAction SilentlyContinue | Select-Object -First 8
+          Get-Content C:\pre-pub\app1-err.txt -ErrorAction SilentlyContinue | Select-Object -First 12
+          try { Stop-Process -Id (Get-Content C:\pre-pub\app1.pid) -Force -ErrorAction SilentlyContinue } catch { }
+          Write-Host '--- close squatted queue, control app start'
+          Set-Content C:\pre-pub\close.txt 'close'
+          try { Wait-Process -Id ([int](Get-Content C:\pre-pub\sq.pid)) -Timeout 15 -ErrorAction SilentlyContinue } catch { }
+          Start-Sleep -Seconds 2
+          $app2 = Start-Process -FilePath dotnet -ArgumentList 'C:\pre-app\app.dll' -WorkingDirectory C:\pre-app -PassThru -RedirectStandardOutput C:\pre-pub\app2-out.txt -RedirectStandardError C:\pre-pub\app2-err.txt
+          Set-Content C:\pre-pub\app2.pid $app2.Id
+          $up = $false
+          for ($i=0; $i -lt 30; $i++) { try { $r = Invoke-WebRequest http://localhost:8099/ -UseBasicParsing -TimeoutSec 5; if ($r.StatusCode -eq 200) { $up = $true; break } } catch { }; Start-Sleep -Seconds 1 }
+          Write-Host "CONTROL-UP=$up"
+          try { Stop-Process -Id (Get-Content C:\pre-pub\app2.pid) -Force -ErrorAction SilentlyContinue } catch { }
+          try { Stop-Process -Id (Get-Content C:\pre-pub\sq.pid) -Force -ErrorAction SilentlyContinue } catch { }
+          Write-Host 'HTTPSYS-QUEUE-PRECREATE-DOS-COMPLETE'
