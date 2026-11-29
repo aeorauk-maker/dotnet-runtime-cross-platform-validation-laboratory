@@ -1,0 +1,110 @@
+name: inert PQC capability probe (F1)
+
+# Controlled capability probe on the owner's public validation runner.
+# Inert only: generated ephemeral test keys in-process, no credentials, no customer data,
+# no exploit payloads. Purpose: determine whether the shipped .NET 11.0.0 PQC APIs are
+# usable on any owned runner platform (stock vs locally built OpenSSL 3.5) so that the
+# ML-DSA/ML-KEM/composite artifact matrices have an executable backend.
+
+on:
+  push:
+    branches: ['apex-f1-pqc-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain and stock OpenSSL record
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          mkdir -p "$E"
+          { echo "date: $(date -u)"; echo; uname -a; echo; cat /etc/os-release; echo; openssl version -a; echo; dotnet --info; } > "$E/runtime-record.txt" 2>&1
+          cat "$E/runtime-record.txt"
+
+      - name: Probe stock runtime (expect PQC unsupported on stock OpenSSL 3.0)
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          cd "$GITHUB_WORKSPACE/f1-pqc-lab/probe"
+          dotnet build -c Release -v q
+          dotnet bin/Release/net11.0/probe.dll > "$E/probe-stock.txt" 2>&1 || echo "probe_exit=$?" >> "$E/probe-stock.txt"
+          sed -n '1,40p' "$E/probe-stock.txt"
+
+      - name: Build OpenSSL 3.5 from source (inert toolchain only)
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          cd /tmp
+          curl -fL --retry 3 -o ossl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz
+          sha256sum ossl.tar.gz | tee "$E/openssl-src.sha256.txt"
+          tar xzf ossl.tar.gz
+          cd openssl-3.5.0
+          ./Configure --prefix=/opt/ossl35 --libdir=lib shared no-tests no-docs > "$E/ossl-configure.txt" 2>&1
+          make -j"$(nproc)" build_sw > "$E/ossl-build.txt" 2>&1
+          make install_sw >> "$E/ossl-build.txt" 2>&1
+          LD_LIBRARY_PATH=/opt/ossl35/lib /opt/ossl35/bin/openssl version -a | tee "$E/openssl35-version.txt"
+          ls -la /opt/ossl35/lib | head -20
+
+      - name: Probe runtime with OpenSSL 3.5 selected
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          cd "$GITHUB_WORKSPACE/f1-pqc-lab/probe"
+          LD_LIBRARY_PATH=/opt/ossl35/lib dotnet bin/Release/net11.0/probe.dll > "$E/probe-ossl35.txt" 2>&1 || echo "probe_exit=$?" >> "$E/probe-ossl35.txt"
+          sed -n '1,160p' "$E/probe-ossl35.txt"
+
+      - name: Probe runtime with explicit OpenSSL soname override
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          cd "$GITHUB_WORKSPACE/f1-pqc-lab/probe"
+          LD_LIBRARY_PATH=/opt/ossl35/lib DOTNET_OPENSSL_VERSION_OVERRIDE=3.5 dotnet bin/Release/net11.0/probe.dll > "$E/probe-ossl35-override.txt" 2>&1 || echo "probe_exit=$?" >> "$E/probe-ossl35-override.txt"
+          sed -n '1,40p' "$E/probe-ossl35-override.txt"
+
+      - name: Upload inert capability evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f1-pqc-capability-linux
+          path: f1-pqc-lab/evidence/linux/
+          if-no-files-found: warn
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain record (Windows)
+        shell: pwsh
+        run: |
+          $E = "$env:GITHUB_WORKSPACE\f1-pqc-lab\evidence\windows"
+          New-Item -ItemType Directory -Force -Path $E | Out-Null
+          $out = @()
+          $out += "date: " + (Get-Date).ToUniversalTime().ToString("o")
+          $out += [System.Environment]::OSVersion.VersionString
+          $out += (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber | Format-List | Out-String)
+          $out += (dotnet --info | Out-String)
+          $out | Set-Content "$E\runtime-record.txt"
+          Get-Content "$E\runtime-record.txt"
+
+      - name: Probe stock runtime (CNG PQC path, if any)
+        shell: pwsh
+        run: |
+          $E = "$env:GITHUB_WORKSPACE\f1-pqc-lab\evidence\windows"
+          Set-Location "$env:GITHUB_WORKSPACE\f1-pqc-lab\probe"
+          dotnet build -c Release -v q
+          dotnet bin\Release\net11.0\probe.dll > "$E\probe-stock.txt" 2>&1
+          Write-Output "probe_exit=$LASTEXITCODE" | Add-Content "$E\probe-stock.txt"
+          Get-Content "$E\probe-stock.txt" -TotalCount 120
+
+      - name: Upload inert capability evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f1-pqc-capability-windows
+          path: f1-pqc-lab/evidence/windows/
+          if-no-files-found: warn
