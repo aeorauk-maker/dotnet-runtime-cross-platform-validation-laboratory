@@ -1,0 +1,57 @@
+name: Windows SYSTEM NuGet path recon
+on:
+  push:
+    branches:
+      - 'apex-l27-recon*'
+
+jobs:
+  recon:
+    runs-on: windows-latest
+    steps:
+      - name: Create standard user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          net user attacker 'L27-Pass!234' /add
+          net localgroup Users attacker /add
+          whoami
+          whoami /groups | Select-String -Pattern 'Administrators|Users'
+      - name: ACLs of candidate shared paths
+        shell: pwsh
+        run: |
+          foreach ($p in @('C:\Windows\Temp','C:\ProgramData','C:\Program Files (x86)\NuGet','C:\Program Files (x86)\NuGet\Config','C:\ProgramData\NuGet','C:\ProgramData\NuGet\Config')) {
+            Write-Host "=== $p ==="
+            if (Test-Path $p) { icacls $p } else { Write-Host "MISSING" }
+          }
+      - name: SYSTEM dotnet path resolution
+        shell: pwsh
+        run: |
+          $cmd = 'cmd /c "set > C:\ProgramData\l27-sysenv.txt & where dotnet >> C:\ProgramData\l27-sysenv.txt & dotnet nuget locals all --list > C:\ProgramData\l27-locals.txt 2>&1 & dotnet --info > C:\ProgramData\l27-info.txt 2>&1"'
+          schtasks /Create /TN l27sys /TR "$cmd" /SC ONCE /ST 23:59 /RU SYSTEM /RL HIGHEST /F
+          schtasks /Run /TN l27sys
+          Start-Sleep -Seconds 25
+          Write-Host '--- sysenv (TEMP/PROGRAM/APPDATA lines) ---'
+          Get-Content C:\ProgramData\l27-sysenv.txt -ErrorAction SilentlyContinue | Select-String -Pattern 'TEMP=|TMP=|ProgramData|PROGRAMDATA|ProgramFiles|APPDATA|LOCALAPPDATA|USERPROFILE|where dotnet'
+          Write-Host '--- dotnet nuget locals all --list ---'
+          Get-Content C:\ProgramData\l27-locals.txt -ErrorAction SilentlyContinue
+      - name: Standard user write tests
+        shell: pwsh
+        run: |
+          $pass = ConvertTo-SecureString 'L27-Pass!234' -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential ('attacker', $pass)
+          $script = @'
+          $r = @()
+          foreach ($p in @('C:\Windows\Temp','C:\ProgramData','C:\Program Files (x86)')) {
+            $f = Join-Path $p ('l27write-' + [guid]::NewGuid().ToString('N') + '.txt')
+            try { Set-Content -Path $f -Value 'x' -ErrorAction Stop; $r += "WRITE_OK $f"; Remove-Item $f -Force -ErrorAction SilentlyContinue } catch { $r += "WRITE_DENIED $p : $($_.Exception.Message)" }
+          }
+          try { New-Item -ItemType Directory -Path 'C:\ProgramData\NuGet' -Force -ErrorAction Stop | Out-Null; $r += 'MKDIR_OK C:\ProgramData\NuGet' } catch { $r += "MKDIR_DENIED C:\ProgramData\NuGet : $($_.Exception.Message)" }
+          try { New-Item -ItemType Directory -Path 'C:\ProgramData\NuGet\Config' -Force -ErrorAction Stop | Out-Null; $r += 'MKDIR_OK C:\ProgramData\NuGet\Config' } catch { $r += "MKDIR_DENIED Config : $($_.Exception.Message)" }
+          $r | Out-File -FilePath C:\Windows\Temp\l27-attacker-write.txt -Encoding utf8
+          '@
+          $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+          Start-Process powershell -Credential $cred -ArgumentList "-NoProfile -EncodedCommand $b64" -Wait -WindowStyle Hidden
+          Write-Host '--- attacker write results ---'
+          Get-Content C:\Windows\Temp\l27-attacker-write.txt -ErrorAction SilentlyContinue
+          Write-Host '--- if that failed, try direct file read of results ---'
+          if (Test-Path C:\Windows\Temp\l27-attacker-write.txt) { icacls C:\Windows\Temp\l27-attacker-write.txt }
