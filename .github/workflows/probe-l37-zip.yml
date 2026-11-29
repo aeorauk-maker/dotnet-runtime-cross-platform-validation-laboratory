@@ -49,7 +49,7 @@ jobs:
           echo '--- root extracts hostile-name matrix into /tmp/l37/dest-root ---'
           sudo -n dotnet /tmp/l37app/bin/Release/net11.0/L37.dll /tmp/l37/zips /tmp/l37/dest-root 2>&1 | head -40
           echo '--- root extracts archive into ATTACKER-OWNED dir containing symlink sub -> /root/l37-canary ---'
-          sudo -n dotnet /tmp/l37app/bin/Release/net11.0/L37.dll /tmp /tmp/l37-dest 2>&1 | head -20
+          sudo -n dotnet /tmp/l37app/bin/Release/net11.0/L37.dll /tmp/l37/symlinkdest.zip /tmp/l37-dest 2>&1 | head -20
           echo '--- root canary dir after ---'
           sudo -n ls -la /root/l37-canary 2>&1
           echo "PWNED_EXISTS=$(sudo -n test -e /root/l37-canary/pwned.txt && echo yes || echo no)"
