@@ -1,0 +1,88 @@
+name: inert PQC crafted-artifact matrix (F1)
+
+# Controlled, inert crafted-artifact matrix for the shipped .NET 11.0.0 post-quantum APIs.
+# Ephemeral generated test keys only; no credentials, no customer data, no exploit payloads against
+# any third party. Purpose: measure exactly which tampered/malformed/parameter-mismatched ML-DSA,
+# ML-KEM, composite-ML-KEM and X.509/CSR artifacts the shipped Microsoft API accepts or rejects.
+
+on:
+  push:
+    branches: ['apex-f1mx-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain record
+        shell: pwsh
+        run: |
+          $E = "$env:GITHUB_WORKSPACE\f1-pqc-lab\evidence\windows"
+          New-Item -ItemType Directory -Force -Path $E | Out-Null
+          $out = @()
+          $out += "date: " + (Get-Date).ToUniversalTime().ToString("o")
+          $out += (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber | Format-List | Out-String)
+          $out += (dotnet --info | Out-String)
+          $out | Set-Content "$E\runtime-record.txt"
+          Get-Content "$E\runtime-record.txt" -TotalCount 20
+      - name: Run crafted-artifact matrix (pass 1)
+        shell: pwsh
+        run: |
+          $E = "$env:GITHUB_WORKSPACE\f1-pqc-lab\evidence\windows"
+          Set-Location "$env:GITHUB_WORKSPACE\f1-pqc-lab\matrix\probe"
+          dotnet build -c Release -v q
+          dotnet bin\Release\net11.0\probe.dll > "$E\matrix-win-pass1.txt" 2>&1
+          Write-Output "exit=$LASTEXITCODE" | Add-Content "$E\matrix-win-pass1.txt"
+          Get-Content "$E\matrix-win-pass1.txt" | Select-Object -First 40
+      - name: Run crafted-artifact matrix (pass 2, fresh keys)
+        shell: pwsh
+        run: |
+          $E = "$env:GITHUB_WORKSPACE\f1-pqc-lab\evidence\windows"
+          Set-Location "$env:GITHUB_WORKSPACE\f1-pqc-lab\matrix\probe"
+          dotnet bin\Release\net11.0\probe.dll > "$E\matrix-win-pass2.txt" 2>&1
+          Write-Output "exit=$LASTEXITCODE" | Add-Content "$E\matrix-win-pass2.txt"
+          Get-Content "$E\matrix-win-pass2.txt" | Select-Object -Last 6
+      - name: Upload inert matrix evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f1-pqc-matrix-windows
+          path: f1-pqc-lab/evidence/windows/
+          if-no-files-found: warn
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain record
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          mkdir -p "$E"
+          { echo "date: $(date -u)"; uname -a; cat /etc/os-release | head -3; openssl version -a; dotnet --info; } > "$E/runtime-record.txt" 2>&1
+          head -40 "$E/runtime-record.txt"
+      - name: Run crafted-artifact matrix (pass 1)
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          cd "$GITHUB_WORKSPACE/f1-pqc-lab/matrix/probe"
+          dotnet build -c Release -v q
+          dotnet bin/Release/net11.0/probe.dll > "$E/matrix-linux-pass1.txt" 2>&1 || echo "exit=$?" >> "$E/matrix-linux-pass1.txt"
+          head -40 "$E/matrix-linux-pass1.txt"
+      - name: Run crafted-artifact matrix (pass 2, fresh keys)
+        run: |
+          E="$GITHUB_WORKSPACE/f1-pqc-lab/evidence/linux"
+          cd "$GITHUB_WORKSPACE/f1-pqc-lab/matrix/probe"
+          dotnet bin/Release/net11.0/probe.dll > "$E/matrix-linux-pass2.txt" 2>&1 || echo "exit=$?" >> "$E/matrix-linux-pass2.txt"
+          tail -6 "$E/matrix-linux-pass2.txt"
+      - name: Upload inert matrix evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f1-pqc-matrix-linux
+          path: f1-pqc-lab/evidence/linux/
+          if-no-files-found: warn
