@@ -1,0 +1,45 @@
+name: SDK shared temp instrumentation
+on:
+  push:
+    branches:
+      - 'apex-l26-probe*'
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instrument
+        shell: bash
+        run: |
+          set +e
+          echo "== whoami/tmp =="
+          id
+          echo "TMPDIR=${TMPDIR:-<unset>}"
+          ls -ld /tmp
+          dotnet --version
+          touch /tmp/it-mark
+          echo "== pre-existing /tmp top level =="
+          ls -la /tmp
+          echo "== dotnet new/restore/build as runner =="
+          mkdir -p /tmp/itwork && cd /tmp/itwork
+          dotnet new console -n ProbeApp --force > /tmp/it-new.log 2>&1
+          cd ProbeApp
+          dotnet restore > /tmp/it-restore.log 2>&1
+          dotnet build -c Release > /tmp/it-build.log 2>&1
+          dotnet run -c Release > /tmp/it-run.log 2>&1
+          echo "== new /tmp entries since mark (excluding our own work) =="
+          find /tmp -maxdepth 3 -newer /tmp/it-mark -printf '%M|%u|%g|%p\n' 2>/dev/null | grep -v '/tmp/itwork' | grep -v '/tmp/it-' | head -100
+          echo "== top-level /tmp after =="
+          ls -la /tmp
+          echo "== per-command logs tail =="
+          for f in /tmp/it-new.log /tmp/it-restore.log /tmp/it-build.log /tmp/it-run.log; do echo "--- $f"; tail -3 "$f"; done
+      - name: TMPDIR-relative candidates
+        shell: bash
+        run: |
+          set +e
+          echo "== dirs under /tmp matching dotnet/nuget/msbuild/clr =="
+          find /tmp -maxdepth 3 \( -iname '*dotnet*' -o -iname '*nuget*' -o -iname '*msbuild*' -o -iname 'clr-*' -o -iname '*.dotnet*' \) -printf '%M|%u|%g|%p\n' 2>/dev/null | head -60
+          echo "== recent entries with owner/mode =="
+          find /tmp -maxdepth 4 -newer /tmp/it-mark -printf '%M|%u|%g|%p\n' 2>/dev/null | grep -vE '/tmp/itwork|/tmp/it-' | head -120
+          echo "== env vars affecting caches =="
+          env | grep -iE 'TMP|HOME|NUGET|DOTNET|XDG' | sort
