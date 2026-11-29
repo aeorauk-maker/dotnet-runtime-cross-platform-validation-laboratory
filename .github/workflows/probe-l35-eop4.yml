@@ -32,7 +32,7 @@ jobs:
           sudo -n env -u XDG_RUNTIME_DIR nohup python3 /tmp/l35_fake_eop.py 240 "$PWD/probe/l35evil/bin/Release/net11.0/Evil.TestAdapter.dll" >/tmp/l35-eop-stdout.txt 2>&1 &
           sleep 2
           echo '=== collect run (root, direct vstest.console) ==='
-          timeout -k 5 180 sudo -n -H env -u XDG_RUNTIME_DIR VSTEST_ARTIFACTS_DIRECTORY=/root/l35-artifacts sh -c 'cd /root/t35e/T && dotnet /usr/share/dotnet/sdk/11.0.100/vstest.console.dll bin/Debug/net11.0/T.dll --artifactsProcessingMode-collect --testSessionCorrelationId:l35e2e -v q >/tmp/l35-collect.log 2>&1; echo COLLECT_RC=$?'
+          timeout -k 5 180 sudo -n -H env -u XDG_RUNTIME_DIR VSTEST_ARTIFACTS_DIRECTORY=/root/l35-artifacts sh -c 'cd /root/t35e/T && dotnet /usr/share/dotnet/sdk/11.0.100/vstest.console.dll bin/Debug/net11.0/T.dll --artifactsProcessingMode-collect --testSessionCorrelationId:l35e2e >/tmp/l35-collect.log 2>&1; echo COLLECT_RC=$?'
           pkill -f l35_fake_eop.py 2>/dev/null
           echo '=== fake host log ==='
           sudo -n grep -aE 'CONNECTED|SENT_SERIALIZED|PAYLOAD_ERR|EOF' /tmp/l35-eop/fake-eop.log 2>/dev/null | head -10
@@ -40,7 +40,7 @@ jobs:
           sudo -n find /root/l35-artifacts -type f -printf '%p %s bytes\n' 2>/dev/null | head -10
           for p in $(sudo -n find /root/l35-artifacts -name 'executionComplete.json' 2>/dev/null | head -1); do echo "--- $p"; sudo -n grep -ao 'Evil.TestAdapter.dll' "$p" | head -2; done
           echo '=== postprocess run (root) ==='
-          timeout -k 5 120 sudo -n -H env -u XDG_RUNTIME_DIR VSTEST_ARTIFACTS_DIRECTORY=/root/l35-artifacts sh -c 'dotnet /usr/share/dotnet/sdk/11.0.100/vstest.console.dll --artifactsProcessingMode-postprocess --testSessionCorrelationId:l35e2e -v q >/tmp/l35-postprocess.log 2>&1; echo POSTPROCESS_RC=$?'
+          timeout -k 5 120 sudo -n -H env -u XDG_RUNTIME_DIR VSTEST_ARTIFACTS_DIRECTORY=/root/l35-artifacts sh -c 'dotnet /usr/share/dotnet/sdk/11.0.100/vstest.console.dll --artifactsProcessingMode-postprocess --testSessionCorrelationId:l35e2e >/tmp/l35-postprocess.log 2>&1; echo POSTPROCESS_RC=$?'
           echo "EOP_CANARY_ROOT=$(sudo -n test -e /root/l35-eop/eop-canary && echo yes || echo no)"
           echo '--- canary content ---'; sudo -n cat /root/l35-eop/eop-canary 2>/dev/null
           echo '--- postprocess log ---'; sudo -n cat /tmp/l35-postprocess.log 2>/dev/null | head -20
