@@ -1,0 +1,41 @@
+name: L35 fake testhost race
+on:
+  push:
+    branches:
+      - 'apex-l35-fake*'
+
+jobs:
+  fake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        shell: bash
+        run: |
+          set +e
+          sudo -n useradd -m -s /bin/bash attacker 2>/dev/null || true
+          cp probe/l35_fake.py /tmp/l35_fake.py; chmod 755 /tmp/l35_fake.py
+          cp probe/l35_run.runsettings /tmp/l35_run.runsettings; chmod 644 /tmp/l35_run.runsettings
+          sudo -n -H mkdir -p /root/t35
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/t35 && dotnet new xunit -n T --force >/dev/null 2>&1'
+          sudo -n cp probe/l35_test2.cs /root/t35/T/UnitTest1.cs
+          sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/t35/T && timeout 180 dotnet build -v q >/tmp/l35-build2.log 2>&1; echo BUILD_RC=$?'
+          true
+      - name: Attacker fake-testhost race against root dotnet test
+        shell: bash
+        run: |
+          set +e
+          sudo -n rm -f /tmp/l35-fake.log
+          sudo -n -u attacker env -u XDG_RUNTIME_DIR nohup python3 /tmp/l35_fake.py 90 >/tmp/l35-fake-stdout.txt 2>&1 &
+          FAKEJOB=$!
+          sleep 1
+          timeout -k 5 120 sudo -n -H env -u XDG_RUNTIME_DIR sh -c 'export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; cd /root/t35/T && dotnet test --settings /tmp/l35_run.runsettings -v q >/tmp/l35-test2.log 2>&1; echo TEST_RC=$?'
+          sleep 2
+          echo '--- fake log ---'
+          sudo -n grep -aE 'START|CONNECTED|MSG|REPLIED_VERSION|EOF|TIMEOUT|ERR|DONE' /tmp/l35-fake.log 2>/dev/null | head -40 || true
+          echo '--- canary in fake log? ---'
+          sudo -n grep -ac 'CANARY-L35-RUNSETTINGS-SECRET' /tmp/l35-fake.log 2>/dev/null || true
+          echo '--- test log tail ---'
+          sudo -n tail -5 /tmp/l35-test2.log 2>/dev/null || true
+          kill $FAKEJOB 2>/dev/null
+          true
