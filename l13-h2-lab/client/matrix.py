@@ -498,6 +498,14 @@ def _base_cases():
                      data=[b"GET /admin HTTP/1.1\r\nHost: x\r\n\r\n"]))
     cases.append(req("f_cl25_data5", "GET /public CL=25 but DATA=5", "/public",
                      headers_extra=[("content-length", "25")], data=[b"hello"]))
+    # h2 -> h1 smuggle attempt with a syntactically VALID second request in the surplus body bytes:
+    # CL=1, first body byte 'X', remainder is a complete admin request line. If any hop forwards all
+    # bytes while advertising CL=1, the h1 backend would parse the remainder as a second request.
+    smug = b"X" + b"GET /admin HTTP/1.1\r\nHost: 127.0.0.1:5211\r\nConnection: keep-alive\r\n\r\n"
+    cases.append(req("f_cl1_valid_smug", "GET /public CL=1 DATA='X'+valid GET /admin request (h2->h1 smuggle)",
+                     "/public", headers_extra=[("content-length", "1")], data=[smug], linger=0.4))
+    cases.append(req("f_cl1_valid_smug_post", "POST /public CL=1 DATA='X'+valid GET /admin request",
+                     "/public", method="POST", headers_extra=[("content-length", "1")], data=[smug], linger=0.4))
     cases.append(req("f_post_smug", "POST /public body = pipelined GET /admin", "/public",
                      method="POST", data=[b"GET /admin HTTP/1.1\r\nHost: 127.0.0.1:5211\r\n\r\n"],
                      linger=0.3))

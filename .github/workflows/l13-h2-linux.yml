@@ -50,12 +50,15 @@ jobs:
       - name: Record loaded binaries
         run: |
           L="$GITHUB_WORKSPACE/l13-h2-lab"
-          RUNTIME_ROOT=$(dotnet --list-runtimes | grep 'Microsoft.AspNetCore.App 11' | head -1 | sed 's/.*\[\(.*\)\]/\1/')
+          RUNTIME_LINE=$(dotnet --list-runtimes | grep 'Microsoft.AspNetCore.App 11' | head -1)
+          RUNTIME_VER=$(echo "$RUNTIME_LINE" | awk '{print $2}')
+          RUNTIME_ROOT=$(echo "$RUNTIME_LINE" | sed 's/.*\[\(.*\)\]/\1/')
+          echo "runtime: $RUNTIME_LINE"
           {
             echo "host: $(uname -srm)"; echo "sdk: $(dotnet --version)"; echo
             echo "YARP assembly in build output:"; sha256sum "$L/gateway/bin/Release/net11.0/Yarp.ReverseProxy.dll"
             echo; echo "Kestrel runtime assembly ($RUNTIME_ROOT):"
-            sha256sum "$RUNTIME_ROOT/Microsoft.AspNetCore.Server.Kestrel.Core.dll" 2>/dev/null || true
+            sha256sum "$RUNTIME_ROOT/$RUNTIME_VER/Microsoft.AspNetCore.Server.Kestrel.Core.dll" 2>/dev/null || true
           } > "$L/evidence/loaded-binary-attestation.txt" 2>&1
 
       - name: Run h2c request matrix
