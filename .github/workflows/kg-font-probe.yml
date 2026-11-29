@@ -30,12 +30,14 @@ jobs:
       - name: Prepare loopback share
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path C:\kgprobe | Out-Null
-          Copy-Item C:\Windows\Fonts\arial.ttf C:\kgprobe\arial.ttf -Force
-          if (-not (Get-SmbShare -Name kgprobe -ErrorAction SilentlyContinue)) {
-            New-SmbShare -Name kgprobe -Path C:\kgprobe -FullAccess "$env:USERNAME" | Out-Null
+          foreach ($n in @('kgprobe','kgpaste')) {
+            New-Item -ItemType Directory -Force -Path "C:\$n" | Out-Null
+            Copy-Item C:\Windows\Fonts\arial.ttf "C:\$n\arial.ttf" -Force
+            if (-not (Get-SmbShare -Name $n -ErrorAction SilentlyContinue)) {
+              New-SmbShare -Name $n -Path "C:\$n" -FullAccess "$env:USERNAME" | Out-Null
+            }
           }
-          Get-SmbShare -Name kgprobe | Format-List
+          Get-SmbShare -Name kgprobe,kgpaste | Format-Table -AutoSize | Out-String | Write-Host
           Write-Host "SMB_CONNECTIONS_BASELINE:"; Get-SmbConnection -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Host
       - name: Run cases
         shell: pwsh
@@ -50,7 +52,7 @@ jobs:
           auditpol /set /subcategory:"Logon" /success:enable | Out-Null
           $baseline = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624} -MaxEvents 200 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Logon Type:\s+3' -and $_.Message -match '127.0.0.1' }).Count
           Write-Host "LOGON4624_BASELINE=$baseline"
-          foreach ($c in @('img','glyphs','font','paste-xaml','font-plain','direct-font')) {
+          foreach ($c in @('paste-xaml','img','glyphs','font','font-plain','direct-font')) {
             Write-Host "===== CASE $c ====="
             $env:KG_MODE = "xaml"
             if ($c -eq 'img')       { $env:KG_XAML = $env:KG_XAML_IMG;    $env:KG_RESTRICTIVE = "1" }
