@@ -1,0 +1,83 @@
+name: inert HTTP/2 request-matrix lab (parity checks)
+
+# Controlled, inert lab on the owner's public validation repository.
+# Purpose: check whether an HTTP/2 front request that a reverse-proxy gateway routes/authorizes
+# is delivered to the local backend with the same path/host/framing, or is rejected at ingress.
+# No exploit content, no credentials, no customer data: only loopback servers and inert canaries.
+
+on:
+  push:
+    branches: ['apex-l13-h2-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain record
+        run: |
+          L="$GITHUB_WORKSPACE/l13-h2-lab"
+          mkdir -p "$L/evidence" "$L/logs"
+          { echo "date: $(date -u)"; uname -a; echo; dotnet --info; } > "$L/evidence/runtime-record.txt" 2>&1
+
+      - name: Build lab
+        run: |
+          L="$GITHUB_WORKSPACE/l13-h2-lab"
+          cd "$L/gateway" && dotnet build -c Release -v q
+          cd "$L/backend" && dotnet build -c Release -v q
+
+      - name: Start servers and check readiness
+        run: |
+          L="$GITHUB_WORKSPACE/l13-h2-lab"
+          cd "$L/backend"
+          nohup dotnet bin/Release/net11.0/backend.dll >> "$L/logs/backend.log" 2>&1 &
+          cd "$L/gateway"
+          nohup dotnet bin/Release/net11.0/gateway.dll >> "$L/logs/gateway.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if python3 -c "import socket; s=socket.create_connection(('127.0.0.1',5211),1); s.close()" 2>/dev/null \
+               && python3 -c "import socket; s=socket.create_connection(('127.0.0.1',5210),1); s.close()" 2>/dev/null; then
+              echo "listeners ready after $i attempts"; break
+            fi
+            sleep 0.5
+          done
+
+      - name: Record loaded binaries
+        run: |
+          L="$GITHUB_WORKSPACE/l13-h2-lab"
+          RUNTIME_ROOT=$(dotnet --list-runtimes | grep 'Microsoft.AspNetCore.App 11' | head -1 | sed 's/.*\[\(.*\)\]/\1/')
+          {
+            echo "host: $(uname -srm)"; echo "sdk: $(dotnet --version)"; echo
+            echo "YARP assembly in build output:"; sha256sum "$L/gateway/bin/Release/net11.0/Yarp.ReverseProxy.dll"
+            echo; echo "Kestrel runtime assembly ($RUNTIME_ROOT):"
+            sha256sum "$RUNTIME_ROOT/Microsoft.AspNetCore.Server.Kestrel.Core.dll" 2>/dev/null || true
+          } > "$L/evidence/loaded-binary-attestation.txt" 2>&1
+
+      - name: Run h2c request matrix
+        run: |
+          L="$GITHUB_WORKSPACE/l13-h2-lab"
+          L13_LAB="$L" L13_EVID="$L/evidence" python3 "$L/client/matrix.py" h2c linuxr1 2>&1 | tee "$L/evidence/matrix-console.txt"
+
+      - name: Extract parity observations
+        run: |
+          L="$GITHUB_WORKSPACE/l13-h2-lab"
+          {
+            echo "cases: $(grep -c '^=== CASE' "$L/evidence/matrix-raw-linuxr1.log")"
+            echo
+            grep -E "^=== CASE|GW-IN|GW-ROUTE|GW-OUT|BE-IN|APP-|BE-OUT|client: events|body:" "$L/evidence/matrix-raw-linuxr1.log"
+          } > "$L/evidence/parity-extract.txt"
+          cp "$L/logs/"*.log "$L/evidence/" 2>/dev/null || true
+          ls -la "$L/evidence"
+          head -5 "$L/evidence/matrix-summary-linuxr1.tsv"
+
+      - name: Upload inert lab evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: l13-h2-linux-evidence
+          path: l13-h2-lab/evidence/
