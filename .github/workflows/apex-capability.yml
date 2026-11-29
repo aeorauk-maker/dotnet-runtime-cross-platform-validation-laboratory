@@ -1,0 +1,28 @@
+name: apex capability probe (generic, inert)
+on: [push, workflow_dispatch]
+jobs:
+  linux-two-user:
+    runs-on: ubuntu-latest
+    steps:
+      - name: create two local users and show identities
+        run: |
+          echo "HOST=$(hostname) WHOAMI=$(whoami)"
+          sudo useradd -m apexlow1 2>/dev/null || true
+          sudo useradd -m apexlow2 2>/dev/null || true
+          id apexlow1; id apexlow2
+          sudo -u apexlow1 sh -c 'id -u; echo candidate-from-low1 > /tmp/apex-low1.txt' || true
+          ls -l /tmp/apex-low1.txt || true
+          echo GENERIC_TWO_USER_LINUX_OK
+  windows-two-user:
+    runs-on: windows-latest
+    steps:
+      - name: create two local users and show identities
+        shell: powershell
+        run: |
+          Write-Output "HOST=$env:COMPUTERNAME WHOAMI=$(whoami)"
+          $p1 = ConvertTo-SecureString 'Apex-Generic-Pass-1!' -AsPlainText -Force
+          $p2 = ConvertTo-SecureString 'Apex-Generic-Pass-2!' -AsPlainText -Force
+          New-LocalUser -Name 'apexlow1' -Password $p1 -PasswordNeverExpires -ErrorAction SilentlyContinue
+          New-LocalUser -Name 'apexlow2' -Password $p2 -PasswordNeverExpires -ErrorAction SilentlyContinue
+          Get-LocalUser apexlow1,apexlow2 | Select-Object Name,Enabled | Format-Table -AutoSize
+          Write-Output "GENERIC_TWO_USER_WINDOWS_OK"
