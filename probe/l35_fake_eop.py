@@ -77,7 +77,16 @@ while time.time()<end:
                 if '"ProtocolVersion"' in m and not replied:
                     send_msg(s,{"MessageType":"ProtocolVersion","Payload":7}); replied=True; L("REPLIED_VERSION")
                 elif '"TestExecution.StartWithSources"' in m or '"TestExecution.StartWithTests"' in m:
-                    send_msg(s,completed_payload(True)); L("SENT_COMPLETED_INJECT")
+                    try:
+                        raw=open('/tmp/l35-payload.json').read().encode()
+                        out=bytearray(); l=len(raw)
+                        while True:
+                            b=l&0x7f; l>>=7
+                            if l: out.append(b|0x80)
+                            else: out.append(b); break
+                        s.sendall(bytes(out)+raw); L("SENT_SERIALIZED_COMPLETED_INJECT")
+                    except Exception as e:
+                        L("PAYLOAD_ERR "+str(e)[:120])
                     time.sleep(1); break
         except Exception as e:
             L(f"ERR {type(e).__name__} {str(e)[:80]}")
