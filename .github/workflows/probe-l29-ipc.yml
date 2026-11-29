@@ -8,6 +8,7 @@ jobs:
   ipc:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Setup
         shell: bash
         run: |
