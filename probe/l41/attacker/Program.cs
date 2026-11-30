@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Server.HttpSys;
 using System.Text;
 
 string mode = args.Length > 0 ? args[0] : "attach";
-string log = @"C:\l41-attacker-result.txt";
+string log = Path.Combine(Path.GetTempPath(), "l41-attacker-result.txt");
 void Log(string s)
 {
     File.AppendAllText(log, s + Environment.NewLine);
@@ -10,6 +10,7 @@ void Log(string s)
 }
 try { File.Delete(log); } catch { }
 Log($"WHOAMI={Environment.UserName} mode={mode}");
+Log("LOG=" + log);
 try
 {
     var builder = WebApplication.CreateBuilder(args);

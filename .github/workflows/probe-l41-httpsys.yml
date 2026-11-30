@@ -45,10 +45,11 @@ jobs:
           Write-Host '--- urlacls ---'
           netsh http show urlacl 2>&1 | Select-String -Pattern '5141' | Select-Object -First 10
           Write-Host '--- attacker scheduled task as standard user ---'
-          schtasks /Create /TN l41att /TR "dotnet `"$attackerDll`" attach" /SC ONCE /ST 23:59 /RU attacker /RP 'L41-Pass!234' /RL LIMITED /F 2>&1 | Select-Object -Last 2
-          schtasks /Run /TN l41att 2>&1 | Select-Object -Last 2
+          schtasks /Create /TN l41att /TR "dotnet `"$attackerDll`" attach" /SC ONCE /ST 23:59 /RU attacker /RP 'L41-Pass!234' /RL LIMITED /F 2>&1
+          schtasks /Run /TN l41att 2>&1
           Start-Sleep -Seconds 12
-          Write-Host '--- attacker result ---'; Get-Content C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          Write-Host '--- attacker result ---'; Get-Content 'C:\Users\attacker\AppData\Local\Temp\l41-attacker-result.txt' -ErrorAction SilentlyContinue
+          Write-Host '--- task query ---'; schtasks /Query /TN l41att /V /FO LIST 2>&1 | Select-String -Pattern 'Status|Last Result|Task To Run|Run As User' | Select-Object -First 8
           schtasks /Delete /TN l41att /F 2>&1 | Select-Object -Last 1
           Write-Host '--- request after attacker attempt ---'
           try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "REQ_FAIL: $($_.Exception.Message)" }
@@ -60,13 +61,14 @@ jobs:
           $ErrorActionPreference='Continue'
           $repo = (Get-Location).Path
           $attackerDll = Join-Path $repo 'probe\l41\attacker\bin\Release\net11.0\L41Attacker.dll'
-          Remove-Item C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
-          $cmd = "cmd.exe /c `"dotnet `"$attackerDll`" attach > C:\l41-ns-out.txt 2>&1`""
-          sc.exe create l41att binPath= $cmd obj= "NT AUTHORITY\NetworkService" start= demand 2>&1 | Select-Object -Last 2
-          sc.exe start l41att 2>&1 | Select-Object -Last 2
+          Remove-Item 'C:\Windows\Temp\l41-attacker-result.txt' -ErrorAction SilentlyContinue
+          $cmd = "cmd.exe /c `"dotnet `"$attackerDll`" attach > C:\Windows\Temp\l41-ns-out.txt 2>&1`""
+          sc.exe create l41att binPath= $cmd obj= "NT AUTHORITY\NetworkService" start= demand 2>&1
+          sc.exe start l41att 2>&1
           Start-Sleep -Seconds 12
-          Write-Host '--- NS wrapper out ---'; Get-Content C:\l41-ns-out.txt -ErrorAction SilentlyContinue | Select-Object -First 15
-          Write-Host '--- NS attacker result ---'; Get-Content C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          Write-Host '--- NS wrapper out ---'; Get-Content C:\Windows\Temp\l41-ns-out.txt -ErrorAction SilentlyContinue | Select-Object -First 15
+          Write-Host '--- NS attacker result ---'; Get-Content C:\Windows\Temp\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          Write-Host '--- sc query ---'; sc.exe query l41att 2>&1 | Select-Object -First 6
           Write-Host '--- request while NS attempted ---'
           try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "REQ_FAIL: $($_.Exception.Message)" }
           sc.exe stop l41att 2>&1 | Select-Object -Last 1
