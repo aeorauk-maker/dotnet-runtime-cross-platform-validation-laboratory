@@ -3,12 +3,22 @@ using System.Text;
 
 string mode = args.Length > 0 ? args[0] : "attach";
 string log = Path.Combine(Path.GetTempPath(), "l41-attacker-result.txt");
+string log2 = @"C:\Users\Public\l41-attacker-result.txt";
 void Log(string s)
 {
-    File.AppendAllText(log, s + Environment.NewLine);
     Console.WriteLine(s);
+    foreach (var target in new[] { log, log2 })
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.AppendAllText(target, s + Environment.NewLine);
+            return;
+        }
+        catch { }
+    }
 }
-try { File.Delete(log); } catch { }
+foreach (var target in new[] { log, log2 }) { try { File.Delete(target); } catch { } }
 Log($"WHOAMI={Environment.UserName} mode={mode}");
 Log("LOG=" + log);
 try

@@ -22,6 +22,9 @@ jobs:
           if (-not ($cfg -match '^SeBatchLogonRight')) { $cfg += "SeBatchLogonRight = *$sid" }
           $cfg | Set-Content C:\sec-after.inf
           secedit /configure /db C:\sec.sdb /cfg C:\sec-after.inf /areas USER_RIGHTS /quiet 2>$null
+          New-Item -ItemType Directory -Force 'C:\Users\attacker\AppData\Local\Temp' | Out-Null
+          icacls 'C:\Users\attacker' /grant 'attacker:(OI)(CI)F' /T | Out-Null
+          Remove-Item 'C:\Users\Public\l41-attacker-result.txt' -ErrorAction SilentlyContinue
           dotnet build probe/l41/victim/L41Victim.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l41/attacker/L41Attacker.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           Write-Host "BUILT"
@@ -52,7 +55,10 @@ jobs:
           Start-Sleep -Seconds 12
           if ($p) { Write-Host "ATTACKER_HAS_EXITED=$($p.HasExited)"; if ($p.HasExited) { Write-Host "ATTACKER_EXIT=$($p.ExitCode)" } }
           Write-Host '--- attacker result ---'
+          Write-Host "ATT_TEMP_EXISTS=$(Test-Path $attTemp)"
           Get-Content $attTemp -ErrorAction SilentlyContinue
+          Write-Host '--- attacker public fallback log ---'
+          Get-Content 'C:\Users\Public\l41-attacker-result.txt' -ErrorAction SilentlyContinue
           Write-Host '--- dotnet processes with owners ---'
           Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | ForEach-Object {
             $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue
