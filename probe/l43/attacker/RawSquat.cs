@@ -54,12 +54,23 @@ internal static class RawSquat
             var r = HttpReceiveHttpRequest(queue, 0, 0, buf, (uint)buf.Length, out var bytes, IntPtr.Zero);
             if (r == 0 && bytes > 0)
             {
-                var ascii = Encoding.ASCII.GetString(buf, 0, (int)Math.Min(bytes, 4096));
+                var n = (int)Math.Min(bytes, 8192);
                 Log($"RAW_RECEIVED bytes={bytes}");
-                foreach (var m in new[] { "L43SECRET", "X-L43-CANARY", "GET " })
+                var hex = Convert.ToHexString(buf, 0, Math.Min(n, 96));
+                Log("RAW_HEX=" + hex);
+                foreach (var enc in new[] { Encoding.Unicode, Encoding.UTF8, Encoding.ASCII })
                 {
-                    var idx = ascii.IndexOf(m, StringComparison.Ordinal);
-                    if (idx >= 0) Log($"CAPTURED_MARKER {m} :: " + ascii.Substring(idx, Math.Min(160, ascii.Length - idx)).Replace('\r', ' ').Replace('\n', ' '));
+                    var text = enc.GetString(buf, 0, n);
+                    foreach (var m in new[] { "L43SECRET", "X-L43-CANARY", "Cookie", "/secret", "/health", "auth=" })
+                    {
+                        var idx = text.IndexOf(m, StringComparison.OrdinalIgnoreCase);
+                        if (idx >= 0)
+                        {
+                            var start = Math.Max(0, idx - 40);
+                            var seg = text.Substring(start, Math.Min(220, text.Length - start)).Replace('\r', ' ').Replace('\n', ' ');
+                            Log($"CAPTURED_MARKER enc={enc.WebName} {m} :: {seg}");
+                        }
+                    }
                 }
                 Log("CAPTURED_ONE=1");
             }

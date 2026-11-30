@@ -49,14 +49,14 @@ jobs:
             if ((Get-Content C:\l43-victim-out.txt -ErrorAction SilentlyContinue) -match 'L43_VICTIM_LISTENING') { break }
             Start-Sleep -Seconds 1
           }
-          Write-Host '--- baseline health ---'
+          Write-Host '--- startup canary race (first requests right after listen) ---'
           for ($i=0; $i -lt 3; $i++) {
-            try { $r = (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5151/health' -TimeoutSec 5).Content; Write-Host "HEALTH${i}=$r" } catch { Write-Host "HEALTH${i}_FAIL: $($_.Exception.Message)" }
+            try { $r = (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5151/secret' -Headers @{'X-L43-CANARY'='L43SECRET'; 'Cookie'='auth=L43SECRET-COOKIE'} -TimeoutSec 4).Content; Write-Host "STARTUP_SECRET${i}=$r" } catch { Write-Host "STARTUP_SECRET${i}_FAIL: $($_.Exception.Message)" }
           }
-          Write-Host '--- canary requests to victim URL ---'
+          Write-Host '--- load canary race (60 requests) ---'
           $ok=0; $fail=0
-          for ($i=0; $i -lt 5; $i++) {
-            try { $r = (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5151/secret' -Headers @{'X-L43-CANARY'='L43SECRET'; 'Cookie'='auth=L43SECRET-COOKIE'} -TimeoutSec 5).Content; Write-Host "SECRET${i}=$r"; $ok++ } catch { Write-Host "SECRET${i}_FAIL: $($_.Exception.Message)"; $fail++ }
+          for ($i=0; $i -lt 60; $i++) {
+            try { $r = (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5151/secret' -Headers @{'X-L43-CANARY'='L43SECRET'; 'Cookie'='auth=L43SECRET-COOKIE'} -TimeoutSec 3).Content; if ($r -match 'VICTIM') { $ok++ } } catch { $fail++ }
           }
           Write-Host "SECRET_OK=$ok SECRET_FAIL=$fail"
           Start-Sleep -Seconds 6
