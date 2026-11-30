@@ -1,0 +1,36 @@
+name: L42 QUIC availability probe
+on:
+  push:
+    branches:
+      - 'apex-l42*'
+
+jobs:
+  quic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe msquic availability
+        shell: bash
+        run: |
+          set +e
+          echo '=== ldconfig msquic ==='
+          ldconfig -p 2>/dev/null | grep -i msquic
+          echo '=== apt-cache libmsquic ==='
+          apt-cache policy libmsquic 2>/dev/null | head -6
+          echo '=== try install from MS feed ==='
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/pmp.deb && sudo dpkg -i /tmp/pmp.deb && sudo apt-get update -qq && sudo apt-get install -y libmsquic 2>&1 | tail -5
+          echo "INSTALL_RC=$?"
+          ldconfig -p 2>/dev/null | grep -i msquic
+          echo '=== dotnet info ==='
+          dotnet --info 2>/dev/null | grep -iE 'Version|RID' | head -6
+          true
+      - name: Minimal Kestrel HTTP/3 loopback test
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l42/L42.csproj -c Release -v q >/tmp/l42-build.log 2>&1
+          echo "BUILD_RC=$?"; tail -3 /tmp/l42-build.log
+          timeout 90 dotnet probe/l42/bin/Release/net11.0/L42.dll > /tmp/l42-out.txt 2>&1
+          echo "RUN_RC=$?"
+          cat /tmp/l42-out.txt
+          true
