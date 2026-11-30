@@ -58,6 +58,8 @@ jobs:
             Write-Host "CANARY_REQ_OK=$ok CANARY_REQ_FAIL=$fail"
             Start-Sleep -Seconds 6
           }
+          Write-Host '--- after attacker handle: request admin URL again ---'
+          try { $r = (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5142/health' -TimeoutSec 4).Content; Write-Host "AFTER_SHUTDOWN_REQ=$r" } catch { Write-Host "AFTER_SHUTDOWN_REQ_FAIL: $($_.Exception.Message)" }
           Write-Host '--- attacker raw log post-request ---'
           Get-Content $pub -ErrorAction SilentlyContinue
           Write-Host '--- admin victim log after (should never consume) ---'

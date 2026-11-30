@@ -35,6 +35,9 @@ internal static class RawHttp
             return;
         }
         log("HTTP_CREATE_OK");
+        var sd0 = HttpShutdownRequestQueue(queue);
+        log($"QUEUE_SHUTDOWN_IMMEDIATE rc={sd0} err={Marshal.GetLastWin32Error()}");
+        return;
         var buf = new byte[65536];
         for (int i = 0; i < 40; i++)
         {
