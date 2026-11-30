@@ -77,18 +77,23 @@ jobs:
             try { $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/probe -TimeoutSec 5).Content; Write-Host "PROBE$i=$r" } catch { Write-Host "PROBE${i}_FAIL: $($_.Exception.Message)" }
           }
           Write-Host "ATTRIBUTION victim=$victimCount attacker=$attackerCount other=$other"
-          Write-Host '--- servicestate with both running ---'
-          netsh http show servicestate view=requestq verbose 2>&1 | Select-String -Pattern 'l41victim|Process ID|URL group|Registered URLs|5141' | Select-Object -First 25
-          Write-Host '--- stop victim, keep attacker ---'
-          $victimProc = Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | Where-Object { $_.CommandLine -like '*L41Victim.dll*' }
-          if ($victimProc) { Write-Host "VICTIM_PID=$($victimProc.ProcessId)"; Stop-Process -Id $victimProc.ProcessId -Force -ErrorAction SilentlyContinue }
-          Start-Sleep -Seconds 3
-          Write-Host "ATTACKER_ALIVE_AFTER_VICTIM_STOP=" + (-not $p.HasExited)
-          for ($i=0; $i -lt 5; $i++) {
-            try { $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content; Write-Host "POSTSTOP${i}=$r" } catch { Write-Host "POSTSTOP${i}_FAIL: $($_.Exception.Message)" }
+          Write-Host '--- wait for attacker SERVER_STARTING ---'
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            $c = Get-Content 'C:\Users\Public\l41-attacker-result.txt' -ErrorAction SilentlyContinue
+            if ($c -match 'SERVER_STARTING') { break }
+            Start-Sleep -Seconds 2
           }
-          try { $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/probe -TimeoutSec 5).Content; Write-Host "POSTSTOP_PROBE=$r" } catch { Write-Host "POSTSTOP_PROBE_FAIL: $($_.Exception.Message)" }
-          Write-Host '--- attacker full log after victim stop ---'
+          Write-Host '--- attacker log at SERVER_STARTING ---'
+          Get-Content 'C:\Users\Public\l41-attacker-result.txt' -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 5
+          if ($p) { Write-Host "ATTACKER_HAS_EXITED_NOW=$($p.HasExited)"; if ($p.HasExited) { Write-Host "ATTACKER_EXIT_NOW=$($p.ExitCode)" } }
+          Write-Host '--- servicestate l41victim context ---'
+          $ss = netsh http show servicestate view=requestq verbose 2>&1
+          $ss | Select-String -Pattern 'l41victim' -Context 2,14 | Select-Object -First 4
+          Write-Host '--- netstat 5141 ---'
+          netstat -ano | Select-String -Pattern ':5141' | Select-Object -First 6
+          Write-Host '--- attacker log final ---'
           Get-Content 'C:\Users\Public\l41-attacker-result.txt' -ErrorAction SilentlyContinue
           Write-Host '--- victim log tail ---'
           Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue | Select-Object -Last 25
