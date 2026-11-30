@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Logging;
 
 static X509Certificate2 MakeCert()
 {
@@ -19,11 +20,12 @@ static X509Certificate2 MakeCert()
 
 Console.WriteLine("QUIC_LISTENER_SUPPORTED=" + TryQuicSupport());
 var builder = WebApplication.CreateBuilder(args);
+builder.Logging.SetMinimumLevel(LogLevel.Debug);
 builder.WebHost.ConfigureKestrel(k =>
 {
     k.Listen(IPAddress.Loopback, 5443, o =>
     {
-        o.Protocols = HttpProtocols.Http3;
+        o.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
         o.UseHttps(MakeCert());
     });
 });
