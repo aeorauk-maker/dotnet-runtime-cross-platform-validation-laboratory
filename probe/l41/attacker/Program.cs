@@ -24,7 +24,7 @@ Log($"WHOAMI={Environment.UserName} mode={mode}");
 
 if (mode == "raw")
 {
-    RawHttp.Run(Log);
+    RawHttp.Run(Log, args.Length > 1 ? args[1] : "l41victim");
     return;
 }
 

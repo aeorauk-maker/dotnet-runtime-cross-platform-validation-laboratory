@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("L41Attacker")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+89d5fc32f90f35d6dd6a2aa84cdc400912c4e0a5")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+8d7f2b0411729de9d415ae32cfb714cc4bfc8072")]
 [assembly: System.Reflection.AssemblyProductAttribute("L41Attacker")]
 [assembly: System.Reflection.AssemblyTitleAttribute("L41Attacker")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
