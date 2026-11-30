@@ -1,0 +1,65 @@
+name: L48 Kestrel per-SNI mTLS host binding
+on:
+  push:
+    branches:
+      - 'apex-l48*'
+
+jobs:
+  sni:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup certs, config, build
+        shell: bash
+        run: |
+          set +e
+          mkdir -p /tmp/l48
+          cd /tmp/l48
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out root.crt -days 2 -subj "/CN=L48 Root CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout client.key -out client.csr -subj "/CN=l48-client" 2>/dev/null
+          openssl x509 -req -in client.csr -CA root.crt -CAkey root.key -CAcreateserial -out client.crt -days 2 2>/dev/null
+          openssl pkcs12 -export -out client.pfx -inkey client.key -in client.crt -passout pass:test 2>/dev/null
+          for h in public secure; do
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout $h.key -out $h.crt -days 2 -subj "/CN=$h.example.com" -addext "subjectAltName=DNS:$h.example.com" 2>/dev/null
+            openssl pkcs12 -export -out $h.pfx -inkey $h.key -in $h.crt -passout pass:test 2>/dev/null
+          done
+          sudo cp root.crt /usr/local/share/ca-certificates/l48-root.crt
+          sudo update-ca-certificates >/dev/null 2>&1
+          ls -la /tmp/l48
+          cat > probe/l48/appsettings.json <<'JSON'
+          {
+            "Kestrel": {
+              "Endpoints": {
+                "SniEndpoint": {
+                  "Url": "https://127.0.0.1:5491",
+                  "Sni": {
+                    "public.example.com": {
+                      "Certificate": { "Path": "/tmp/l48/public.pfx", "Password": "test" },
+                      "ClientCertificateMode": "NoCertificate",
+                      "Protocols": "Http1"
+                    },
+                    "secure.example.com": {
+                      "Certificate": { "Path": "/tmp/l48/secure.pfx", "Password": "test" },
+                      "ClientCertificateMode": "RequireCertificate",
+                      "Protocols": "Http1"
+                    }
+                  }
+                }
+              }
+            }
+          }
+          JSON
+          cat probe/l48/appsettings.json
+          dotnet build probe/l48/L48.csproj -c Release -v q >/tmp/l48-build.log 2>&1
+          echo "BUILD_RC=$?"; tail -3 /tmp/l48-build.log
+          true
+      - name: Run per-SNI mTLS host mismatch matrix
+        shell: bash
+        run: |
+          set +e
+          cp probe/l48/appsettings.json probe/l48/bin/Release/net11.0/appsettings.json
+          cd probe/l48/bin/Release/net11.0
+          L48_CLIENT_PFX=/tmp/l48/client.pfx timeout 120 dotnet L48.dll > /tmp/l48-out.txt 2>&1
+          echo "RUN_RC=$?"
+          cat /tmp/l48-out.txt
+          true
