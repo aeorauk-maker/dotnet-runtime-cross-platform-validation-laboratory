@@ -43,9 +43,9 @@ catch (Exception e)
 }
 try
 {
-    var handler = new HttpClientHandler
+    var handler = new SocketsHttpHandler
     {
-        ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
+        SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
     };
     using var client = new HttpClient(handler);
     using var req = new HttpRequestMessage(HttpMethod.Get, "https://localhost:5443/q3");
