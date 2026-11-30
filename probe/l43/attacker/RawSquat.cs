@@ -24,16 +24,17 @@ internal static class RawSquat
     [StructLayout(LayoutKind.Sequential)]
     private struct HTTP_BINDING_INFO { public uint Flags; public IntPtr RequestQueueHandle; }
 
-    internal static void Run(string queueName, string? ownUrl)
+    internal static void Run(string queueName, string mode, string? ownUrl)
     {
         void Log(string s) => File.AppendAllText(@"C:\Users\Public\l43-squat.txt", s + Environment.NewLine);
         var ver = new HTTPAPI_VERSION { Major = 2, Minor = 0 };
         Log($"WHOAMI={Environment.UserName} mode=squat queue={queueName}");
         Log($"INIT rc={HttpInitialize(ver, HTTP_INITIALIZE_SERVER, IntPtr.Zero)}");
-        var rc = HttpCreateRequestQueue(ver, queueName, IntPtr.Zero, 0, out var queue);
-        Log($"CREATE rc={rc} err={Marshal.GetLastWin32Error()} handle={queue}");
+        var flags = mode == "open" ? 1u : 0u; // 1 = HTTP_CREATE_REQUEST_QUEUE_FLAG_OPEN_EXISTING
+        var rc = HttpCreateRequestQueue(ver, queueName, IntPtr.Zero, flags, out var queue);
+        Log($"CREATE mode={mode} rc={rc} err={Marshal.GetLastWin32Error()} handle={queue}");
         if (rc != 0) { Log("CREATE_FAILED"); return; }
-        Log("SQUAT_QUEUE_CREATED");
+        Log(mode == "open" ? "OPEN_EXISTING_OK" : "SQUAT_QUEUE_CREATED");
         // bind own url group to this queue to be a receiver, optionally register own URL
         var ss = HttpCreateServerSession(ver, out var sid, 0);
         var ug = HttpCreateUrlGroup(sid, out var group, 0);
