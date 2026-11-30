@@ -150,6 +150,8 @@ try
 {
     await using var conn = await QuicConnection.ConnectAsync(QuicOpts(clientCert));
     Console.WriteLine($"H3_CERT_CONNECTED alpn={conn.NegotiatedApplicationProtocol}");
+    try { Console.WriteLine("H3_CERT_REQUEST " + await H3Request(conn)); }
+    catch (Exception ex) { Console.WriteLine("H3_CERT_REQUEST_FAIL " + ex.GetType().Name + " :: " + (ex.InnerException?.Message ?? ex.Message)); }
 }
 catch (Exception e) { Console.WriteLine("H3_CERT_FAIL " + e.GetType().Name + " :: " + (e.InnerException?.Message ?? e.Message)); }
 
