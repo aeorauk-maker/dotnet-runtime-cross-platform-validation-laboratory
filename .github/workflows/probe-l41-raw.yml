@@ -1,0 +1,62 @@
+name: L41raw HttpSys raw queue receive
+on:
+  push:
+    branches:
+      - 'apex-l41raw*'
+
+jobs:
+  raw:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          net user attacker 'L41-Pass!234' /add 2>$null
+          net localgroup Users attacker /add 2>$null
+          New-Item -ItemType Directory -Force 'C:\Users\attacker\AppData\Local\Temp' | Out-Null
+          icacls 'C:\Users\attacker' /grant 'attacker:(OI)(CI)F' /T | Out-Null
+          Remove-Item 'C:\Users\Public\l41-attacker-result.txt' -ErrorAction SilentlyContinue
+          dotnet build probe/l41/victim/L41Victim.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          dotnet build probe/l41/attacker/L41Attacker.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          Write-Host "BUILT"
+      - name: Raw receive test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          $repo = (Get-Location).Path
+          $victimDll = Join-Path $repo 'probe\l41\victim\bin\Release\net11.0\L41Victim.dll'
+          $attackerDll = Join-Path $repo 'probe\l41\attacker\bin\Release\net11.0\L41Attacker.dll'
+          $pub = 'C:\Users\Public\l41-attacker-result.txt'
+          Start-Process -FilePath dotnet -ArgumentList "`"$victimDll`"" -RedirectStandardOutput C:\l41-victim-out.txt -RedirectStandardError C:\l41-victim-err.txt -WindowStyle Hidden
+          Start-Sleep -Seconds 10
+          Write-Host '--- baseline ---'
+          try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "BASELINE_FAIL: $($_.Exception.Message)" }
+          $pass = ConvertTo-SecureString 'L41-Pass!234' -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential ('attacker', $pass)
+          $p = Start-Process -FilePath 'C:\Program Files\dotnet\dotnet.exe' -Credential $cred -ArgumentList "`"$attackerDll`" raw" -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+          Write-Host "RAW_PID=$($p.Id)"
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            $c = Get-Content $pub -ErrorAction SilentlyContinue
+            if ($c -match 'HTTP_CREATE_OK|HTTP_CREATE_FAILED') { break }
+            Start-Sleep -Seconds 2
+          }
+          Write-Host '--- raw attacker log (pre-requests) ---'
+          Get-Content $pub -ErrorAction SilentlyContinue
+          if ((Get-Content $pub -ErrorAction SilentlyContinue) -match 'HTTP_CREATE_OK') {
+            Write-Host '--- sending canary requests ---'
+            $ok=0; $fail=0
+            for ($i=0; $i -lt 20; $i++) {
+              try { $null = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5141/secret' -Headers @{'X-L41-CANARY'='L41SECRET123'} -TimeoutSec 3; $ok++ } catch { $fail++ }
+            }
+            Write-Host "REQ_OK=$ok REQ_FAIL=$fail"
+            Start-Sleep -Seconds 5
+          }
+          Write-Host '--- raw attacker log (post-requests) ---'
+          Get-Content $pub -ErrorAction SilentlyContinue
+          if ($p -and -not $p.HasExited) { Write-Host "RAW_HAS_EXITED=False"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } else { Write-Host "RAW_HAS_EXITED=True"; if ($p) { Write-Host "RAW_EXIT=$($p.ExitCode)" } }
+          Write-Host '--- victim log tail ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue | Select-Object -Last 6
+          Get-Process dotnet -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          true

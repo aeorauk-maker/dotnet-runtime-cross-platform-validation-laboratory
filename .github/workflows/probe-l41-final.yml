@@ -2,7 +2,7 @@ name: L41 HttpSys cross-user final
 on:
   push:
     branches:
-      - 'apex-l41*'
+      - 'apex-l41'
 
 jobs:
   final:
