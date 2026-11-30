@@ -40,6 +40,8 @@ static QuicClientConnectionOptions Opts(bool setCallback, bool acceptAny, string
     var o = new QuicClientConnectionOptions
     {
         RemoteEndPoint = new IPEndPoint(IPAddress.Loopback, 5481),
+        DefaultCloseErrorCode = 0x0a,
+        DefaultStreamErrorCode = 0x0a,
         ClientAuthenticationOptions = new SslClientAuthenticationOptions
         {
             TargetHost = targetHost,
@@ -62,8 +64,8 @@ async Task<string> Try(string name, bool setCallback, bool acceptAny, string tar
     }
     catch (Exception e)
     {
-        var inner = e.InnerException;
-        return $"{name}: FAIL {e.GetType().Name} :: {(inner?.GetType().Name + " " + inner?.Message) ?? e.Message}";
+        var detail = e.ToString().Replace("\n", " | ").Replace("\r", " ");
+        return $"{name}: FAIL {detail}";
     }
 }
 
