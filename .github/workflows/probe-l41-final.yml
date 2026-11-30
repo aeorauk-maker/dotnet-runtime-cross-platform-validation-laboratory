@@ -71,10 +71,10 @@ jobs:
               $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content
               Write-Host "REQ$i=$r"
               if ($r -like '*VICTIM*') { $victimCount++ } elseif ($r -like '*ATTACKER*') { $attackerCount++ } else { $other++ }
-            } catch { Write-Host "REQ$i_FAIL: $($_.Exception.Message)" }
+            } catch { Write-Host "REQ${i}_FAIL: $($_.Exception.Message)" }
           }
           for ($i=0; $i -lt 5; $i++) {
-            try { $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/probe -TimeoutSec 5).Content; Write-Host "PROBE$i=$r" } catch { Write-Host "PROBE$i_FAIL: $($_.Exception.Message)" }
+            try { $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/probe -TimeoutSec 5).Content; Write-Host "PROBE$i=$r" } catch { Write-Host "PROBE${i}_FAIL: $($_.Exception.Message)" }
           }
           Write-Host "ATTRIBUTION victim=$victimCount attacker=$attackerCount other=$other"
           Write-Host '--- victim log tail ---'
