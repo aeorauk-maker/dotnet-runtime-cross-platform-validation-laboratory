@@ -33,3 +33,13 @@ jobs:
           echo "RUN_RC=$?"
           cat /tmp/l42-out.txt
           true
+      - name: HTTP3 vs HTTP2 mTLS enforcement differential
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l42mtls/L42Mtls.csproj -c Release -v q >/tmp/l42mtls-build.log 2>&1
+          echo "MTLS_BUILD_RC=$?"; tail -3 /tmp/l42mtls-build.log
+          timeout 120 dotnet probe/l42mtls/bin/Release/net11.0/L42Mtls.dll > /tmp/l42mtls-out.txt 2>&1
+          echo "MTLS_RUN_RC=$?"
+          cat /tmp/l42mtls-out.txt
+          true
