@@ -1,0 +1,28 @@
+name: L47 HTTP3 client cert validation
+on:
+  push:
+    branches:
+      - 'apex-l47*'
+
+jobs:
+  h3cert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libmsquic and build
+        shell: bash
+        run: |
+          set +e
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libmsquic 2>&1 | tail -2
+          ldconfig -p | grep -i msquic
+          dotnet build probe/l47/L47.csproj -c Release -v q >/tmp/l47-build.log 2>&1
+          echo "BUILD_RC=$?"; tail -3 /tmp/l47-build.log
+          true
+      - name: Run HTTP/3 default cert validation matrix
+        shell: bash
+        run: |
+          set +e
+          timeout 120 dotnet probe/l47/bin/Release/net11.0/L47.dll > /tmp/l47-out.txt 2>&1
+          echo "RUN_RC=$?"
+          cat /tmp/l47-out.txt
+          true
