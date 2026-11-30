@@ -26,6 +26,7 @@ jobs:
           sudo cp root.crt /usr/local/share/ca-certificates/l48-root.crt
           sudo update-ca-certificates >/dev/null 2>&1
           ls -la /tmp/l48
+          cd "$GITHUB_WORKSPACE"
           cat > probe/l48/appsettings.json <<'JSON'
           {
             "Kestrel": {
