@@ -15,50 +15,61 @@ jobs:
           $ErrorActionPreference='Continue'
           net user attacker 'L41-Pass!234' /add 2>$null
           net localgroup Users attacker /add 2>$null
-          dotnet build probe/l41/victim/L41Victim.csproj -c Release -v q
-          dotnet build probe/l41/attacker/L41Attacker.csproj -c Release -v q
+          $sid = (New-Object System.Security.Principal.NTAccount('attacker')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+          Write-Host "ATTACKER_SID=$sid"
+          # grant SeBatchLogonRight so a scheduled task can run as the standard user
+          secedit /export /cfg C:\sec-before.inf /quiet 2>$null
+          $cfg = Get-Content C:\sec-before.inf
+          $cfg = $cfg -replace '^SeBatchLogonRight\s*=.*$', "SeBatchLogonRight = *$sid"
+          if (-not ($cfg -match '^SeBatchLogonRight')) { $cfg += "SeBatchLogonRight = *$sid" }
+          $cfg | Set-Content C:\sec-after.inf
+          secedit /configure /db C:\sec.sdb /cfg C:\sec-after.inf /areas USER_RIGHTS /quiet 2>$null
+          Write-Host "SECEDIT_RC=$LASTEXITCODE"
+          dotnet build probe/l41/victim/L41Victim.csproj -c Release -v q 2>&1 | Select-Object -Last 2
+          dotnet build probe/l41/attacker/L41Attacker.csproj -c Release -v q 2>&1 | Select-Object -Last 2
           Write-Host "BUILT"
-      - name: Victim up (admin) then attacker attach attempts
+      - name: Victim up then standard-user attacker attempts
         shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
-          Start-Process -FilePath dotnet -ArgumentList 'probe/l41/victim/bin/Release/net11.0/L41Victim.dll' -RedirectStandardOutput C:\l41-victim-out.txt -RedirectStandardError C:\l41-victim-err.txt -WindowStyle Hidden
+          $repo = (Get-Location).Path
+          $victimDll = Join-Path $repo 'probe\l41\victim\bin\Release\net11.0\L41Victim.dll'
+          $attackerDll = Join-Path $repo 'probe\l41\attacker\bin\Release\net11.0\L41Attacker.dll'
+          Start-Process -FilePath dotnet -ArgumentList $victimDll -RedirectStandardOutput C:\l41-victim-out.txt -RedirectStandardError C:\l41-victim-err.txt -WindowStyle Hidden
           Start-Sleep -Seconds 10
-          Write-Host '--- victim out ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue
-          Write-Host '--- victim err ---'; Get-Content C:\l41-victim-err.txt -ErrorAction SilentlyContinue
+          Write-Host '--- victim out ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue | Select-Object -First 5
           Write-Host '--- baseline request ---'
           try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "BASELINE_FAIL: $($_.Exception.Message)" }
           Write-Host '--- victim queue state (admin) ---'
-          netsh http show servicestate view=requestq 2>&1 | Select-String -Pattern 'l41|Queue|Process' | Select-Object -First 20
+          netsh http show servicestate view=requestq 2>&1 | Select-String -Pattern 'l41|Request queue|Process ID' | Select-Object -First 20
           Write-Host '--- urlacls ---'
-          netsh http show urlacl 2>&1 | Select-String -Pattern '5141|l41' | Select-Object -First 10
-          $pass = ConvertTo-SecureString 'L41-Pass!234' -AsPlainText -Force
-          $cred = New-Object System.Management.Automation.PSCredential ('attacker', $pass)
-          Write-Host '--- attacker attach attempt (standard user) ---'
-          try {
-            Start-Process -FilePath dotnet -Credential $cred -ArgumentList 'probe/l41/attacker/bin/Release/net11.0/L41Attacker.dll attach' -WorkingDirectory (Get-Location) -WindowStyle Hidden -Wait -ErrorAction Stop
-          } catch { Write-Host "ATTACKER_START_ERR: $($_.Exception.Message)" }
-          Start-Sleep -Seconds 3
+          netsh http show urlacl 2>&1 | Select-String -Pattern '5141' | Select-Object -First 10
+          Write-Host '--- attacker scheduled task as standard user ---'
+          schtasks /Create /TN l41att /TR "dotnet `"$attackerDll`" attach" /SC ONCE /ST 23:59 /RU attacker /RP 'L41-Pass!234' /RL LIMITED /F 2>&1 | Select-Object -Last 2
+          schtasks /Run /TN l41att 2>&1 | Select-Object -Last 2
+          Start-Sleep -Seconds 12
           Write-Host '--- attacker result ---'; Get-Content C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          schtasks /Delete /TN l41att /F 2>&1 | Select-Object -Last 1
           Write-Host '--- request after attacker attempt ---'
           try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "REQ_FAIL: $($_.Exception.Message)" }
-          Write-Host '--- victim out after ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue
-          Write-Host '--- victim err after ---'; Get-Content C:\l41-victim-err.txt -ErrorAction SilentlyContinue
-      - name: Attacker create-own control and delegation attempt
+          Write-Host '--- victim out after ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue | Select-Object -First 12
+          Write-Host '--- victim err after ---'; Get-Content C:\l41-victim-err.txt -ErrorAction SilentlyContinue | Select-Object -First 10
+      - name: NetworkService wrapper attach attempt
         shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
-          $pass = ConvertTo-SecureString 'L41-Pass!234' -AsPlainText -Force
-          $cred = New-Object System.Management.Automation.PSCredential ('attacker', $pass)
-          Write-Host '--- attacker create-own control ---'
-          try {
-            $p = Start-Process -FilePath dotnet -Credential $cred -ArgumentList 'probe/l41/attacker/bin/Release/net11.0/L41Attacker.dll createown' -WorkingDirectory (Get-Location) -WindowStyle Hidden -PassThru
-            Start-Sleep -Seconds 8
-            Write-Host ("CREATEOWN_ALIVE=" + (-not $p.HasExited))
-            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          } catch { Write-Host "CREATEOWN_ERR: $($_.Exception.Message)" }
-          Get-Content C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
-          Write-Host '--- cleanup: kill victim ---'
+          $repo = (Get-Location).Path
+          $attackerDll = Join-Path $repo 'probe\l41\attacker\bin\Release\net11.0\L41Attacker.dll'
+          Remove-Item C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          $cmd = "cmd.exe /c `"dotnet `"$attackerDll`" attach > C:\l41-ns-out.txt 2>&1`""
+          sc.exe create l41att binPath= $cmd obj= "NT AUTHORITY\NetworkService" start= demand 2>&1 | Select-Object -Last 2
+          sc.exe start l41att 2>&1 | Select-Object -Last 2
+          Start-Sleep -Seconds 12
+          Write-Host '--- NS wrapper out ---'; Get-Content C:\l41-ns-out.txt -ErrorAction SilentlyContinue | Select-Object -First 15
+          Write-Host '--- NS attacker result ---'; Get-Content C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          Write-Host '--- request while NS attempted ---'
+          try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "REQ_FAIL: $($_.Exception.Message)" }
+          sc.exe stop l41att 2>&1 | Select-Object -Last 1
+          sc.exe delete l41att 2>&1 | Select-Object -Last 1
           Get-Process dotnet -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Get-Process | Where-Object { $_.ProcessName -like 'L41*' } | Stop-Process -Force -ErrorAction SilentlyContinue
           true
