@@ -1,0 +1,64 @@
+name: L41 HttpSys queue isolation
+on:
+  push:
+    branches:
+      - 'apex-l41*'
+
+jobs:
+  httpsys:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup attacker user and build apps
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          net user attacker 'L41-Pass!234' /add 2>$null
+          net localgroup Users attacker /add 2>$null
+          dotnet build probe/l41/victim/L41Victim.csproj -c Release -v q
+          dotnet build probe/l41/attacker/L41Attacker.csproj -c Release -v q
+          Write-Host "BUILT"
+      - name: Victim up (admin) then attacker attach attempts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          Start-Process -FilePath dotnet -ArgumentList 'probe/l41/victim/bin/Release/net11.0/L41Victim.dll' -RedirectStandardOutput C:\l41-victim-out.txt -RedirectStandardError C:\l41-victim-err.txt -WindowStyle Hidden
+          Start-Sleep -Seconds 10
+          Write-Host '--- victim out ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue
+          Write-Host '--- victim err ---'; Get-Content C:\l41-victim-err.txt -ErrorAction SilentlyContinue
+          Write-Host '--- baseline request ---'
+          try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "BASELINE_FAIL: $($_.Exception.Message)" }
+          Write-Host '--- victim queue state (admin) ---'
+          netsh http show servicestate view=requestq 2>&1 | Select-String -Pattern 'l41|Queue|Process' | Select-Object -First 20
+          Write-Host '--- urlacls ---'
+          netsh http show urlacl 2>&1 | Select-String -Pattern '5141|l41' | Select-Object -First 10
+          $pass = ConvertTo-SecureString 'L41-Pass!234' -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential ('attacker', $pass)
+          Write-Host '--- attacker attach attempt (standard user) ---'
+          try {
+            Start-Process -FilePath dotnet -Credential $cred -ArgumentList 'probe/l41/attacker/bin/Release/net11.0/L41Attacker.dll attach' -WorkingDirectory (Get-Location) -WindowStyle Hidden -Wait -ErrorAction Stop
+          } catch { Write-Host "ATTACKER_START_ERR: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 3
+          Write-Host '--- attacker result ---'; Get-Content C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          Write-Host '--- request after attacker attempt ---'
+          try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "REQ_FAIL: $($_.Exception.Message)" }
+          Write-Host '--- victim out after ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue
+          Write-Host '--- victim err after ---'; Get-Content C:\l41-victim-err.txt -ErrorAction SilentlyContinue
+      - name: Attacker create-own control and delegation attempt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          $pass = ConvertTo-SecureString 'L41-Pass!234' -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential ('attacker', $pass)
+          Write-Host '--- attacker create-own control ---'
+          try {
+            $p = Start-Process -FilePath dotnet -Credential $cred -ArgumentList 'probe/l41/attacker/bin/Release/net11.0/L41Attacker.dll createown' -WorkingDirectory (Get-Location) -WindowStyle Hidden -PassThru
+            Start-Sleep -Seconds 8
+            Write-Host ("CREATEOWN_ALIVE=" + (-not $p.HasExited))
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          } catch { Write-Host "CREATEOWN_ERR: $($_.Exception.Message)" }
+          Get-Content C:\l41-attacker-result.txt -ErrorAction SilentlyContinue
+          Write-Host '--- cleanup: kill victim ---'
+          Get-Process dotnet -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Process | Where-Object { $_.ProcessName -like 'L41*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          true
