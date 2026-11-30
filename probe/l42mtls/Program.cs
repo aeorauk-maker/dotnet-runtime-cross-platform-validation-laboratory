@@ -75,6 +75,48 @@ try
 }
 catch (Exception e) { Console.WriteLine("H2_CERT_FAIL " + e.GetType().Name + " :: " + (e.InnerException?.Message ?? e.Message)); }
 
+
+static byte[] Varint(int v)
+{
+    if (v < 64) return new[] { (byte)v };
+    if (v < 16384) return new[] { (byte)(0x40 | (v >> 8)), (byte)(v & 0xff) };
+    return new[] { (byte)(0x80 | (v >> 24)), (byte)((v >> 16) & 0xff), (byte)((v >> 8) & 0xff), (byte)(v & 0xff) };
+}
+static byte[] QpackIndexed(int staticIndex) => new[] { (byte)(0xC0 | staticIndex) };
+static byte[] QpackLiteralStaticName(int staticNameIndex, string value)
+{
+    var namePart = new List<byte> { (byte)(0x50 | staticNameIndex) };
+    var vb = Encoding.UTF8.GetBytes(value);
+    namePart.Add((byte)vb.Length);
+    namePart.AddRange(vb);
+    return namePart.ToArray();
+}
+static byte[] Http3Frame(int type, byte[] payload)
+{
+    var t = Varint(type); var l = Varint(payload.Length);
+    var all = new List<byte>(); all.AddRange(t); all.AddRange(l); all.AddRange(payload);
+    return all.ToArray();
+}
+
+async Task<string> H3Request(QuicConnection conn)
+{
+    await using var stream = await conn.OpenOutboundStreamAsync(QuicStreamType.Bidirectional);
+    var headers = new List<byte>();
+    headers.Add(0x00); headers.Add(0x00); // QPACK field section prefix: RIC=0, DeltaBase=0
+    headers.AddRange(QpackIndexed(17));  // :method GET
+    headers.AddRange(QpackIndexed(23));  // :scheme https
+    headers.AddRange(QpackLiteralStaticName(1, "/secret"));       // :path
+    headers.AddRange(QpackLiteralStaticName(0, "localhost:5444")); // :authority
+    var frame = Http3Frame(0x01, headers.ToArray());
+    await stream.WriteAsync(frame);
+    await stream.FlushAsync();
+    var buf = new byte[8192];
+    var read = await stream.ReadAsync(buf, 0, buf.Length);
+    var text = Encoding.ASCII.GetString(buf, 0, read);
+    var marker = text.IndexOf("MTLS-SECRET", StringComparison.Ordinal);
+    return $"read={read} ascii={text.Replace("\r","").Replace("\n","")} MARKER={(marker >= 0 ? "FOUND" : "absent")}";
+}
+
 static QuicClientConnectionOptions QuicOpts(X509Certificate2? cert)
 {
     var o = new QuicClientConnectionOptions
@@ -98,6 +140,8 @@ try
 {
     await using var conn = await QuicConnection.ConnectAsync(QuicOpts(null));
     Console.WriteLine($"H3_NOCERT_CONNECTED alpn={conn.NegotiatedApplicationProtocol}");
+    try { Console.WriteLine("H3_NOCERT_REQUEST " + await H3Request(conn)); }
+    catch (Exception ex) { Console.WriteLine("H3_NOCERT_REQUEST_FAIL " + ex.GetType().Name + " :: " + ex.Message); }
 }
 catch (Exception e) { Console.WriteLine("H3_NOCERT_REJECT " + e.GetType().Name + " :: " + (e.InnerException?.Message ?? e.Message)); }
 
