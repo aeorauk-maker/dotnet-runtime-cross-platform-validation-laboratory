@@ -52,9 +52,9 @@ jobs:
             $p = Start-Process -FilePath 'C:\Program Files\dotnet\dotnet.exe' -Credential $cred -ArgumentList "`"$attackerDll`" attach" -WorkingDirectory $repo -WindowStyle Hidden -PassThru -ErrorAction Stop
             Write-Host "ATTACKER_PID=$($p.Id)"
           } catch { Write-Host "ATTACKER_LAUNCH_ERR: $($_.Exception.Message)" }
-          Start-Sleep -Seconds 12
+          Start-Sleep -Seconds 25
           if ($p) { Write-Host "ATTACKER_HAS_EXITED=$($p.HasExited)"; if ($p.HasExited) { Write-Host "ATTACKER_EXIT=$($p.ExitCode)" } }
-          Write-Host '--- attacker result ---'
+          Write-Host '--- attacker full log ---'
           Write-Host "ATT_TEMP_EXISTS=$(Test-Path $attTemp)"
           Get-Content $attTemp -ErrorAction SilentlyContinue
           Write-Host '--- attacker public fallback log ---'
@@ -64,8 +64,21 @@ jobs:
             $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue
             "PID=$($_.ProcessId) USER=$($o.User) CMD=$($_.CommandLine)"
           }
-          Write-Host '--- request while attacker attempt runs ---'
-          try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "REQ_FAIL: $($_.Exception.Message)" }
+          Write-Host '--- repeated requests attribution ---'
+          $victimCount=0; $attackerCount=0; $other=0
+          for ($i=0; $i -lt 10; $i++) {
+            try {
+              $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content
+              Write-Host "REQ$i=$r"
+              if ($r -like '*VICTIM*') { $victimCount++ } elseif ($r -like '*ATTACKER*') { $attackerCount++ } else { $other++ }
+            } catch { Write-Host "REQ$i_FAIL: $($_.Exception.Message)" }
+          }
+          for ($i=0; $i -lt 5; $i++) {
+            try { $r = (Invoke-WebRequest -UseBasicParsing http://localhost:5141/probe -TimeoutSec 5).Content; Write-Host "PROBE$i=$r" } catch { Write-Host "PROBE$i_FAIL: $($_.Exception.Message)" }
+          }
+          Write-Host "ATTRIBUTION victim=$victimCount attacker=$attackerCount other=$other"
+          Write-Host '--- victim log tail ---'
+          Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue | Select-Object -Last 25
           if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
           Write-Host '--- victim out after ---'; Get-Content C:\l41-victim-out.txt -ErrorAction SilentlyContinue | Select-Object -First 10
           Write-Host '--- victim err after ---'; Get-Content C:\l41-victim-err.txt -ErrorAction SilentlyContinue | Select-Object -First 10
