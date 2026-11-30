@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Logging;
+using System.Net.Quic;
+using System.Net.Security;
 
 static X509Certificate2 MakeCert()
 {
@@ -20,6 +22,7 @@ static X509Certificate2 MakeCert()
 
 Console.WriteLine("QUIC_LISTENER_SUPPORTED=" + TryQuicSupport());
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.UseQuic();
 builder.Logging.SetMinimumLevel(LogLevel.Debug);
 builder.WebHost.ConfigureKestrel(k =>
 {
@@ -58,6 +61,27 @@ catch (Exception e)
 {
     Console.WriteLine("HTTP3_REQUEST_FAIL " + e.GetType().FullName + " :: " + e.Message);
     Console.WriteLine("INNER=" + e.InnerException?.GetType().FullName + " :: " + e.InnerException?.Message);
+}
+try
+{
+    var quicOptions = new QuicClientConnectionOptions
+    {
+        RemoteEndPoint = new IPEndPoint(IPAddress.Loopback, 5443),
+        DefaultCloseErrorCode = 0x0a,
+        DefaultStreamErrorCode = 0x0a,
+        ClientAuthenticationOptions = new SslClientAuthenticationOptions
+        {
+            TargetHost = "localhost",
+            ApplicationProtocols = new List<SslApplicationProtocol> { SslApplicationProtocol.Http3 },
+            RemoteCertificateValidationCallback = (_, _, _, _) => true,
+        },
+    };
+    using var conn = await QuicConnection.ConnectAsync(quicOptions);
+    Console.WriteLine("RAW_QUIC_OK alpn=" + conn.NegotiatedApplicationProtocol.ToString());
+}
+catch (Exception e)
+{
+    Console.WriteLine("RAW_QUIC_FAIL " + e.GetType().FullName + " :: " + e.Message);
 }
 await app.StopAsync();
 Console.WriteLine("DONE");

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("L42")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+eb8c749d47d4ee34726ac6a53488cc2088b9dfc7")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+2a9ab1094ee5a004b28fb173bb6ed55b830c91e3")]
 [assembly: System.Reflection.AssemblyProductAttribute("L42")]
 [assembly: System.Reflection.AssemblyTitleAttribute("L42")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
