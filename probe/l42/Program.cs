@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 
 static X509Certificate2 MakeCert()
 {
@@ -16,10 +17,11 @@ static X509Certificate2 MakeCert()
     return X509CertificateLoader.LoadPkcs12(c.Export(X509ContentType.Pfx), null);
 }
 
+Console.WriteLine("QUIC_LISTENER_SUPPORTED=" + TryQuicSupport());
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(k =>
 {
-    k.Listen(IPAddress.Loopback, 0, o =>
+    k.Listen(IPAddress.Loopback, 5443, o =>
     {
         o.Protocols = HttpProtocols.Http3;
         o.UseHttps(MakeCert());
@@ -27,13 +29,16 @@ builder.WebHost.ConfigureKestrel(k =>
 });
 var app = builder.Build();
 app.MapGet("/q3", () => "HTTP3-OK");
-await app.StartAsync();
-var addr = app.Urls.FirstOrDefault();
-Console.WriteLine($"KESTREL_STARTED {addr}");
-var port = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
-    .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.First();
-var uri = new Uri(port.Replace("https://", "https://"));
-Console.WriteLine("ADDRESS=" + uri);
+try
+{
+    await app.StartAsync();
+    Console.WriteLine("KESTREL_STARTED_HTTP3 https://localhost:5443/q3");
+}
+catch (Exception e)
+{
+    Console.WriteLine("KESTREL_START_FAIL " + e.GetType().FullName + " :: " + e.Message);
+    return;
+}
 try
 {
     var handler = new HttpClientHandler
@@ -41,7 +46,7 @@ try
         ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
     };
     using var client = new HttpClient(handler);
-    using var req = new HttpRequestMessage(HttpMethod.Get, uri.ToString());
+    using var req = new HttpRequestMessage(HttpMethod.Get, "https://localhost:5443/q3");
     req.Version = HttpVersion.Version30;
     req.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
     var resp = await client.SendAsync(req);
@@ -50,6 +55,19 @@ try
 catch (Exception e)
 {
     Console.WriteLine("HTTP3_REQUEST_FAIL " + e.GetType().FullName + " :: " + e.Message);
+    Console.WriteLine("INNER=" + e.InnerException?.GetType().FullName + " :: " + e.InnerException?.Message);
 }
 await app.StopAsync();
 Console.WriteLine("DONE");
+
+static string TryQuicSupport()
+{
+    try
+    {
+        var t = Type.GetType("System.Net.Quic.QuicListener, System.Net.Quic");
+        if (t == null) return "TYPE_MISSING";
+        var p = t.GetProperty("IsSupported");
+        return p != null ? p.GetValue(null)?.ToString() ?? "NULL" : "PROP_MISSING";
+    }
+    catch (Exception e) { return "EX:" + e.GetType().Name; }
+}
