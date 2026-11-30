@@ -20,7 +20,7 @@ static X509Certificate2 MakeRoot(string? nameConstraintsDns)
             {
                 using (w.PushSequence())    // GeneralSubtree
                 {
-                    w.WriteCharacterString(new Asn1Tag(TagClass.ContextSpecific, 2), nameConstraintsDns, UniversalTagNumber.IA5String); // dNSName [2]
+                    w.WriteCharacterString(UniversalTagNumber.IA5String, nameConstraintsDns, new Asn1Tag(TagClass.ContextSpecific, 2)); // dNSName [2]
                 }
             }
         }
@@ -58,11 +58,6 @@ static string ChainInfo(X509Certificate2 leaf, X509Certificate2 root, string? ap
     var el = string.Join(",", chain.ChainElements.Select(e => string.Join("|", e.ChainElementStatus.Select(s => s.Status.ToString()))));
     return $"ok={ok};status=[{st}];elements=[{el}]";
 }
-static string VerifyHostname(X509Certificate2 leaf, string host)
-{
-    try { return "VerifyHostname=" + leaf.VerifyHostname(host); }
-    catch (Exception e) { return "VerifyHostname=EX:" + e.GetType().Name; }
-}
 
 const string ServerAuth = "1.3.6.1.5.5.7.3.1";
 const string ClientAuth = "1.3.6.1.5.5.7.3.2";
@@ -80,7 +75,6 @@ void Run(string rootName, string? nc, string name, string[] sans, string? eku, s
         chain_plain = ChainInfo(leaf, root, null),
         chain_serverauth = ChainInfo(leaf, root, ServerAuth),
         chain_clientauth = ChainInfo(leaf, root, ClientAuth),
-        hostname = hostnameHost == null ? null : VerifyHostname(leaf, hostnameHost),
     }));
     leaf.Dispose(); root.Dispose();
 }
