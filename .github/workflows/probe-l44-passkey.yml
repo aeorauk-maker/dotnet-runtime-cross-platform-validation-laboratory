@@ -1,0 +1,36 @@
+name: L44 passkey origin validation
+on:
+  push:
+    branches:
+      - 'apex-l44*'
+
+jobs:
+  passkey:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l44/L44.csproj -c Release -v q >/tmp/l44-build.log 2>&1
+          echo "BUILD_RC=$?"; tail -3 /tmp/l44-build.log
+          true
+      - name: Default validation matrix (vulnerable if attack signin ok)
+        shell: bash
+        run: |
+          set +e
+          cd probe/l44
+          timeout 120 dotnet bin/Release/net11.0/L44.dll > /tmp/l44-default.txt 2>&1
+          echo "RUN_RC=$?"
+          cat /tmp/l44-default.txt
+          true
+      - name: Strict ValidateOrigin guard control
+        shell: bash
+        run: |
+          set +e
+          cd probe/l44
+          L44_STRICT=1 timeout 120 dotnet bin/Release/net11.0/L44.dll > /tmp/l44-strict.txt 2>&1
+          echo "RUN_RC=$?"
+          cat /tmp/l44-strict.txt
+          true
