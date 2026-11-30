@@ -1,0 +1,60 @@
+name: L41 diag attacker task
+on:
+  push:
+    branches:
+      - 'apex-l41*'
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          net user attacker 'L41-Pass!234' /add 2>$null
+          net localgroup Users attacker /add 2>$null
+          $sid = (New-Object System.Security.Principal.NTAccount('attacker')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+          secedit /export /cfg C:\sec-before.inf /quiet 2>$null
+          $cfg = Get-Content C:\sec-before.inf
+          $cfg = $cfg -replace '^SeBatchLogonRight\s*=.*$', "SeBatchLogonRight = *$sid"
+          if (-not ($cfg -match '^SeBatchLogonRight')) { $cfg += "SeBatchLogonRight = *$sid" }
+          $cfg | Set-Content C:\sec-after.inf
+          secedit /configure /db C:\sec.sdb /cfg C:\sec-after.inf /areas USER_RIGHTS /quiet 2>$null
+          dotnet build probe/l41/victim/L41Victim.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          dotnet build probe/l41/attacker/L41Attacker.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          Write-Host "BUILT"
+      - name: Attacker task diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          $repo = (Get-Location).Path
+          $victimDll = Join-Path $repo 'probe\l41\victim\bin\Release\net11.0\L41Victim.dll'
+          $attackerDll = Join-Path $repo 'probe\l41\attacker\bin\Release\net11.0\L41Attacker.dll'
+          Write-Host "ATTACKER_DLL=$attackerDll"
+          Start-Process -FilePath dotnet -ArgumentList $victimDll -RedirectStandardOutput C:\l41-victim-out.txt -RedirectStandardError C:\l41-victim-err.txt -WindowStyle Hidden
+          Start-Sleep -Seconds 10
+          Write-Host '--- baseline ---'
+          try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "BASELINE_FAIL: $($_.Exception.Message)" }
+          $tr = '"' + 'dotnet "' + $attackerDll + '" attach' + '"'
+          Write-Host "TASK_TR=$tr"
+          schtasks /Create /TN l41att /TR $tr /SC ONCE /ST 23:59 /RU attacker /RP 'L41-Pass!234' /RL LIMITED /F 2>&1
+          schtasks /Run /TN l41att 2>&1
+          Start-Sleep -Seconds 15
+          Write-Host '--- task query ---'
+          schtasks /Query /TN l41att /V /FO LIST 2>&1
+          Write-Host '--- dotnet processes with owners ---'
+          Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | ForEach-Object {
+            $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue
+            "PID=$($_.ProcessId) USER=$($o.User) CMD=$($_.CommandLine)"
+          }
+          Write-Host '--- search result file ---'
+          Get-ChildItem C:\ -Filter 'l41-attacker-result.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object FullName,Length,LastWriteTime
+          Write-Host '--- search NS out ---'
+          Get-ChildItem C:\Windows\Temp -Filter 'l41*' -Recurse -ErrorAction SilentlyContinue | Select-Object FullName,Length,LastWriteTime
+          Write-Host '--- request while attacker task runs ---'
+          try { (Invoke-WebRequest -UseBasicParsing http://localhost:5141/secret -TimeoutSec 5).Content } catch { "REQ_FAIL: $($_.Exception.Message)" }
+          schtasks /Delete /TN l41att /F 2>&1
+          Get-Process dotnet -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          true
