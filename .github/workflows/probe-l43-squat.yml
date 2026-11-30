@@ -64,7 +64,7 @@ jobs:
           Get-Process dotnet -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
           true
-      - name: Repeat decisive - attacker squat then victim attaches
+      - name: Repeat decisive + forged response
         shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
@@ -81,10 +81,18 @@ jobs:
           Start-Process -FilePath dotnet -ArgumentList "`"$victimDll`" createorattach" -RedirectStandardOutput C:\l43-v-out.txt -RedirectStandardError C:\l43-v-err.txt -WindowStyle Hidden
           Write-Host ("VICTIM_LISTENING=" + (WaitFor 'C:\l43-v-out.txt' 'L43_VICTIM_LISTENING' 30))
           Start-Sleep -Seconds 2
-          for ($i=0; $i -lt 60; $i++) { try { $null = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5151/secret' -Headers @{'X-L43-CANARY'='L43SECRET'; 'Cookie'='auth=L43SECRET-COOKIE'} -TimeoutSec 3 } catch {} }
+          $victim=0; $forged=0; $fail=0; $other=0
+          for ($i=0; $i -lt 60; $i++) {
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5151/secret' -Headers @{'X-L43-CANARY'='L43SECRET'; 'Cookie'='auth=L43SECRET-COOKIE'} -TimeoutSec 3
+              $body = $r.Content
+              if ($body -match 'VICTIM') { $victim++ } elseif ([string]::IsNullOrEmpty($body) -and [int]$r.StatusCode -eq 200) { $forged++ } else { $other++ }
+            } catch { $fail++ }
+          }
           Start-Sleep -Seconds 5
-          Write-Host '--- REPEAT attacker log (expect RAW_RECEIVED + canary) ---'
-          Get-Content $pub -ErrorAction SilentlyContinue | Select-String -Pattern 'WHOAMI|CREATE|RAW_RECEIVED|CAPTURED_MARKER|CAPTURED_ONE|RAW_HEX' | Select-Object -First 25
+          Write-Host "CLIENT victim=$victim forged_empty200=$forged other=$other fail=$fail"
+          Write-Host '--- attacker log (captures + forge) ---'
+          Get-Content $pub -ErrorAction SilentlyContinue | Select-String -Pattern 'WHOAMI|CREATE|RAW_RECEIVED|CAPTURED_ONE|FORGED_SEND|CAPTURED_MARKER' | Select-Object -First 20
           Write-Host '--- victim log ---'; Get-Content C:\l43-v-out.txt -ErrorAction SilentlyContinue | Select-Object -First 6
           Get-Process dotnet -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           true
