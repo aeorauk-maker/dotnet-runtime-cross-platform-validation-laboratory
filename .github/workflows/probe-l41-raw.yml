@@ -40,14 +40,16 @@ jobs:
           Get-Content C:\l41-rawvictim-err.txt -ErrorAction SilentlyContinue | Select-Object -First 5
           $pass = ConvertTo-SecureString 'L41-Pass!234' -AsPlainText -Force
           $cred = New-Object System.Management.Automation.PSCredential ('attacker', $pass)
+          $env:L41_ESCALATE = '1'
           $p = Start-Process -FilePath 'C:\Program Files\dotnet\dotnet.exe' -Credential $cred -ArgumentList "`"$attackerDll`" raw l41victim2" -WorkingDirectory $repo -WindowStyle Hidden -PassThru
           Write-Host "RAW_PID=$($p.Id)"
           $deadline = (Get-Date).AddSeconds(90)
           while ((Get-Date) -lt $deadline) {
-            if ((Get-Content $pub -ErrorAction SilentlyContinue) -match 'HTTP_CREATE_OK|HTTP_CREATE_FAILED') { break }
+            $c = Get-Content $pub -ErrorAction SilentlyContinue
+            if ($c -match 'HTTP_CREATE_FAILED' -or $c -match 'ESC addurl') { break }
             Start-Sleep -Seconds 2
           }
-          Write-Host '--- attacker raw log pre-request ---'
+          Write-Host '--- attacker raw log pre-request (incl escalation) ---'
           Get-Content $pub -ErrorAction SilentlyContinue
           if ((Get-Content $pub -ErrorAction SilentlyContinue) -match 'HTTP_CREATE_OK') {
             Write-Host '--- send canary request to admin URL (nobody consuming) ---'

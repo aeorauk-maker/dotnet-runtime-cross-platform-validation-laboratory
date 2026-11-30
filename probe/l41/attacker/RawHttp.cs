@@ -19,6 +19,39 @@ internal static class RawHttp
     private static extern uint HttpReceiveHttpRequest(IntPtr queueHandle, uint requestId, uint flags, byte[] buffer, uint bufferLength, out uint bytesReturned, IntPtr overlapped);
     [DllImport("httpapi.dll", ExactSpelling = true)]
     private static extern uint HttpShutdownRequestQueue(IntPtr queueHandle);
+    [DllImport("httpapi.dll", ExactSpelling = true)]
+    private static extern uint HttpCreateServerSession(HTTPAPI_VERSION version, out ulong sessionId, uint reserved);
+    [DllImport("httpapi.dll", ExactSpelling = true)]
+    private static extern uint HttpCreateUrlGroup(ulong sessionId, out IntPtr urlGroup, uint reserved);
+    [DllImport("httpapi.dll", ExactSpelling = true)]
+    private static extern uint HttpSetUrlGroupProperty(IntPtr urlGroup, uint property, IntPtr info, uint infoLength);
+    [DllImport("httpapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint HttpAddUrlToUrlGroup(IntPtr urlGroup, string url, ulong urlContext, uint reserved);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HTTP_BINDING_INFO { public uint Flags; public IntPtr RequestQueueHandle; }
+
+    private static uint TryEscalation(IntPtr queue, HTTPAPI_VERSION ver, Action<string> log)
+    {
+        var ss = HttpCreateServerSession(ver, out var sessionId, 0);
+        log($"ESC serversession rc={ss} err={Marshal.GetLastWin32Error()} sid={sessionId}");
+        if (ss != 0) return ss;
+        var ug = HttpCreateUrlGroup(sessionId, out var urlGroup, 0);
+        log($"ESC urlgroup rc={ug} err={Marshal.GetLastWin32Error()} handle={urlGroup}");
+        if (ug != 0) return ug;
+        var binding = new HTTP_BINDING_INFO { Flags = 1, RequestQueueHandle = queue };
+        var bindingPtr = Marshal.AllocHGlobal(Marshal.SizeOf<HTTP_BINDING_INFO>());
+        try
+        {
+            Marshal.StructureToPtr(binding, bindingPtr, false);
+            var bp = HttpSetUrlGroupProperty(urlGroup, 7 /*HttpServerBindingProperty*/, bindingPtr, (uint)Marshal.SizeOf<HTTP_BINDING_INFO>());
+            log($"ESC bind rc={bp} err={Marshal.GetLastWin32Error()}");
+        }
+        finally { Marshal.FreeHGlobal(bindingPtr); }
+        var add = HttpAddUrlToUrlGroup(urlGroup, "http://localhost:5142/", 0, 0);
+        log($"ESC addurl rc={add} err={Marshal.GetLastWin32Error()}");
+        return add;
+    }
 
     internal static void Run(Action<string> log, string queueName)
     {
@@ -35,6 +68,10 @@ internal static class RawHttp
             return;
         }
         log("HTTP_CREATE_OK");
+        if (Environment.GetEnvironmentVariable("L41_ESCALATE") == "1")
+        {
+            TryEscalation(queue, ver, log);
+        }
         var sd0 = HttpShutdownRequestQueue(queue);
         log($"QUEUE_SHUTDOWN_IMMEDIATE rc={sd0} err={Marshal.GetLastWin32Error()}");
         return;
