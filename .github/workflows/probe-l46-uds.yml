@@ -1,0 +1,72 @@
+name: L46 Unix socket permissions
+on:
+  push:
+    branches:
+      - 'apex-l46*'
+
+jobs:
+  uds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup and build
+        shell: bash
+        run: |
+          set +e
+          sudo useradd -m stduser 2>/dev/null
+          cp probe/l46/client.py /tmp/l46-client.py
+          chmod 755 /tmp/l46-client.py
+          dotnet build probe/l46/L46.csproj -c Release -v q >/tmp/l46-build.log 2>&1
+          echo "BUILD_RC=$?"; tail -2 /tmp/l46-build.log
+          echo "STDUSER=$(id stduser 2>/dev/null)"
+          true
+      - name: Scenario A - Kestrel UDS default perms, cross-user connect
+        shell: bash
+        run: |
+          set +e
+          DLL=$PWD/probe/l46/bin/Release/net11.0/L46.dll
+          sudo bash -c "umask 022; exec dotnet '$DLL' kestrel /tmp/l46k.sock" >/tmp/l46srv.log 2>&1 &
+          for i in $(seq 1 30); do grep -q L46_KESTREL_LISTENING /tmp/l46srv.log && break; sleep 1; done
+          echo '--- server log ---'; cat /tmp/l46srv.log
+          echo '--- socket mode ---'; stat -c '%a %U:%G %n' /tmp/l46k.sock
+          echo '--- runner(uid '"$(id -u)"') client ---'; python3 /tmp/l46-client.py /tmp/l46k.sock
+          echo '--- stduser client ---'; sudo -u stduser -H python3 /tmp/l46-client.py /tmp/l46k.sock
+          sudo pkill -f 'L46.dll kestrel' 2>/dev/null; sleep 1
+          sudo rm -f /tmp/l46k.sock
+          true
+      - name: Scenario B - explicit chmod 0600 and umask 077 controls
+        shell: bash
+        run: |
+          set +e
+          DLL=$PWD/probe/l46/bin/Release/net11.0/L46.dll
+          echo '=== B1 explicit File.SetUnixFileMode (0600) control ==='
+          sudo bash -c "export L46_CHMOD=1; umask 022; exec dotnet '$DLL' kestrel /tmp/l46c.sock" >/tmp/l46srv2.log 2>&1 &
+          for i in $(seq 1 30); do grep -q L46_KESTREL_LISTENING /tmp/l46srv2.log && break; sleep 1; done
+          cat /tmp/l46srv2.log; stat -c '%a %U:%G %n' /tmp/l46c.sock
+          sudo -u stduser -H python3 /tmp/l46-client.py /tmp/l46c.sock
+          sudo pkill -f 'L46.dll kestrel' 2>/dev/null; sleep 1; sudo rm -f /tmp/l46c.sock
+          echo '=== B2 umask 077 control ==='
+          sudo bash -c "umask 077; exec dotnet '$DLL' kestrel /tmp/l46u.sock" >/tmp/l46srv3.log 2>&1 &
+          for i in $(seq 1 30); do grep -q L46_KESTREL_LISTENING /tmp/l46srv3.log && break; sleep 1; done
+          cat /tmp/l46srv3.log; stat -c '%a %U:%G %n' /tmp/l46u.sock
+          sudo -u stduser -H python3 /tmp/l46-client.py /tmp/l46u.sock
+          sudo pkill -f 'L46.dll kestrel' 2>/dev/null; sleep 1; sudo rm -f /tmp/l46u.sock
+          echo '=== B3 parent dir 0700 control ==='
+          sudo mkdir -p /tmp/l46priv && sudo chmod 700 /tmp/l46priv
+          sudo bash -c "umask 022; exec dotnet '$DLL' kestrel /tmp/l46priv/l46p.sock" >/tmp/l46srv4.log 2>&1 &
+          for i in $(seq 1 30); do grep -q L46_KESTREL_LISTENING /tmp/l46srv4.log && break; sleep 1; done
+          cat /tmp/l46srv4.log; sudo stat -c '%a %U:%G %n' /tmp/l46priv/l46p.sock
+          sudo -u stduser -H python3 /tmp/l46-client.py /tmp/l46priv/l46p.sock
+          sudo pkill -f 'L46.dll kestrel' 2>/dev/null; sleep 1
+          true
+      - name: Scenario C - raw .NET Socket UDS default perms
+        shell: bash
+        run: |
+          set +e
+          DLL=$PWD/probe/l46/bin/Release/net11.0/L46.dll
+          sudo bash -c "umask 022; exec dotnet '$DLL' raw /tmp/l46raw.sock" >/tmp/l46srv5.log 2>&1 &
+          for i in $(seq 1 30); do grep -q L46_RAW_LISTENING /tmp/l46srv5.log && break; sleep 1; done
+          cat /tmp/l46srv5.log; stat -c '%a %U:%G %n' /tmp/l46raw.sock
+          echo '--- stduser raw client ---'; sudo -u stduser -H python3 /tmp/l46-client.py /tmp/l46raw.sock
+          sudo pkill -f 'L46.dll raw' 2>/dev/null; sleep 1
+          true
