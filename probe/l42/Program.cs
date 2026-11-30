@@ -76,7 +76,7 @@ try
             RemoteCertificateValidationCallback = (_, _, _, _) => true,
         },
     };
-    using var conn = await QuicConnection.ConnectAsync(quicOptions);
+    await using var conn = await QuicConnection.ConnectAsync(quicOptions);
     Console.WriteLine("RAW_QUIC_OK alpn=" + conn.NegotiatedApplicationProtocol.ToString());
 }
 catch (Exception e)
