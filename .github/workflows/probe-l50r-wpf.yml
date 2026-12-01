@@ -44,7 +44,7 @@ jobs:
           $lines | Set-Content $hosts
           Clear-DnsClientCache
           Remove-Item $log -ErrorAction SilentlyContinue
-          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$log`" raw" -WindowStyle Hidden -PassThru
+          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$log`" spnego" -WindowStyle Hidden -PassThru
           Start-Sleep -Seconds 3
           Write-Host '=== PROBE race attack: policy 127.0.0.1 -> transport 203.0.113.10 ==='
           & dotnet $probe 'http://l50r.example.test:5591/img.png' race 203.0.113.10 2>&1 | ForEach-Object { Write-Host $_ }
@@ -68,7 +68,7 @@ jobs:
           $lines | Set-Content $hosts
           Clear-DnsClientCache
           Remove-Item $log -ErrorAction SilentlyContinue
-          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$log`" raw" -WindowStyle Hidden -PassThru
+          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$log`" spnego" -WindowStyle Hidden -PassThru
           Start-Sleep -Seconds 3
           Write-Host '=== PROBE race control (no hosts change; connects 127.0.0.1) ==='
           & dotnet $probe 'http://l50r.example.test:5591/img.png' race 2>&1 | ForEach-Object { Write-Host $_ }
