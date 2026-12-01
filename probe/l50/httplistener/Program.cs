@@ -7,7 +7,7 @@ File.WriteAllText(logPath, "HTTPLISTENER_START\n");
 void Log(string s) { try { File.AppendAllText(logPath, s + "\n"); } catch { } }
 
 var listener = new HttpListener();
-listener.Prefixes.Add($"http://+:{port}/");
+listener.Prefixes.Add($"http://*:{port}/");
 listener.AuthenticationSchemes = AuthenticationSchemes.IntegratedWindowsAuthentication;
 try
 {
