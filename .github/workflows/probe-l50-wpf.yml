@@ -45,6 +45,7 @@ jobs:
             function RunProbe($name, $url) { Write-Host "=== PROBE $name url=$url ==="; & dotnet $probe $url 2>&1 | ForEach-Object { Write-Host $_ } }
             RunProbe 'A_hosts_local_name' 'http://wpf-rebind.example.test:5591/img.png'
             RunProbe 'B_ip_literal_loopback' 'http://127.0.0.1:5591/img.png'
+            RunProbe 'F_hostname_localhost' 'http://localhost:5591/img.png'
             Start-Sleep -Seconds 2
             Write-Host '--- hl log after probes ---'; Get-Content $log -ErrorAction SilentlyContinue
           }
@@ -77,9 +78,8 @@ jobs:
           }
           RunProbe 'A_hosts_local_name' 'http://wpf-rebind.example.test:5591/img.png' $null
           RunProbe 'B_ip_literal_loopback' 'http://127.0.0.1:5591/img.png' $null
-          RunProbe 'C_policy_public_name' 'http://example.com/img.png' 'policy'
-          RunProbe 'D_policy_public_ip' 'http://203.0.113.10/img.png' 'policy'
-          RunProbe 'E_policy_local_name' 'http://wpf-rebind.example.test:5591/img.png' 'policy'
+          RunProbe 'F_hostname_localhost' 'http://localhost:5591/img.png' $null
+          RunProbe 'C_headers_hostname' 'http://wpf-rebind.example.test:5591/img.png' 'headers'
           Start-Sleep -Seconds 2
           Write-Host '--- listener log ---'
           Get-Content $log -ErrorAction SilentlyContinue
