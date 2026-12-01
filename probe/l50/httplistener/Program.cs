@@ -27,7 +27,7 @@ while (true)
     var req = ctx.Request;
     var auth = req.Headers["Authorization"];
     Log($"REQUEST {req.HttpMethod} {req.Url} Host={req.Headers["Host"]} authHdr={(auth is null ? "none" : auth.Split(' ')[0] + " len=" + auth.Length)}");
-    Log($"AUTHENTICATED IsAuthenticated={req.IsAuthenticated} User={req.User?.Identity?.Name ?? "(none)"} AuthType={req.User?.Identity?.AuthenticationType ?? "(none)"}");
+    Log($"AUTHENTICATED IsAuthenticated={req.IsAuthenticated} User={ctx.User?.Identity?.Name ?? "(none)"} AuthType={ctx.User?.Identity?.AuthenticationType ?? "(none)"}");
     var body = Encoding.UTF8.GetBytes("L50-ATTACKER-RESPONSE");
     ctx.Response.StatusCode = 200;
     ctx.Response.ContentLength64 = body.Length;
