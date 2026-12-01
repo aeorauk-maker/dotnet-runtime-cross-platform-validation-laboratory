@@ -20,6 +20,7 @@ jobs:
           dotnet build probe/l50/listener/L50Listener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/httplistener/L50HttpListener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/ntlmcheck/L50NtlmCheck.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          dotnet build probe/l50/dnsserver/L50Dns.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/probe/L50Probe.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           netsh http add urlacl url=http://+:5591/ sddl="D:(A;;GX;;;WD)" 2>&1
           Write-Host "BUILT"
@@ -84,4 +85,37 @@ jobs:
           Write-Host '--- listener log ---'
           Get-Content $log -ErrorAction SilentlyContinue
           if (-not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
+          true
+
+      - name: DNS rebinding divergence test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          $repo=(Get-Location).Path
+          $dns = Join-Path $repo 'probe\l50\dnsserver\bin\Release\net11.0\L50Dns.dll'
+          $listener = Join-Path $repo 'probe\l50\listener\bin\Release\net11.0\L50Listener.dll'
+          $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
+          $dnsLog='C:\Users\Public\l50-dns.log'; $lLog='C:\Users\Public\l50-rebind-listener.log'
+          $adapter=(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).Name
+          Write-Host "ADAPTER=$adapter"
+          New-NetIPAddress -InterfaceAlias $adapter -IPAddress 203.0.113.10 -PrefixLength 32 -ErrorAction SilentlyContinue | Out-Null
+          Set-DnsClientServerAddress -InterfaceAlias $adapter -ServerAddresses 127.0.0.1 -ErrorAction SilentlyContinue
+          Clear-DnsClientCache
+          Write-Host '--- DNS config ---'; Get-DnsClientServerAddress -InterfaceAlias $adapter | Select-Object -First 2
+          $dp = Start-Process -FilePath dotnet -ArgumentList "`"$dns`" 53 `"$dnsLog`" rebind2.example.test 127.0.0.1 203.0.113.10" -WindowStyle Hidden -PassThru
+          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$lLog`" raw" -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 3
+          Write-Host '--- DNS up ---'; Get-Content $dnsLog -ErrorAction SilentlyContinue
+          Write-Host '--- listener up ---'; Get-Content $lLog -ErrorAction SilentlyContinue | Select-Object -First 3
+          Write-Host '=== PROBE rebind2 hostname ==='
+          & dotnet $probe 'http://rebind2.example.test:5591/img.png' policy 2>&1 | ForEach-Object { Write-Host $_ }
+          & dotnet $probe 'http://rebind2.example.test:5591/img.png' 2>&1 | ForEach-Object { Write-Host $_ }
+          Start-Sleep -Seconds 3
+          Write-Host '--- DNS log ---'; Get-Content $dnsLog -ErrorAction SilentlyContinue
+          Write-Host '--- listener log ---'; Get-Content $lLog -ErrorAction SilentlyContinue
+          if (-not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
+          if (-not $dp.HasExited) { Stop-Process -Id $dp.Id -Force -ErrorAction SilentlyContinue }
+          Set-DnsClientServerAddress -InterfaceAlias $adapter -ResetServerAddresses -ErrorAction SilentlyContinue
+          Remove-NetIPAddress -IPAddress 203.0.113.10 -Confirm:$false -ErrorAction SilentlyContinue
+          Clear-DnsClientCache
           true

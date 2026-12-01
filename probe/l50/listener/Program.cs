@@ -82,7 +82,7 @@ static bool ContainsNtlmType3(byte[] blob)
     return false;
 }
 
-var listener = new TcpListener(IPAddress.Loopback, port);
+var listener = new TcpListener(IPAddress.Any, port);
 listener.Start();
 Log($"LISTENING 127.0.0.1:{port}");
 var type2 = BuildNtlmType2Proper();
