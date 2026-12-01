@@ -40,6 +40,14 @@ if (args.Length > 1 && args[1] == "race")
         }
         catch (Exception e) { Console.WriteLine("RACE_DNS_FLUSH_EX " + e.GetType().Name); }
         Thread.Sleep(500);
+        try
+        {
+            var res = System.Net.Dns.GetHostAddresses(uri.DnsSafeHost);
+            Console.WriteLine("RACE_RESOLVE_AFTER_CHANGE " + string.Join(",", res.Select(a => a.ToString())));
+            var hostsNow = File.ReadAllLines(hosts).Where(l => l.Contains(uri.DnsSafeHost)).ToArray();
+            Console.WriteLine("RACE_HOSTS_LINES " + string.Join(" | ", hostsNow));
+        }
+        catch (Exception e) { Console.WriteLine("RACE_RESOLVE_EX " + e.GetType().Name); }
     }
     h3.Timeout = 10000;
     try { using var r3 = h3.GetResponse(); Console.WriteLine("RACE_RESPONSE status=" + (int)((HttpWebResponse)r3).StatusCode); }
