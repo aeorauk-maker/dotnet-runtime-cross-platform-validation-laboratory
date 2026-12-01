@@ -28,7 +28,7 @@ if (req is HttpWebRequest hwr)
     }
     catch (WebException e)
     {
-        Console.WriteLine($"WEBEX status={e.Status} msg={e.Message}");
+        Console.WriteLine($"WEBEX status={e.Status} msg={e.Message} inner={e.InnerException?.GetType().Name}:{e.InnerException?.Message}");
     }
 }
 else
