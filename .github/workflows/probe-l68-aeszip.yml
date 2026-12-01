@@ -1,0 +1,24 @@
+name: L68 AE-2 ZIP partial-read HMAC
+on:
+  push:
+    branches:
+      - 'apex-l68*'
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l68/L68.csproj -c Release -v q > /tmp/l68b.log 2>&1
+          echo "BUILD_RC=$?"; grep -E 'error' /tmp/l68b.log | head -5
+          cd probe/l68
+          dotnet bin/Release/net11.0/L68.dll 2>&1
+          echo "RUN_RC=$?"
+          true
