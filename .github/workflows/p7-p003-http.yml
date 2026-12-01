@@ -1,0 +1,29 @@
+name: P7 P003 EF Core query-filter request-layer proof (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  request_layer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Materialize inert payload from repository secret
+        shell: bash
+        env:
+          P003_PAYLOAD: ${{ secrets.P003_HTTP_TGZB64 }}
+        run: |
+          set -euo pipefail
+          test -n "${P003_PAYLOAD}" || { echo "payload secret missing"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/p003"
+          printf '%s' "$P003_PAYLOAD" | base64 -d > "$RUNNER_TEMP/p003/payload.tar.gz"
+          tar -xzf "$RUNNER_TEMP/p003/payload.tar.gz" -C "$RUNNER_TEMP/p003"
+          ls -la "$RUNNER_TEMP/p003"
+      - name: SDK inventory
+        run: dotnet --list-sdks
+      - name: Build and run both trains
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/p003"
+          ./run.sh
