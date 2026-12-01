@@ -21,7 +21,7 @@ jobs:
           dotnet build probe/l50/httplistener/L50HttpListener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/ntlmcheck/L50NtlmCheck.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/dnsserver/L50Dns.csproj -c Release -v q 2>&1 | Select-Object -Last 1
-          dotnet build probe/l50/probe/L50Probe.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          dotnet build probe/l50/probe/L50Probe.csproj -c Release -v m 2>&1 | Select-Object -Last 12
           netsh http add urlacl url=http://+:5591/ sddl="D:(A;;GX;;;WD)" 2>&1
           Write-Host "BUILT"
       - name: Diagnose + run HttpListener NTLM server with WPF probes

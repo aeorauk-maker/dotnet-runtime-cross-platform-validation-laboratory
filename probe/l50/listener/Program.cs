@@ -84,7 +84,7 @@ static bool ContainsNtlmType3(byte[] blob)
 
 var listener = new TcpListener(IPAddress.Any, port);
 listener.Start();
-Log($"LISTENING 127.0.0.1:{port}");
+Log($"LISTENING {listener.LocalEndpoint}");
 var type2 = BuildNtlmType2Proper();
 
 if (mode == "spnego")
