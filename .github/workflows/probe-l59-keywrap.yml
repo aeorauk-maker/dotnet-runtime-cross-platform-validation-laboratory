@@ -1,0 +1,24 @@
+name: L59 AES Key Wrap KAT/tamper matrix
+on:
+  push:
+    branches:
+      - 'apex-l59*'
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l59/L59.csproj -c Release -v q > /tmp/l59b.log 2>&1
+          echo "BUILD_RC=$?"; grep -E 'error' /tmp/l59b.log | head -5
+          cd probe/l59
+          dotnet bin/Release/net11.0/L59.dll 2>&1
+          echo "RUN_RC=$?"
+          true
