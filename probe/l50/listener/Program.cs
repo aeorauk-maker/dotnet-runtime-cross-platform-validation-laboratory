@@ -29,8 +29,40 @@ static string BuildNtlmType2()
 var listener = new TcpListener(IPAddress.Loopback, port);
 listener.Start();
 Log($"LISTENING 127.0.0.1:{port}");
-// Known-good NTLM Type2 challenge (NegotiateFlags incl. EXTENDED_SESSIONSECURITY/128/56/TARGET_INFO); elicits a Type3 response.
-var type2 = "TlRMTVNTUAACAAAAAgACADAAAAAGgoEAc51AYVDgyNcAAAAAAAAAAG4AbgAyAAAA";
+var type2 = BuildNtlmType2Proper();
+static string BuildNtlmType2Proper()
+{
+    // Target info AV pairs (UTF-16LE values)
+    var nb = Encoding.Unicode.GetBytes("LAB");
+    var nbDom = Encoding.Unicode.GetBytes("L50LAB");
+    var dns = Encoding.Unicode.GetBytes("lab.local");
+    var dnsDom = Encoding.Unicode.GetBytes("l50lab.local");
+    var ts = BitConverter.GetBytes(DateTime.UtcNow.ToFileTime());
+    var ti = new List<byte>();
+    void Av(ushort id, byte[] v) { ti.AddRange(BitConverter.GetBytes(id)); ti.AddRange(BitConverter.GetBytes((ushort)v.Length)); ti.AddRange(v); }
+    Av(1, nb); Av(2, nbDom); Av(3, dns); Av(4, dnsDom); Av(7, ts);
+    ti.AddRange(new byte[4]); // AV_EOL
+    var targetInfo = ti.ToArray();
+    const int headerLen = 56;
+    var b = new byte[headerLen + targetInfo.Length];
+    Encoding.ASCII.GetBytes("NTLMSSP\0").CopyTo(b, 0);
+    BitConverter.GetBytes(2).CopyTo(b, 8);
+    // TargetNameFields = 0 (no target name; use target info)
+    const uint flags = 0xA0888205; // UNICODE|OEM? REQUEST_TARGET|NTLM|ALWAYS_SIGN|EXT_SESSION_SEC|TARGET_INFO|VERSION|128|56
+    BitConverter.GetBytes(flags).CopyTo(b, 20);
+    BitConverter.GetBytes(0x11223344u).CopyTo(b, 24);
+    BitConverter.GetBytes(0x55667788u).CopyTo(b, 28);
+    // reserved 32..39 zeros
+    BitConverter.GetBytes((ushort)targetInfo.Length).CopyTo(b, 40);
+    BitConverter.GetBytes((ushort)targetInfo.Length).CopyTo(b, 42);
+    BitConverter.GetBytes(headerLen).CopyTo(b, 44);
+    // Version 8 bytes: major 10, minor 0, build 19045, reserved, revision
+    b[48] = 10; b[49] = 0; b[50] = 0; b[51] = 0;
+    BitConverter.GetBytes((ushort)19045).CopyTo(b, 52);
+    b[54] = 0; b[55] = 0; b[56 - 1] = 0;
+    targetInfo.CopyTo(b, headerLen);
+    return Convert.ToBase64String(b);
+}
 while (true)
 {
     try
