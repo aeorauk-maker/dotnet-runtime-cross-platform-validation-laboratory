@@ -1,0 +1,24 @@
+name: L57 AuthorizeView requirement-data gap
+on:
+  push:
+    branches:
+      - 'apex-l57av*'
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l57av/L57av.csproj -c Release -v q > /tmp/l57av.log 2>&1
+          echo "BUILD_RC=$?"; grep -E 'error' /tmp/l57av.log | head -5
+          cd probe/l57av
+          dotnet bin/Release/net11.0/L57av.dll 2>&1
+          echo "RUN_RC=$?"
+          true
