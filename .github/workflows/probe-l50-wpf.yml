@@ -96,12 +96,6 @@ jobs:
           $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
           $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
           $attackLog='C:\Users\Public\l50-race-attack.log'; $ctlLog='C:\Users\Public\l50-race-ctl.log'
-          $adapter=(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).Name
-          Write-Host "ADAPTER=$adapter"
-          New-NetIPAddress -InterfaceAlias $adapter -IPAddress 203.0.113.10 -PrefixLength 32 -ErrorAction SilentlyContinue | Out-Null
-          netsh interface ipv4 add address name="$adapter" 203.0.113.10 255.255.255.255 2>&1 | Select-Object -Last 1
-          Write-Host '--- IP state ---'
-          Get-NetIPAddress -IPAddress 203.0.113.10 -ErrorAction SilentlyContinue | Select-Object IPAddress,InterfaceAlias,PrefixLength
           $lines = Get-Content $hosts | Where-Object { $_ -notmatch 'race\.example' }
           $lines += '127.0.0.1 race.example.test'
           $lines | Set-Content $hosts
@@ -109,8 +103,8 @@ jobs:
           Remove-Item $attackLog -ErrorAction SilentlyContinue
           $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$attackLog`" raw" -WindowStyle Hidden -PassThru
           Start-Sleep -Seconds 3
-          Write-Host '=== PROBE race attack (policy 127.0.0.1 -> hosts 203.0.113.10) ==='
-          & dotnet $probe 'http://race.example.test:5591/img.png' race 203.0.113.10 2>&1 | ForEach-Object { Write-Host $_ }
+          Write-Host '=== PROBE race attack (policy 127.0.0.1 -> hosts 127.0.0.2) ==='
+          & dotnet $probe 'http://race.example.test:5591/img.png' race 127.0.0.2 2>&1 | ForEach-Object { Write-Host $_ }
           Start-Sleep -Seconds 2
           Write-Host '--- attack listener log ---'; Get-Content $attackLog -ErrorAction SilentlyContinue
           if (-not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
@@ -128,6 +122,6 @@ jobs:
           if (-not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
           $lines = Get-Content $hosts | Where-Object { $_ -notmatch 'race\.example' }
           $lines | Set-Content $hosts
-          Remove-NetIPAddress -IPAddress 203.0.113.10 -Confirm:$false -ErrorAction SilentlyContinue
           Clear-DnsClientCache
+          Write-Host "LOOPBACK_ALIAS_TEST=done"
           true
