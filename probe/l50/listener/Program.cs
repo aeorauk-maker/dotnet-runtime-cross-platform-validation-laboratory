@@ -96,6 +96,8 @@ if (mode == "spnego")
         try
         {
             using var client = listener.AcceptTcpClient();
+            string localAddr = "?"; try { localAddr = ((IPEndPoint)client.Client.LocalEndPoint!).Address.ToString(); } catch { }
+            Log($"ACCEPT local={localAddr} remote={client.Client.RemoteEndPoint}");
             using var stream = client.GetStream();
             client.ReceiveTimeout = 10000;
             var buf = new byte[65536];
@@ -145,6 +147,8 @@ while (true)
     try
     {
         using var client = listener.AcceptTcpClient();
+            string localAddr = "?"; try { localAddr = ((IPEndPoint)client.Client.LocalEndPoint!).Address.ToString(); } catch { }
+            Log($"ACCEPT local={localAddr} remote={client.Client.RemoteEndPoint}");
         using var stream = client.GetStream();
         client.ReceiveTimeout = 8000;
         var buf = new byte[65536];
@@ -160,7 +164,7 @@ while (true)
             var lines = req.Split("\r\n");
             var auth = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase));
             var msgType = NtlmMessageType(auth);
-            Log($"REQ{reqNo} {(lines.Length > 0 ? lines[0] : "")} AUTH={auth != null} NTLM_TYPE={msgType}");
+            Log($"REQ{reqNo} local={localAddr} {(lines.Length > 0 ? lines[0] : "")} AUTH={auth != null} NTLM_TYPE={msgType}");
             if (auth is null)
             {
                 var r = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n";
