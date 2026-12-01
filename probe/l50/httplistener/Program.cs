@@ -8,7 +8,7 @@ void Log(string s) { try { File.AppendAllText(logPath, s + "\n"); } catch { } }
 
 var listener = new HttpListener();
 listener.Prefixes.Add($"http://+:{port}/");
-listener.AuthenticationSchemes = AuthenticationSchemes.IntegratedWindowsAuthentication;
+listener.AuthenticationSchemes = AuthenticationSchemes.NTLM; // NTLM-only so the client does not stall on Kerberos-first Negotiate for unknown SPNs
 try
 {
     listener.Start();
