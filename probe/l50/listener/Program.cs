@@ -59,13 +59,13 @@ static byte[] DerLen(int len) => len < 128 ? new[] { (byte)len }
 
 static byte[] SpnegoNegTokenResp(byte[] ntlmType2)
 {
-    var oid = new byte[] { 0x06, 0x0A, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x0A };
-    var negState = new byte[] { 0xA1, 0x03, 0x0A, 0x01, 0x01 }; // [1] negState accept-incomplete
-    var mechBody = oid;
-    var mech = new byte[] { 0xA2 }.Concat(DerLen(mechBody.Length)).Concat(mechBody).ToArray();
-    var octet = new byte[] { 0x04 }.Concat(DerLen(ntlmType2.Length)).Concat(ntlmType2).ToArray();
-    var resp = new byte[] { 0xA3 }.Concat(DerLen(octet.Length)).Concat(octet).ToArray();
-    var body = negState.Concat(mech).Concat(resp).ToArray();
+    // NegTokenResp ::= SEQUENCE { negState [0] ENUMERATED OPTIONAL,
+    //   supportedMech [1] MechType OPTIONAL, responseToken [2] OCTET STRING OPTIONAL,
+    //   mechListMIC [3] OCTET STRING OPTIONAL }
+    // We send negState=accept-incomplete and responseToken (implicit OCTET STRING) carrying NTLM Type2.
+    var negState = new byte[] { 0xA0, 0x03, 0x0A, 0x01, 0x01 };
+    var resp = new byte[] { 0xA2 }.Concat(DerLen(ntlmType2.Length)).Concat(ntlmType2).ToArray();
+    var body = negState.Concat(resp).ToArray();
     return new byte[] { 0x30 }.Concat(DerLen(body.Length)).Concat(body).ToArray();
 }
 
