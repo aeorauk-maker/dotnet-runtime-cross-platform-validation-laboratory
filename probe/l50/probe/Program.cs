@@ -33,12 +33,13 @@ if (args.Length > 1 && args[1] == "race")
         Console.WriteLine($"RACE_HOSTS_CHANGED {uri.DnsSafeHost} -> {newIp}");
         try
         {
-            var dnsapi = System.Runtime.InteropServices.NativeLibrary.Load("dnsapi.dll");
-            var flush = System.Runtime.InteropServices.NativeLibrary.GetExport(dnsapi, "DnsFlushResolverCache");
-            var del = System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer<Func<bool>>(flush);
-            Console.WriteLine("RACE_DNS_FLUSH=" + del());
+            var psi = new System.Diagnostics.ProcessStartInfo("ipconfig", "/flushdns") { UseShellExecute = false, CreateNoWindow = true };
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            proc.WaitForExit(5000);
+            Console.WriteLine("RACE_DNS_FLUSH rc=" + proc.ExitCode);
         }
         catch (Exception e) { Console.WriteLine("RACE_DNS_FLUSH_EX " + e.GetType().Name); }
+        Thread.Sleep(500);
     }
     h3.Timeout = 10000;
     try { using var r3 = h3.GetResponse(); Console.WriteLine("RACE_RESPONSE status=" + (int)((HttpWebResponse)r3).StatusCode); }
