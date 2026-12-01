@@ -23,7 +23,7 @@ static string BuildNtlmType2Proper()
     var b = new byte[headerLen + targetInfo.Length];
     Encoding.ASCII.GetBytes("NTLMSSP\0").CopyTo(b, 0);
     BitConverter.GetBytes(2).CopyTo(b, 8);
-    const uint flags = 0xA0888205;
+    const uint flags = 0xA2888205; // includes NEGOTIATE_VERSION (0x02000000) to match the 56-byte header with Version field
     BitConverter.GetBytes(flags).CopyTo(b, 20);
     BitConverter.GetBytes(0x11223344u).CopyTo(b, 24);
     BitConverter.GetBytes(0x55667788u).CopyTo(b, 28);
