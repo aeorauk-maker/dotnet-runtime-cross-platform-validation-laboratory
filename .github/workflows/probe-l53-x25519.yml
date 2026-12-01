@@ -1,0 +1,24 @@
+name: L53 X25519/HPKE low-order differential
+on:
+  push:
+    branches:
+      - 'apex-l53*'
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l53/L53.csproj -c Release -v q > /tmp/l53b.log 2>&1
+          echo "BUILD_RC=$?"; grep -E 'error' /tmp/l53b.log | head -5
+          cd probe/l53
+          dotnet bin/Release/net11.0/L53.dll 2>&1
+          echo "RUN_RC=$?"
+          true
