@@ -19,6 +19,7 @@ jobs:
           Resolve-DnsName wpf-rebind.example.test -ErrorAction SilentlyContinue
           dotnet build probe/l50/listener/L50Listener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/httplistener/L50HttpListener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          dotnet build probe/l50/ntlmcheck/L50NtlmCheck.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/probe/L50Probe.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           netsh http add urlacl url=http://+:5591/ sddl="D:(A;;GX;;;WD)" 2>&1
           Write-Host "BUILT"
@@ -48,6 +49,13 @@ jobs:
             Write-Host '--- hl log after probes ---'; Get-Content $log -ErrorAction SilentlyContinue
           }
           if (-not $hp.HasExited) { Stop-Process -Id $hp.Id -Force -ErrorAction SilentlyContinue }
+          true
+      - name: Validate NTLM Type2 with Windows SSPI client
+        shell: pwsh
+        run: |
+          $n = Join-Path (Get-Location).Path 'probe\l50\ntlmcheck\bin\Release\net11.0-windows\L50NtlmCheck.dll'
+          Write-Host "NTLMCHECK_EXISTS=$(Test-Path $n)"
+          & dotnet $n 2>&1 | ForEach-Object { Write-Host $_ }
           true
       - name: Run raw listener and WPF probes
         shell: pwsh
