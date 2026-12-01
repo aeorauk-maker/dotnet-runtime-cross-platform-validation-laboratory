@@ -20,30 +20,33 @@ jobs:
           dotnet build probe/l50/listener/L50Listener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/httplistener/L50HttpListener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
           dotnet build probe/l50/probe/L50Probe.csproj -c Release -v q 2>&1 | Select-Object -Last 1
-          netsh http add urlacl url=http://+:5591/ user=Everyone 2>&1 | Select-Object -Last 1
+          netsh http add urlacl url=http://+:5591/ sddl=D:(A;;GX;;;WD) 2>&1
           Write-Host "BUILT"
-      - name: Run HttpListener NTLM server and WPF probes
+      - name: Diagnose + run HttpListener NTLM server with WPF probes
         shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
           $repo=(Get-Location).Path
+          Write-Host '--- build httplistener (full) ---'
+          dotnet build probe/l50/httplistener/L50HttpListener.csproj -c Release -v m 2>&1 | Select-Object -Last 15
           $hl = Join-Path $repo 'probe\l50\httplistener\bin\Release\net11.0-windows\L50HttpListener.dll'
-          $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
+          Write-Host "HL_EXISTS=$(Test-Path $hl)"
           $log = 'C:\Users\Public\l50-httplistener.log'
           Remove-Item $log -ErrorAction SilentlyContinue
-          $hp = Start-Process -FilePath dotnet -ArgumentList "`"$hl`" 5591 `"$log`"" -WindowStyle Hidden -PassThru
-          for ($i=0; $i -lt 30; $i++) { if ((Get-Content $log -ErrorAction SilentlyContinue) -match 'LISTENING|START_FAIL') { break }; Start-Sleep -Seconds 1 }
-          Write-Host '--- httplistener up ---'; Get-Content $log -ErrorAction SilentlyContinue
-          function RunProbe($name, $url, $mode) {
-            Write-Host "=== PROBE $name url=$url ==="
-            $a = @($url); if ($mode) { $a += $mode }
-            & dotnet $probe @a 2>&1 | ForEach-Object { Write-Host $_ }
+          $hp = Start-Process -FilePath dotnet -ArgumentList "`"$hl`" 5591 `"$log`"" -RedirectStandardOutput C:\Users\Public\l50-hl-out.txt -RedirectStandardError C:\Users\Public\l50-hl-err.txt -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 8
+          Write-Host "HL_HAS_EXITED=$($hp.HasExited)"; if ($hp.HasExited) { Write-Host "HL_EXIT=$($hp.ExitCode)" }
+          Write-Host '--- hl stdout ---'; Get-Content C:\Users\Public\l50-hl-out.txt -ErrorAction SilentlyContinue
+          Write-Host '--- hl stderr ---'; Get-Content C:\Users\Public\l50-hl-err.txt -ErrorAction SilentlyContinue | Select-Object -First 15
+          Write-Host '--- hl log ---'; Get-Content $log -ErrorAction SilentlyContinue
+          $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
+          if (-not $hp.HasExited) {
+            function RunProbe($name, $url) { Write-Host "=== PROBE $name url=$url ==="; & dotnet $probe $url 2>&1 | ForEach-Object { Write-Host $_ } }
+            RunProbe 'A_hosts_local_name' 'http://wpf-rebind.example.test:5591/img.png'
+            RunProbe 'B_ip_literal_loopback' 'http://127.0.0.1:5591/img.png'
+            Start-Sleep -Seconds 2
+            Write-Host '--- hl log after probes ---'; Get-Content $log -ErrorAction SilentlyContinue
           }
-          RunProbe 'A_hosts_local_name' 'http://wpf-rebind.example.test:5591/img.png' $null
-          RunProbe 'B_ip_literal_loopback' 'http://127.0.0.1:5591/img.png' $null
-          Start-Sleep -Seconds 2
-          Write-Host '--- httplistener log ---'
-          Get-Content $log -ErrorAction SilentlyContinue
           if (-not $hp.HasExited) { Stop-Process -Id $hp.Id -Force -ErrorAction SilentlyContinue }
           true
       - name: Run raw listener and WPF probes
