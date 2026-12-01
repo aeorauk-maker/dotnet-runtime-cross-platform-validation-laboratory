@@ -4,6 +4,7 @@ using System.Text;
 
 int port = args.Length > 0 ? int.Parse(args[0]) : 5591;
 string logPath = args.Length > 1 ? args[1] : "C:\\Users\\Public\\l50-listener.log";
+string mode = args.Length > 2 ? args[2] : "raw";
 File.WriteAllText(logPath, "LISTENER_START\n");
 void Log(string s) => File.AppendAllText(logPath, s + "\n");
 
@@ -51,10 +52,94 @@ static int NtlmMessageType(string? authHeader)
     catch { return -4; }
 }
 
+
+static byte[] DerLen(int len) => len < 128 ? new[] { (byte)len }
+    : len < 256 ? new[] { (byte)0x81, (byte)len }
+    : new[] { (byte)0x82, (byte)(len >> 8), (byte)(len & 0xff) };
+
+static byte[] SpnegoNegTokenResp(byte[] ntlmType2)
+{
+    var oid = new byte[] { 0x06, 0x0A, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x0A };
+    var negState = new byte[] { 0xA1, 0x03, 0x0A, 0x01, 0x01 }; // [1] negState accept-incomplete
+    var mechBody = oid;
+    var mech = new byte[] { 0xA2 }.Concat(DerLen(mechBody.Length)).Concat(mechBody).ToArray();
+    var octet = new byte[] { 0x04 }.Concat(DerLen(ntlmType2.Length)).Concat(ntlmType2).ToArray();
+    var resp = new byte[] { 0xA3 }.Concat(DerLen(octet.Length)).Concat(octet).ToArray();
+    var body = negState.Concat(mech).Concat(resp).ToArray();
+    return new byte[] { 0x30 }.Concat(DerLen(body.Length)).Concat(body).ToArray();
+}
+
+static bool ContainsNtlmType3(byte[] blob)
+{
+    for (int i = 0; i + 12 <= blob.Length; i++)
+    {
+        if (blob[i] == (byte)'N' && blob[i + 1] == (byte)'T' && blob[i + 2] == (byte)'L' && blob[i + 3] == (byte)'M' &&
+            blob[i + 4] == (byte)'S' && blob[i + 5] == (byte)'S' && blob[i + 6] == (byte)'P' && blob[i + 7] == 0)
+        {
+            return BitConverter.ToInt32(blob, i + 8) == 3;
+        }
+    }
+    return false;
+}
+
 var listener = new TcpListener(IPAddress.Loopback, port);
 listener.Start();
 Log($"LISTENING 127.0.0.1:{port}");
 var type2 = BuildNtlmType2Proper();
+
+if (mode == "spnego")
+{
+    var spnegoType2 = Convert.ToBase64String(SpnegoNegTokenResp(Convert.FromBase64String(type2)));
+    Log("SPNEGO_MODE listening");
+    while (true)
+    {
+        try
+        {
+            using var client = listener.AcceptTcpClient();
+            using var stream = client.GetStream();
+            client.ReceiveTimeout = 10000;
+            var buf = new byte[65536];
+            int reqNo = 0; bool gotType3 = false;
+            while (reqNo < 6)
+            {
+                int n; try { n = stream.Read(buf, 0, buf.Length); } catch { break; }
+                if (n <= 0) break;
+                reqNo++;
+                var req = Encoding.ASCII.GetString(buf, 0, n);
+                var lines = req.Split("\r\n");
+                var auth = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase));
+                string scheme = "none"; int b64len = 0; bool type3 = false;
+                if (auth != null)
+                {
+                    var parts = auth.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                    scheme = parts.Length > 1 ? parts[1] : "?";
+                    if (parts.Length > 2)
+                    {
+                        try { var blob = Convert.FromBase64String(parts[2].Trim()); b64len = blob.Length; type3 = ContainsNtlmType3(blob); } catch { }
+                    }
+                }
+                Log($"REQ{reqNo} {(lines.Length > 0 ? lines[0] : "")} SCHEME={scheme} BLOB_LEN={b64len} HAS_NTLM_TYPE3={type3}");
+                if (auth is null)
+                {
+                    var r = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Negotiate\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n";
+                    stream.Write(Encoding.ASCII.GetBytes(r)); continue;
+                }
+                if (type3)
+                {
+                    gotType3 = true;
+                    Log("SPNEGO_TYPE3_CAPTURED (credential response received; contents NOT logged)");
+                    var ok = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nLISTENER!";
+                    stream.Write(Encoding.ASCII.GetBytes(ok)); break;
+                }
+                var r2 = $"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Negotiate {spnegoType2}\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n";
+                stream.Write(Encoding.ASCII.GetBytes(r2));
+            }
+            Log($"CONN_DONE spnego_type3={gotType3}");
+        }
+        catch (Exception e) { Log("CONN_EX " + e.GetType().Name + " :: " + e.Message); }
+    }
+}
+
 while (true)
 {
     try

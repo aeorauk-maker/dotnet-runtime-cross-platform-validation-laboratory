@@ -66,7 +66,8 @@ jobs:
           $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
           $log = 'C:\Users\Public\l50-listener.log'
           Remove-Item $log -ErrorAction SilentlyContinue
-          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$log`"" -WindowStyle Hidden -PassThru
+          $mode = 'spnego'
+          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$log`" $mode" -WindowStyle Hidden -PassThru
           for ($i=0; $i -lt 30; $i++) { if ((Get-Content $log -ErrorAction SilentlyContinue) -match 'LISTENING') { break }; Start-Sleep -Seconds 1 }
           Write-Host '--- listener up ---'; Get-Content $log -ErrorAction SilentlyContinue
           function RunProbe($name, $url, $mode) {

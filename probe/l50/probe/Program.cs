@@ -12,6 +12,27 @@ var uri = new Uri(url);
 bool allowed = (bool)shouldSend.Invoke(null, new object[] { uri })!;
 Console.WriteLine($"POLICY url={url} ShouldSendDefaultCredentials={allowed}");
 if (policyOnly) return;
+if (args.Length > 1 && args[1] == "headers")
+{
+    var helperType2 = asm.GetType("MS.Internal.WpfWebRequestHelper", throwOnError: true)!;
+    var createRequest2 = helperType2.GetMethod("CreateRequest", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(Uri) }, null)!;
+    var req2 = (WebRequest)createRequest2.Invoke(null, new object[] { uri })!;
+    if (req2 is HttpWebRequest h2)
+    {
+        h2.Timeout = 8000; h2.UseDefaultCredentials = true;
+        try { using var r = h2.GetResponse(); Console.WriteLine("RESPONSE status=" + (int)((HttpWebResponse)r).StatusCode); }
+        catch (WebException e)
+        {
+            Console.WriteLine($"WEBEX status={e.Status} msg={e.Message}");
+            if (e.Response is HttpWebResponse hr)
+            {
+                Console.WriteLine("STATUS=" + (int)hr.StatusCode);
+                foreach (var key in hr.Headers.AllKeys) Console.WriteLine($"HDR {key}: {hr.Headers[key]}");
+            }
+        }
+    }
+    return;
+}
 
 var helperType = asm.GetType("MS.Internal.WpfWebRequestHelper", throwOnError: true)!;
 var createRequest = helperType.GetMethod("CreateRequest", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(Uri) }, null)!;
