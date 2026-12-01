@@ -27,7 +27,10 @@ if (args.Length > 1 && args[1] == "race")
     {
         var newIp = args[2];
         var hosts = Path.Combine(Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows", "System32", "drivers", "etc", "hosts");
-        var lines = File.ReadAllLines(hosts).Where(l => !l.TrimStart().StartsWith(uri.DnsSafeHost, StringComparison.OrdinalIgnoreCase)).ToList();
+        var lines = File.ReadAllLines(hosts)
+            .Where(l => !l.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                          .Any(tok => string.Equals(tok, uri.DnsSafeHost, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
         lines.Add($"{newIp} {uri.DnsSafeHost}");
         File.WriteAllLines(hosts, lines);
         Console.WriteLine($"RACE_HOSTS_CHANGED {uri.DnsSafeHost} -> {newIp}");
