@@ -29,7 +29,8 @@ static string BuildNtlmType2()
 var listener = new TcpListener(IPAddress.Loopback, port);
 listener.Start();
 Log($"LISTENING 127.0.0.1:{port}");
-var type2 = BuildNtlmType2();
+// Known-good NTLM Type2 challenge (NegotiateFlags incl. EXTENDED_SESSIONSECURITY/128/56/TARGET_INFO); elicits a Type3 response.
+var type2 = "TlRMTVNTUAACAAAAAgACADAAAAAGgoEAc51AYVDgyNcAAAAAAAAAAG4AbgAyAAAA";
 while (true)
 {
     try
