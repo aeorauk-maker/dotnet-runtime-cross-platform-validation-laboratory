@@ -26,7 +26,7 @@ while (true)
     catch (Exception e) { Log("GETCTX_EX " + e.GetType().Name); continue; }
     var req = ctx.Request;
     var auth = req.Headers["Authorization"];
-    Log($"REQUEST {req.HttpMethod} {req.Url} Host={req.Headers["Host"]} authHdr={(auth is null ? "none" : auth.Split(' ')[0] + " len=" + auth.Length)}");
+    Log($"REQUEST local={req.LocalEndPoint} remote={req.RemoteEndPoint} {req.HttpMethod} {req.Url} Host={req.Headers["Host"]} authHdr={(auth is null ? "none" : auth.Split(' ')[0] + " len=" + auth.Length)}");
     Log($"AUTHENTICATED IsAuthenticated={req.IsAuthenticated} User={ctx.User?.Identity?.Name ?? "(none)"} AuthType={ctx.User?.Identity?.AuthenticationType ?? "(none)"}");
     var body = Encoding.UTF8.GetBytes("L50-ATTACKER-RESPONSE");
     ctx.Response.StatusCode = 200;

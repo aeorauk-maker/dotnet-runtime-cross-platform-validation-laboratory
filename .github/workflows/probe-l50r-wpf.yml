@@ -1,0 +1,88 @@
+name: L50R WPF public-class credential rebind
+on:
+  push:
+    branches:
+      - 'apex-l50r*'
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          dotnet build probe/l50/httplistener/L50HttpListener.csproj -c Release -v q
+          if ($LASTEXITCODE -ne 0) { throw "httplistener build failed" }
+          dotnet build probe/l50/probe/L50Probe.csproj -c Release -v q
+          if ($LASTEXITCODE -ne 0) { throw "probe build failed" }
+          Write-Host "BUILD_OK"
+      - name: Assign public-class IP to loopback
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference='Continue'
+          $adapter='Loopback Pseudo-Interface 1'
+          netsh interface ipv4 add address name="$adapter" address=203.0.113.10 mask=255.255.255.255 2>&1 | Select-Object -Last 2
+          Start-Sleep -Seconds 2
+          Get-NetIPAddress -IPAddress 203.0.113.10 -ErrorAction SilentlyContinue | Select-Object IPAddress,InterfaceAlias,PrefixLength | Format-Table | Out-String | Write-Host
+          $ok = [bool](Get-NetIPAddress -IPAddress 203.0.113.10 -ErrorAction SilentlyContinue)
+          Write-Host "LOOPBACK_PUBLIC_IP_ASSIGNED=$ok"
+      - name: Hosts TOCTOU attack (public-class target)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference='Continue'
+          $repo=(Get-Location).Path
+          $httpl = Join-Path $repo 'probe\l50\httplistener\bin\Release\net11.0-windows\L50HttpListener.dll'
+          $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $log = 'C:\Users\Public\l50r-attack.log'
+          $lines = Get-Content $hosts | Where-Object { $_ -notmatch 'l50r\.example' }
+          $lines += '127.0.0.1 l50r.example.test'
+          $lines | Set-Content $hosts
+          Clear-DnsClientCache
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$httpl`" 5591 `"$log`"" -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 3
+          Write-Host '=== PROBE race attack: policy 127.0.0.1 -> transport 203.0.113.10 ==='
+          & dotnet $probe 'http://l50r.example.test:5591/img.png' race 203.0.113.10 2>&1 | ForEach-Object { Write-Host $_ }
+          Start-Sleep -Seconds 3
+          Write-Host '--- attack listener log ---'
+          Get-Content $log -ErrorAction SilentlyContinue
+          if (-not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
+      - name: Control (no hosts change)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference='Continue'
+          $repo=(Get-Location).Path
+          $httpl = Join-Path $repo 'probe\l50\httplistener\bin\Release\net11.0-windows\L50HttpListener.dll'
+          $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $log = 'C:\Users\Public\l50r-control.log'
+          $lines = Get-Content $hosts | Where-Object { $_ -notmatch 'l50r\.example' }
+          $lines += '127.0.0.1 l50r.example.test'
+          $lines | Set-Content $hosts
+          Clear-DnsClientCache
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$httpl`" 5591 `"$log`"" -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 3
+          Write-Host '=== PROBE race control (no hosts change; connects 127.0.0.1) ==='
+          & dotnet $probe 'http://l50r.example.test:5591/img.png' race 2>&1 | ForEach-Object { Write-Host $_ }
+          Start-Sleep -Seconds 3
+          Write-Host '--- control listener log ---'
+          Get-Content $log -ErrorAction SilentlyContinue
+          if (-not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
+      - name: Cleanup
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          Get-Content $hosts | Where-Object { $_ -notmatch 'l50r\.example' } | Set-Content $hosts
+          Clear-DnsClientCache
+          netsh interface ipv4 delete address name="Loopback Pseudo-Interface 1" address=203.0.113.10 2>&1 | Select-Object -Last 1
+          Get-Process dotnet -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*dotnet*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "CLEANUP_DONE"
