@@ -1,0 +1,49 @@
+name: L50 WPF default credentials rebinding
+on:
+  push:
+    branches:
+      - 'apex-l50*'
+
+jobs:
+  wpf:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup hosts and build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          Add-Content -Path $hosts -Value "127.0.0.1 wpf-rebind.example.test" -ErrorAction SilentlyContinue
+          Get-Content $hosts | Select-Object -Last 2
+          Resolve-DnsName wpf-rebind.example.test -ErrorAction SilentlyContinue
+          dotnet build probe/l50/listener/L50Listener.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          dotnet build probe/l50/probe/L50Probe.csproj -c Release -v q 2>&1 | Select-Object -Last 1
+          Write-Host "BUILT"
+      - name: Run listener and WPF probes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          $repo=(Get-Location).Path
+          $listener = Join-Path $repo 'probe\l50\listener\bin\Release\net11.0\L50Listener.dll'
+          $probe = Join-Path $repo 'probe\l50\probe\bin\Release\net11.0-windows\L50Probe.dll'
+          $log = 'C:\Users\Public\l50-listener.log'
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $lp = Start-Process -FilePath dotnet -ArgumentList "`"$listener`" 5591 `"$log`"" -WindowStyle Hidden -PassThru
+          for ($i=0; $i -lt 30; $i++) { if ((Get-Content $log -ErrorAction SilentlyContinue) -match 'LISTENING') { break }; Start-Sleep -Seconds 1 }
+          Write-Host '--- listener up ---'; Get-Content $log -ErrorAction SilentlyContinue
+          function RunProbe($name, $url, $mode) {
+            Write-Host "=== PROBE $name url=$url mode=$mode ==="
+            $a = @($url); if ($mode) { $a += $mode }
+            & dotnet $probe @a 2>&1 | ForEach-Object { Write-Host $_ }
+          }
+          RunProbe 'A_hosts_local_name' 'http://wpf-rebind.example.test:5591/img.png' $null
+          RunProbe 'B_ip_literal_loopback' 'http://127.0.0.1:5591/img.png' $null
+          RunProbe 'C_policy_public_name' 'http://example.com/img.png' 'policy'
+          RunProbe 'D_policy_public_ip' 'http://203.0.113.10/img.png' 'policy'
+          RunProbe 'E_policy_local_name' 'http://wpf-rebind.example.test:5591/img.png' 'policy'
+          Start-Sleep -Seconds 2
+          Write-Host '--- listener log ---'
+          Get-Content $log -ErrorAction SilentlyContinue
+          if (-not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
+          true

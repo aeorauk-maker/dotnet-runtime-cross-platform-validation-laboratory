@@ -1,0 +1,37 @@
+using System.Net;
+using System.Reflection;
+using System.Windows.Media.Imaging;
+
+string url = args.Length > 0 ? args[0] : "http://wpf-rebind.example.test:5591/img.png";
+bool policyOnly = args.Length > 1 && args[1] == "policy";
+
+var asm = typeof(BitmapImage).Assembly; // PresentationCore
+var policyType = asm.GetType("MS.Internal.AppModel.DefaultCredentialsZonePolicy", throwOnError: true)!;
+var shouldSend = policyType.GetMethod("ShouldSendDefaultCredentials", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+var uri = new Uri(url);
+bool allowed = (bool)shouldSend.Invoke(null, new object[] { uri })!;
+Console.WriteLine($"POLICY url={url} ShouldSendDefaultCredentials={allowed}");
+if (policyOnly) return;
+
+var helperType = asm.GetType("MS.Internal.WpfWebRequestHelper", throwOnError: true)!;
+var createRequest = helperType.GetMethod("CreateRequest", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(Uri) }, null)!;
+var req = (WebRequest)createRequest.Invoke(null, new object[] { uri })!;
+Console.WriteLine($"REQUEST type={req.GetType().FullName}");
+if (req is HttpWebRequest hwr)
+{
+    Console.WriteLine($"USE_DEFAULT_CREDENTIALS={hwr.UseDefaultCredentials}");
+    hwr.Timeout = 8000;
+    try
+    {
+        using var resp = hwr.GetResponse();
+        Console.WriteLine($"RESPONSE status={(int)((HttpWebResponse)resp).StatusCode}");
+    }
+    catch (WebException e)
+    {
+        Console.WriteLine($"WEBEX status={e.Status} msg={e.Message}");
+    }
+}
+else
+{
+    Console.WriteLine("NOT_HTTPWEBREQUEST");
+}
