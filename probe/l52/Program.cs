@@ -2,9 +2,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-string logPath = "/tmp/l52-requests.log";
-File.WriteAllText(logPath, "L52_START\n");
-static void Log(string s) { try { File.AppendAllText("/tmp/l52-requests.log", s + "\n"); } catch { } }
+var entries = new List<string>();
+var logLock = new object();
+void Log(string s) { lock (logLock) { entries.Add(s); } Console.WriteLine(s); }
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Error);
@@ -23,7 +23,7 @@ app.MapGet("/health", () => "HEALTH");
 
 await app.StartAsync();
 Console.WriteLine("L52_SERVER_STARTED 127.0.0.1:5595");
-File.AppendAllText(logPath, "SERVER_STARTED\n");
+Log("SERVER_STARTED");
 
 string smuggle = "GET /smuggled-canary HTTP/1.1\r\nHost: x\r\n\r\n";
 var delays = new[] { 0, 1, 2, 3, 5, 8, 12, 20, 30 };
@@ -92,11 +92,12 @@ foreach (var mode in new[] { "fin", "rst" })
 }
 
 Thread.Sleep(1000);
-var text = File.ReadAllText(logPath);
-canaryCount = text.Split('\n').Count(l => l.Contains("SMUGGLED_CANARY_DISPATCHED"));
-var dispatch = text.Split('\n').Count(l => l.StartsWith("DISPATCH "));
+List<string> snapshot;
+lock (logLock) { snapshot = entries.ToList(); }
+canaryCount = snapshot.Count(l => l.Contains("SMUGGLED_CANARY_DISPATCHED"));
+var dispatch = snapshot.Count(l => l.StartsWith("DISPATCH "));
 Console.WriteLine($"L52_RESULT iterations={iterCount} dispatches={dispatch} smuggled_canary={canaryCount}");
 Console.WriteLine("L52_DISPATCH_LINES:");
-foreach (var l in text.Split('\n').Where(l => l.StartsWith("DISPATCH ") || l.Contains("SMUGGLED")).Take(60)) Console.WriteLine(l);
+foreach (var l in snapshot.Where(l => l.StartsWith("DISPATCH ") || l.Contains("SMUGGLED")).Take(60)) Console.WriteLine(l);
 await app.StopAsync();
 Console.WriteLine("DONE");
