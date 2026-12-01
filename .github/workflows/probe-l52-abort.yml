@@ -31,9 +31,8 @@ jobs:
           set +e
           dotnet build probe/l52/L52.csproj -c Release -v q >/tmp/l52b.log 2>&1
           echo "BUILD_RC=$?"; tail -3 /tmp/l52b.log
-          cp probe/l52/bin/Release/net11.0/L52.dll /tmp/L52w.dll 2>/dev/null
           cd probe/l52
-          timeout 180 dotnet bin/Release/net11.0/L52.dll > /tmp/l52-out.txt 2>&1
+          dotnet bin/Release/net11.0/L52.dll > /tmp/l52-out.txt 2>&1
           echo "RUN_RC=$?"
           cat /tmp/l52-out.txt
           true
