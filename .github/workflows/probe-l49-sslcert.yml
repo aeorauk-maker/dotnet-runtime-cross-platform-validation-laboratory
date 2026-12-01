@@ -1,0 +1,35 @@
+name: L49 server client-cert validation matrix
+on:
+  push:
+    branches:
+      - 'apex-l49*'
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l49/L49.csproj -c Release -v q >/tmp/l49b.log 2>&1
+          echo "BUILD_RC=$?"; tail -2 /tmp/l49b.log
+          timeout 180 dotnet probe/l49/bin/Release/net11.0/L49.dll > /tmp/l49-out.txt 2>&1
+          echo "RUN_RC=$?"
+          cat /tmp/l49-out.txt
+          true
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l49/L49.csproj -c Release -v q >/tmp/l49b.log 2>&1
+          echo "BUILD_RC=$?"; tail -2 /tmp/l49b.log
+          timeout 180 dotnet probe/l49/bin/Release/net11.0/L49.dll > /tmp/l49-out.txt 2>&1
+          echo "RUN_RC=$?"
+          cat /tmp/l49-out.txt
+          true
