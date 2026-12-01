@@ -64,8 +64,11 @@ static byte[] SpnegoNegTokenResp(byte[] ntlmType2)
     //   mechListMIC [3] OCTET STRING OPTIONAL }
     // We send negState=accept-incomplete and responseToken (implicit OCTET STRING) carrying NTLM Type2.
     var negState = new byte[] { 0xA0, 0x03, 0x0A, 0x01, 0x01 };
+    // supportedMech [1] MechType = 1.3.6.1.4.1.311.2.2.10 (NTLMSSP)
+    var oid = new byte[] { 0x06, 0x0A, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x0A };
+    var mech = new byte[] { 0xA1 }.Concat(DerLen(oid.Length)).Concat(oid).ToArray();
     var resp = new byte[] { 0xA2 }.Concat(DerLen(ntlmType2.Length)).Concat(ntlmType2).ToArray();
-    var body = negState.Concat(resp).ToArray();
+    var body = negState.Concat(mech).Concat(resp).ToArray();
     return new byte[] { 0x30 }.Concat(DerLen(body.Length)).Concat(body).ToArray();
 }
 
