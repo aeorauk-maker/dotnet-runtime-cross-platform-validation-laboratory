@@ -1,0 +1,28 @@
+name: L66 cross-train security differential
+on:
+  push:
+    branches:
+      - 'apex-l66*'
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run both trains
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/l66/L66.csproj -c Release -v q > /tmp/l66b.log 2>&1
+          echo "BUILD_RC=$?"; grep -E 'error' /tmp/l66b.log | head -5
+          cd probe/l66
+          echo '===== NET10 ====='
+          dotnet bin/Release/net10.0/L66.dll 2>&1
+          echo "RUN10_RC=$?"
+          echo '===== NET11 ====='
+          dotnet bin/Release/net11.0/L66.dll 2>&1
+          echo "RUN11_RC=$?"
+          true
