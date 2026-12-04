@@ -1,0 +1,120 @@
+name: EOP01 Windows install and hosting ACL census
+on:
+  push:
+    branches: [eop01-w1-20261204T1242Z]
+permissions:
+  contents: read
+jobs:
+  census:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      RESULT_PUB_SPKI_B64: 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAuD623Kh78+hOfFnx4HjthxcD7c7T6nJi0nho11z1jZWoUYKqpPAIAUwk2AQKMDnXHfrwVgNC8avODaul7IGLZ1plWcQ/83XfKyg9ygRiFU3pvtZuQOnVSB4+9ZJWmMetb6r/PfuFLt0NW5+AMYYpl7DEtzHoyxz2+jnrU+tc3Lvp1kKT0vy1TfPACUvae/kMmppY+FATpjIwQFnLwMR1aEFiVDg+NU60rqxgoevjfoC/C0sRFBOr3WlADqcpv2nSTHXqOrzaavPJl2LHIN3OiHGMnnJaWBSNv88q96Xvo8jf/qFH7rD6qkGDXTqCGqWkfshf/yc080+JyFS0ERPCjhXdi/93nstlIEjGZ5vEdXEFthhU3UsCe/tbzRI6OOAFNJUp4U6JiIEHTsEnIojJAYGFuXede2jdoA/SYVt5L5VMccFQtv87CJYYNv3MkS6p39EA0vxpGrHktaNhGk/0xkGDiN4H6FRNtMk5FID65M+MIROAV11BYSPXjH6iK2BdAgMBAAE='
+    steps:
+      - name: Runner info
+        shell: pwsh
+        run: |
+          Write-Output "ImageOS=$env:ImageOS ImageVersion=$env:ImageVersion"
+          [Environment]::OSVersion.VersionString
+      - name: Enable IIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-WindowsFeature -Name Web-Server -IncludeManagementTools | Select-Object Success, RestartNeeded | Format-List
+      - name: Install official .NET 11 SDK and ASP.NET Core Hosting Bundle (from release metadata)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $meta = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json'
+          $rel = $meta.releases | Where-Object { $_.'release-version' -eq '11.0.0' } | Select-Object -First 1
+          if (-not $rel) { throw 'release 11.0.0 not found' }
+          $sdk = $rel.sdk.files | Where-Object { $_.name -eq 'dotnet-sdk-win-x64.exe' } | Select-Object -First 1
+          $hb = $rel.'aspnetcore-runtime'.files | Where-Object { $_.name -eq 'dotnet-hosting-win.exe' } | Select-Object -First 1
+          foreach ($f in @($sdk, $hb)) {
+            $out = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileName($f.url))
+            Invoke-WebRequest $f.url -OutFile $out
+            Write-Output "downloaded $([IO.Path]::GetFileName($f.url)) sha512ok=$(((Get-FileHash $out -Algorithm SHA512).Hash) -eq $f.hash.ToUpperInvariant())"
+            $p = Start-Process $out -ArgumentList '/install','/quiet','/norestart' -Wait -PassThru
+            Write-Output "installer exit=$($p.ExitCode)"
+          }
+          & 'C:\Program Files\dotnet\dotnet.exe' --list-runtimes
+      - name: Deploy two in-process IIS sites (separate app pools) and warm them
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module WebAdministration
+          $dotnet = 'C:\Program Files\dotnet\dotnet.exe'
+          foreach ($n in 'a','b') {
+            $src = Join-Path $env:RUNNER_TEMP "web$n"
+            & $dotnet new web -o $src --framework net11.0 | Out-Null
+            $pub = "C:\inetpub\eop01\$n"
+            & $dotnet publish $src -c Release -o $pub | Out-Null
+            New-WebAppPool -Name "eop01$n" | Out-Null
+            Set-ItemProperty "IIS:\AppPools\eop01$n" -Name managedRuntimeVersion -Value ''
+            $port = if ($n -eq 'a') { 8081 } else { 8082 }
+            New-Website -Name "eop01$n" -Port $port -PhysicalPath $pub -ApplicationPool "eop01$n" | Out-Null
+          }
+          Start-Sleep 3
+          foreach ($port in 8081,8082) { try { (Invoke-WebRequest "http://localhost:$port/" -UseBasicParsing).StatusCode } catch { "warm $port failed: $($_.Exception.Message)" } }
+      - name: Census (results encrypted; log shows counts only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $low = '(^|\\)(Everyone|Users|Authenticated Users|INTERACTIVE|IIS_IUSRS|IUSR|NETWORK SERVICE|LOCAL SERVICE|Guests|ANONYMOUS LOGON)$|^IIS APPPOOL\\'
+          $mask = [long](0x2 -bor 0x4 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000)
+          function Scan-Acl([string]$root) {
+            $hits = New-Object System.Collections.Generic.List[object]
+            if (-not (Test-Path -LiteralPath $root)) { return $hits }
+            $items = @(Get-Item -LiteralPath $root -Force) + @(Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue)
+            foreach ($it in $items) {
+              if ($hits.Count -ge 3000) { break }
+              try { $acl = Get-Acl -LiteralPath $it.FullName } catch { continue }
+              foreach ($a in $acl.Access) {
+                if ($a.AccessControlType -ne 'Allow') { continue }
+                $who = $a.IdentityReference.Value
+                if ($who -notmatch $low) { continue }
+                if (([long]$a.FileSystemRights -band $mask) -eq 0) { continue }
+                $hits.Add([pscustomobject]@{ path = $it.FullName; dir = $it.PSIsContainer; who = $who; rights = $a.FileSystemRights.ToString(); inherited = $a.IsInherited; inheritOnly = ($a.PropagationFlags.ToString() -match 'InheritOnly'); owner = $acl.Owner })
+              }
+            }
+            return $hits
+          }
+          $roots = @('C:\Program Files\dotnet','C:\Program Files (x86)\dotnet','C:\ProgramData\dotnet','C:\ProgramData\Microsoft\dotnet','C:\Program Files\IIS','C:\Windows\System32\inetsrv','C:\inetpub\eop01','C:\Windows\Temp','C:\ProgramData\Package Cache')
+          $fs = @{}
+          foreach ($r in $roots) { $fs[$r] = @(Scan-Acl $r) }
+          $reg = @{}
+          foreach ($k in 'HKLM:\SOFTWARE\dotnet','HKLM:\SOFTWARE\WOW6432Node\dotnet','HKLM:\SOFTWARE\Microsoft\IIS Extensions','HKLM:\SOFTWARE\Microsoft\ASP.NET','HKLM:\SOFTWARE\Microsoft\ASP.NET Core','HKLM:\SOFTWARE\WOW6432Node\Microsoft\ASP.NET Core') {
+            if (-not (Test-Path $k)) { continue }
+            $items = @(Get-Item $k) + @(Get-ChildItem $k -Recurse -ErrorAction SilentlyContinue)
+            $reg[$k] = foreach ($it in $items) { try { $acl = Get-Acl $it.PSPath; foreach ($a in $acl.Access) { if (($a.IdentityReference.Value -match $low) -and ($a.RegistryRights.ToString() -match 'FullControl|SetValue|CreateSubKey|WriteKey|ChangePermissions|TakeOwnership')) { [pscustomobject]@{ key = $it.Name; who = $a.IdentityReference.Value; rights = $a.RegistryRights.ToString(); type = $a.AccessControlType.ToString() } } } } catch {} }
+          }
+          $svc = Get-CimInstance Win32_Service | Where-Object { $_.PathName -match 'dotnet|aspnet|IIS|w3svc|was' } | Select-Object Name, StartName, PathName, State
+          $tasks = Get-ScheduledTask | Where-Object { ($_.Actions | Out-String) -match 'dotnet|aspnet' } | Select-Object TaskName, TaskPath
+          $pipes = [System.IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -match 'dotnet|MSBuild|VBCS|aspnet|w3wp|iis|diagnostic|clr|razor|Roslyn' }
+          $pipeAcl = foreach ($p in $pipes) { try { $a = Get-Acl -LiteralPath $p; [pscustomobject]@{ pipe = $p; owner = $a.Owner; sddl = $a.Sddl } } catch { [pscustomobject]@{ pipe = $p; error = $_.Exception.Message } } }
+          $dp = foreach ($d in (Get-ChildItem 'C:\Users' -Directory -Force -ErrorAction SilentlyContinue)) { $k = Join-Path $d.FullName 'AppData\Local\ASP.NET\DataProtection-Keys'; if (Test-Path $k) { [pscustomobject]@{ dir = $k; icacls = (icacls "$k" /T 2>&1 | Out-String) } } }
+          $dp2 = foreach ($d in 'C:\Windows\System32\config\systemprofile\AppData\Local\ASP.NET','C:\Windows\ServiceProfiles') { if (Test-Path $d) { [pscustomobject]@{ dir = $d; icacls = (icacls "$d" /T /C 2>&1 | Select-String 'ASP.NET|DataProtection' | Out-String) } } }
+          $result = [pscustomobject]@{ when = (Get-Date).ToUniversalTime().ToString('o'); image = $env:ImageVersion; fs = $fs; reg = $reg; services = $svc; tasks = $tasks; pipes = $pipeAcl; dpProfiles = $dp; dpSystem = $dp2; runtimes = (& 'C:\Program Files\dotnet\dotnet.exe' --list-runtimes 2>&1 | Out-String) }
+          $json = $result | ConvertTo-Json -Depth 8 -Compress
+          $counts = ($fs.Keys | ForEach-Object { "$_=" + @($fs[$_]).Count }) -join ' '
+          Write-Output "fs-hit-counts: $counts"
+          Write-Output "reg-hit-count: $(@($reg.Values | ForEach-Object { $_ }).Count) services=$(@($svc).Count) tasks=$(@($tasks).Count) pipes=$(@($pipes).Count)"
+          $spki = [Convert]::FromBase64String($env:RESULT_PUB_SPKI_B64)
+          $rsa = [System.Security.Cryptography.RSA]::Create(); $read = 0; $rsa.ImportSubjectPublicKeyInfo($spki, [ref]$read)
+          $key = [byte[]]::new(32); [System.Security.Cryptography.RandomNumberGenerator]::Fill($key)
+          $nonce = [byte[]]::new(12); [System.Security.Cryptography.RandomNumberGenerator]::Fill($nonce)
+          $pt = [Text.Encoding]::UTF8.GetBytes($json); $ct = [byte[]]::new($pt.Length); $tag = [byte[]]::new(16)
+          $aes = [System.Security.Cryptography.AesGcm]::new($key, 16); $aes.Encrypt($nonce, $pt, $ct, $tag)
+          $ek = $rsa.Encrypt($key, [System.Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
+          $blob = @{ ek = [Convert]::ToBase64String($ek); nonce = [Convert]::ToBase64String($nonce); tag = [Convert]::ToBase64String($tag); ct = [Convert]::ToBase64String($ct) } | ConvertTo-Json -Compress
+          New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'out') | Out-Null
+          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'out\census.enc.json') -Value $blob -NoNewline
+          Write-Output "encrypted bytes=$($blob.Length)"
+      - name: Upload encrypted census
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop01-w1-census-encrypted
+          path: ${{ runner.temp }}/out/census.enc.json
+          retention-days: 3
