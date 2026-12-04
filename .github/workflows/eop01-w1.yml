@@ -44,17 +44,18 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Module WebAdministration
+          $appcmd = Join-Path $env:windir 'system32\inetsrv\appcmd.exe'
           $dotnet = 'C:\Program Files\dotnet\dotnet.exe'
           foreach ($n in 'a','b') {
             $src = Join-Path $env:RUNNER_TEMP "web$n"
             & $dotnet new web -o $src --framework net11.0 | Out-Null
             $pub = "C:\inetpub\eop01\$n"
             & $dotnet publish $src -c Release -o $pub | Out-Null
-            New-WebAppPool -Name "eop01$n" | Out-Null
-            Set-ItemProperty "IIS:\AppPools\eop01$n" -Name managedRuntimeVersion -Value ''
             $port = if ($n -eq 'a') { 8081 } else { 8082 }
-            New-Website -Name "eop01$n" -Port $port -PhysicalPath $pub -ApplicationPool "eop01$n" | Out-Null
+            & $appcmd add apppool /name:"eop01$n" /managedRuntimeVersion:"" | Out-Null
+            & $appcmd add site /name:"eop01$n" /bindings:"http/*:${port}:" /physicalPath:"$pub" | Out-Null
+            & $appcmd set app "eop01$n/" /applicationPool:"eop01$n" | Out-Null
+            Write-Output "site eop01$n exit=$LASTEXITCODE"
           }
           Start-Sleep 3
           foreach ($port in 8081,8082) { try { (Invoke-WebRequest "http://localhost:$port/" -UseBasicParsing).StatusCode } catch { "warm $port failed: $($_.Exception.Message)" } }
