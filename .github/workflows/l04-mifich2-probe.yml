@@ -1,0 +1,40 @@
+name: L04 MI-FIC H2 isolation scope probe
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exchange OIDC tokens for restricted vs unrestricted UAMI
+        env:
+          TENANT: 03f567e0-899f-4a28-b593-0f9df9ba46f1
+          CLIENT_A: 119a7487-d66b-4dfb-979c-3182447786e8
+          CLIENT_B: f9bbf357-c495-4d3e-8341-0bdfed0ca3a6
+          CLIENT_C: 41abd736-5bcd-46c0-9df8-4f30b1578314
+          ARM_URL: https://management.azure.com/subscriptions/2f1ccc5a-e219-41e8-93f7-a43d7adbe05d/resourceGroups/msobb-ci-mifich2-d7ff8cf9/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-mifich2-d7ff8cf9?api-version=2025-05-31-PREVIEW
+        run: |
+          set -u
+          OIDC=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
+          echo "oidc_len=${#OIDC}"
+          P=$(echo "$OIDC" | cut -d. -f2 | tr '_-' '/+'); case $(( ${#P} % 4 )) in 2) P="${P}==";; 3) P="${P}=";; esac
+          echo "$P" | base64 -d 2>/dev/null | jq -c '{iss,aud,sub}'
+          ex() {
+            label="$1"; cid="$2"
+            code=$(curl -sS -o /tmp/resp-$label.json -w "%{http_code}" -X POST "https://login.microsoftonline.com/$TENANT/oauth2/v2.0/token" -H "Content-Type: application/x-www-form-urlencoded" --data-urlencode "grant_type=client_credentials" --data-urlencode "client_id=$cid" --data-urlencode "scope=https://management.azure.com/.default" --data-urlencode "client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer" --data-urlencode "client_assertion=$OIDC")
+            echo "EXCHANGE $label HTTP $code"
+            if [ "$code" = "200" ]; then
+              AT=$(jq -r .access_token /tmp/resp-$label.json)
+              Q=$(echo "$AT" | cut -d. -f2 | tr '_-' '/+'); case $(( ${#Q} % 4 )) in 2) Q="${Q}==";; 3) Q="${Q}=";; esac
+              echo "$Q" | base64 -d 2>/dev/null | jq -c '{oid,appid,xms_mirid}'
+              arm=$(curl -sS -o /tmp/arm-$label.json -w "%{http_code}" -H "Authorization: Bearer $AT" "$ARM_URL")
+              echo "ARM $label HTTP $arm"
+              jq -c '{isolationScope:.properties.isolationScope, assignmentRestrictions:.properties.assignmentRestrictions}' /tmp/arm-$label.json 2>/dev/null || true
+            else
+              jq -r '.error, (.error_description|cut)' /tmp/resp-$label.json 2>/dev/null | cut -c1-260
+            fi
+          }
+          ex A "$CLIENT_A"
+          ex B "$CLIENT_B"
+          ex C "$CLIENT_C"
