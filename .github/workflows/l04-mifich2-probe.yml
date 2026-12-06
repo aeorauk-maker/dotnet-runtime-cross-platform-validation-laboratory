@@ -32,7 +32,7 @@ jobs:
               echo "ARM $label HTTP $arm"
               jq -c '{isolationScope:.properties.isolationScope, assignmentRestrictions:.properties.assignmentRestrictions}' /tmp/arm-$label.json 2>/dev/null || true
             else
-              jq -r '.error, (.error_description|cut)' /tmp/resp-$label.json 2>/dev/null | cut -c1-260
+              jq -r '.error, .error_description' /tmp/resp-$label.json 2>/dev/null | cut -c1-300
             fi
           }
           ex A "$CLIENT_A"
