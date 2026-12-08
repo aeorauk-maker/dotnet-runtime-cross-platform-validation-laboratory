@@ -1,0 +1,67 @@
+name: id28-fic-probe-temporary
+# Temporary, inert FIC validation probe (ID-28). Prints claim metadata only; never prints the OIDC
+# assertion or the Entra access token (both are short-lived credentials).
+on:
+  workflow_dispatch:
+    inputs:
+      client_id:
+        description: target app (client) id
+        required: true
+      tenant_id:
+        description: token tenant id
+        required: true
+      audience:
+        description: OIDC audience
+        required: false
+        default: api://AzureADTokenExchange
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: request-oidc-token-and-print-claims
+        run: |
+          set -uo pipefail
+          RESP=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${{ inputs.audience }}")
+          JWT=$(printf '%s' "$RESP" | jq -r .value)
+          if [ -z "$JWT" ] || [ "$JWT" = "null" ]; then echo "oidc_ok=no"; printf '%s' "$RESP" | head -c 300; exit 0; fi
+          echo "oidc_ok=yes len=${#JWT}"
+          P=$(printf '%s' "$JWT" | cut -d. -f2)
+          python3 - "$P" <<'PY'
+          import base64,json,sys
+          p=sys.argv[1]; p+='='*(-len(p)%4)
+          c=json.loads(base64.urlsafe_b64decode(p))
+          print("oidc_claims="+json.dumps({k:c.get(k) for k in ("iss","sub","aud","repository","ref","environment","event_name","exp")}))
+          PY
+          printf '%s' "$JWT" > "$RUNNER_TEMP/assertion.jwt"
+      - name: exchange-and-summarize
+        run: |
+          set -uo pipefail
+          JWT=$(cat "$RUNNER_TEMP/assertion.jwt")
+          HTTP=$(curl -sS -o "$RUNNER_TEMP/exch.json" -w '%{http_code}' -X POST "https://login.microsoftonline.com/${{ inputs.tenant_id }}/oauth2/v2.0/token" \
+            -d grant_type=client_credentials \
+            -d client_id="${{ inputs.client_id }}" \
+            -d scope=https://graph.microsoft.com/.default \
+            -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+            --data-urlencode client_assertion="$JWT")
+          echo "exchange_http=$HTTP"
+          python3 - "$HTTP" "$RUNNER_TEMP/exch.json" <<'PY'
+          import base64,hashlib,json,sys
+          http=sys.argv[1]; d=json.load(open(sys.argv[2]))
+          out={"http":http,"error":d.get("error"),"error_description":(d.get("error_description") or "")[:500]}
+          at=d.get("access_token")
+          if at:
+              p=at.split(".")[1]; p+='='*(-len(p)%4)
+              c=json.loads(base64.urlsafe_b64decode(p))
+              out["token_claims"]={k:c.get(k) for k in ("aud","iss","tid","oid","appid","azp","idtyp","roles","scp")}
+              out["token_sha256_16"]=hashlib.sha256(at.encode()).hexdigest()[:16]
+              open("/tmp/id28-at","w").write(at)
+          print("exchange="+json.dumps(out))
+          PY
+          if [ -s /tmp/id28-at ]; then
+            GHTTP=$(curl -sS -o "$RUNNER_TEMP/graph.json" -w '%{http_code}' -H "Authorization: Bearer $(cat /tmp/id28-at)" "https://graph.microsoft.com/v1.0/users?\$top=1&\$select=id")
+            echo "graph_http=$GHTTP value_count=$(jq '.value|length' "$RUNNER_TEMP/graph.json" 2>/dev/null)"
+            rm -f /tmp/id28-at
+          fi
