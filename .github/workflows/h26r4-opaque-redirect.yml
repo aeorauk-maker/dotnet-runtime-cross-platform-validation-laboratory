@@ -46,6 +46,7 @@ jobs:
           using System.Runtime.InteropServices;
           using Microsoft.AspNetCore.Builder;
           using Microsoft.AspNetCore.Components;
+          using Microsoft.AspNetCore.Hosting;
           using Microsoft.AspNetCore.DataProtection;
           using Microsoft.AspNetCore.Http;
           using Microsoft.Extensions.DependencyInjection;
