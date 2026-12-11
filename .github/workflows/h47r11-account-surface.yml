@@ -1,0 +1,159 @@
+name: H47 R11 account-surface verification (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+
+jobs:
+  tpl11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK 11.0.101
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 11.0.101
+
+      - name: Generate and inspect shipped Blazor Individual template (no restore)
+        run: |
+          set -eu
+          v=$(dotnet --version); echo "SDK=$v"; test "$v" = "11.0.101"
+          rm -rf out11 && mkdir out11 && cd out11
+          dotnet new blazor --auth Individual --interactivity Server --no-https --no-restore -o app -n App11
+          P=app/Components/Account
+          echo "=== account files present"
+          ls -l "$P/Pages/ConfirmEmail.razor" "$P/Pages/ExternalLogin.razor" "$P/Pages/RegisterConfirmation.razor" \
+                "$P/Pages/Manage/ExternalLogins.razor" "$P/Pages/Manage/SetPassword.razor" "$P/Pages/Manage/ChangePassword.razor" \
+                "$P/Shared/ManageNavMenu.razor" "$P/IdentityComponentsEndpointRouteBuilderExtensions.cs"
+          echo "=== confirm-email page behaviour"
+          grep -n -E 'ConfirmEmailAsync|Thank you for confirming your email' "$P/Pages/ConfirmEmail.razor"
+          if grep -nE 'SignInManager|SignInAsync|GetLogins|AddLogin|RemoveLogin|LoginProvider|ProviderKey' "$P/Pages/ConfirmEmail.razor"; then
+            echo CONFIRMEMAIL_TOUCHES_LOGIN_OR_SESSION
+          else
+            echo CONFIRMEMAIL_NO_LOGIN_OR_SESSION_LOGIC
+          fi
+          echo "=== manage external-logins page behaviour"
+          grep -n -E 'GetLoginsAsync|RemoveLoginAsync|AddLoginAsync' "$P/Pages/Manage/ExternalLogins.razor"
+          grep -n -E 'showRemoveButton|passwordHash|CurrentLogins|Registered Logins' "$P/Pages/Manage/ExternalLogins.razor"
+          if grep -nE 'linked by|linked before|Warning|warning|notice|Notice' "$P/Pages/Manage/ExternalLogins.razor"; then
+            echo MANAGEEXTERNALLOGINS_WARNING_MARKERS
+          else
+            echo MANAGEEXTERNALLOGINS_NO_WARNING_MARKERS
+          fi
+          echo "=== manage nav menu conditional"
+          grep -n -E 'hasExternalLogins|GetExternalAuthenticationSchemesAsync|External logins' "$P/Shared/ManageNavMenu.razor"
+          echo "=== change-password to set-password redirect"
+          grep -n -E 'HasPasswordAsync|Manage/SetPassword' "$P/Pages/Manage/ChangePassword.razor"
+          echo "=== external-login registration flow"
+          grep -n -E 'CreateAsync|AddLoginAsync|SendConfirmationLinkAsync|CanSignInAsync|SignInAsync|FindByEmailAsync' "$P/Pages/ExternalLogin.razor"
+          echo "=== register-confirmation no-op sender branch"
+          grep -n -E 'IdentityNoOpEmailSender|GenerateEmailConfirmationTokenAsync|Click here to confirm' "$P/Pages/RegisterConfirmation.razor"
+          echo "=== sign-in call sites in the account tree"
+          grep -rn -E 'SignInAsync|ExternalLoginSignInAsync|PasswordSignInAsync' "$P" --include='*.razor' --include='*.cs' | sed "s|$P/||"
+          echo "=== login-mutation call sites in the account tree"
+          grep -rn -E 'AddLoginAsync|RemoveLoginAsync|GetLoginsAsync' "$P" --include='*.razor' --include='*.cs' | sed "s|$P/||"
+          echo "=== normalized hashes (App11 -> BlazorWebCSharp._1)"
+          for f in Components/Account/Pages/ConfirmEmail.razor \
+                   Components/Account/Pages/ExternalLogin.razor \
+                   Components/Account/Pages/RegisterConfirmation.razor \
+                   Components/Account/Pages/Manage/ExternalLogins.razor \
+                   Components/Account/Pages/Manage/SetPassword.razor \
+                   Components/Account/Pages/Manage/ChangePassword.razor \
+                   Components/Account/Shared/ManageNavMenu.razor \
+                   Components/Account/IdentityComponentsEndpointRouteBuilderExtensions.cs; do
+            h=$(sed 's/App11/BlazorWebCSharp._1/g' "app/$f" | sha256sum | cut -d' ' -f1)
+            echo "$h  $f"
+          done
+          echo "=== raw hashes (App11 placeholder not normalized)"
+          sha256sum app/Components/Account/Pages/ConfirmEmail.razor \
+                    app/Components/Account/Pages/Manage/ExternalLogins.razor \
+                    app/Components/Account/Shared/ManageNavMenu.razor \
+                    app/Components/Account/Pages/ExternalLogin.razor
+
+  tpl10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install .NET SDK 10.0.405 from dotnet-install (explicit PATH pin)
+        run: |
+          set -eu
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/dotnet10" --no-path
+          echo "DOTNET_ROOT=$HOME/dotnet10" >> "$GITHUB_ENV"
+          echo "$HOME/dotnet10" >> "$GITHUB_PATH"
+          echo "DOTNET_INSTALLED=10.0.405"
+
+      - name: Generate and inspect shipped Blazor Individual template (no restore)
+        run: |
+          set -eu
+          export DOTNET_ROOT="$HOME/dotnet10"
+          export PATH="$HOME/dotnet10:$PATH"
+          v=$(dotnet --version); echo "SDK=$v"; test "$v" = "10.0.405"
+          rm -rf out10 && mkdir out10 && cd out10
+          dotnet new blazor --auth Individual --interactivity Server --no-https --no-restore -o app -n App10
+          P=app/Components/Account
+          echo "=== account files present"
+          ls -l "$P/Pages/ConfirmEmail.razor" "$P/Pages/ExternalLogin.razor" "$P/Pages/RegisterConfirmation.razor" \
+                "$P/Pages/Manage/ExternalLogins.razor" "$P/Pages/Manage/SetPassword.razor" "$P/Pages/Manage/ChangePassword.razor" \
+                "$P/Shared/ManageNavMenu.razor" "$P/IdentityComponentsEndpointRouteBuilderExtensions.cs"
+          echo "=== confirm-email page behaviour"
+          grep -n -E 'ConfirmEmailAsync|Thank you for confirming your email' "$P/Pages/ConfirmEmail.razor"
+          if grep -nE 'SignInManager|SignInAsync|GetLogins|AddLogin|RemoveLogin|LoginProvider|ProviderKey' "$P/Pages/ConfirmEmail.razor"; then
+            echo CONFIRMEMAIL_TOUCHES_LOGIN_OR_SESSION
+          else
+            echo CONFIRMEMAIL_NO_LOGIN_OR_SESSION_LOGIC
+          fi
+          echo "=== manage external-logins page behaviour"
+          grep -n -E 'GetLoginsAsync|RemoveLoginAsync|AddLoginAsync' "$P/Pages/Manage/ExternalLogins.razor"
+          grep -n -E 'showRemoveButton|passwordHash|CurrentLogins|Registered Logins' "$P/Pages/Manage/ExternalLogins.razor"
+          if grep -nE 'linked by|linked before|Warning|warning|notice|Notice' "$P/Pages/Manage/ExternalLogins.razor"; then
+            echo MANAGEEXTERNALLOGINS_WARNING_MARKERS
+          else
+            echo MANAGEEXTERNALLOGINS_NO_WARNING_MARKERS
+          fi
+          echo "=== manage nav menu conditional"
+          grep -n -E 'hasExternalLogins|GetExternalAuthenticationSchemesAsync|External logins' "$P/Shared/ManageNavMenu.razor"
+          echo "=== change-password to set-password redirect"
+          grep -n -E 'HasPasswordAsync|Manage/SetPassword' "$P/Pages/Manage/ChangePassword.razor"
+          echo "=== external-login registration flow"
+          grep -n -E 'CreateAsync|AddLoginAsync|SendConfirmationLinkAsync|CanSignInAsync|SignInAsync|FindByEmailAsync' "$P/Pages/ExternalLogin.razor"
+          echo "=== register-confirmation no-op sender branch"
+          grep -n -E 'IdentityNoOpEmailSender|GenerateEmailConfirmationTokenAsync|Click here to confirm' "$P/Pages/RegisterConfirmation.razor"
+          echo "=== sign-in call sites in the account tree"
+          grep -rn -E 'SignInAsync|ExternalLoginSignInAsync|PasswordSignInAsync' "$P" --include='*.razor' --include='*.cs' | sed "s|$P/||"
+          echo "=== login-mutation call sites in the account tree"
+          grep -rn -E 'AddLoginAsync|RemoveLoginAsync|GetLoginsAsync' "$P" --include='*.razor' --include='*.cs' | sed "s|$P/||"
+          echo "=== normalized hashes (App10 -> BlazorWebCSharp._1)"
+          for f in Components/Account/Pages/ConfirmEmail.razor \
+                   Components/Account/Pages/ExternalLogin.razor \
+                   Components/Account/Pages/RegisterConfirmation.razor \
+                   Components/Account/Pages/Manage/ExternalLogins.razor \
+                   Components/Account/Pages/Manage/SetPassword.razor \
+                   Components/Account/Pages/Manage/ChangePassword.razor \
+                   Components/Account/Shared/ManageNavMenu.razor \
+                   Components/Account/IdentityComponentsEndpointRouteBuilderExtensions.cs; do
+            h=$(sed 's/App10/BlazorWebCSharp._1/g' "app/$f" | sha256sum | cut -d' ' -f1)
+            echo "$h  $f"
+          done
+          echo "=== raw hashes (App10 placeholder not normalized)"
+          sha256sum app/Components/Account/Pages/ConfirmEmail.razor \
+                    app/Components/Account/Pages/Manage/ExternalLogins.razor \
+                    app/Components/Account/Shared/ManageNavMenu.razor \
+                    app/Components/Account/Pages/ExternalLogin.razor
