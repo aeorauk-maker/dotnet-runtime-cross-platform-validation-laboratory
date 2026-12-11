@@ -25,6 +25,14 @@ jobs:
           done
           echo "--- 10 dir ---"; "$RUNNER_TEMP/d10/dotnet" --list-runtimes
           echo "--- 11 dir ---"; "$RUNNER_TEMP/d11/dotnet" --list-runtimes
+      - name: Locate shipped Pkcs assembly in each shared framework
+        run: |
+          set -euo pipefail
+          for D in "$RUNNER_TEMP/d10" "$RUNNER_TEMP/d11"; do
+            echo "--- $D ---"
+            ls "$D"/shared/Microsoft.AspNetCore.App/*/System.Security.Cryptography.Pkcs.dll
+            ls "$D"/shared/Microsoft.NETCore.App/*/System.Security.Cryptography.Pkcs.dll 2>/dev/null || true
+          done
       - name: Build and run inert CMS matrix
         shell: bash
         run: |
@@ -42,6 +50,12 @@ jobs:
             </PropertyGroup>
             <ItemGroup>
               <FrameworkReference Include="Microsoft.AspNetCore.App" />
+            </ItemGroup>
+            <ItemGroup Condition="'$(PkcsDir)' != ''">
+              <Reference Include="System.Security.Cryptography.Pkcs">
+                <HintPath>$(PkcsDir)/System.Security.Cryptography.Pkcs.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
             </ItemGroup>
           </Project>
           EOF
@@ -218,8 +232,9 @@ jobs:
           EOF
 
           for TFM in net10.0 net11.0; do
-            echo "=== BUILD $TFM ==="
-            dotnet build app.csproj -c Release -f "$TFM" -v m --nologo 2>&1 | tail -8
+            if [ "$TFM" = "net10.0" ]; then PD="$(ls -d "$RUNNER_TEMP"/d10/shared/Microsoft.AspNetCore.App/10.* | head -1)"; else PD="$(ls -d "$RUNNER_TEMP"/d11/shared/Microsoft.AspNetCore.App/11.* | head -1)"; fi
+            echo "=== BUILD $TFM (PkcsDir=$PD) ==="
+            dotnet build app.csproj -c Release -f "$TFM" -p:PkcsDir="$PD" -v m --nologo 2>&1 | tail -8
           done
 
           for TFM in net10.0 net11.0; do
