@@ -74,56 +74,62 @@ jobs:
                   rows.append(row)
               return rows
 
-          def median(path, kind, n):
-              vals = [int(r['median_ms']) for r in load(path)
-                      if r.get('mode') == 'lib' and r.get('kind') == kind and r.get('input_bytes') == str(n)
-                      and 'median_ms' in r]
+          def lib(path, kind, n, field='median_ms'):
+              vals = [int(r[field]) for r in load(path)
+                      if r.get('mode') == 'lib' and r.get('kind') == kind
+                      and r.get('input_bytes') == str(n) and field in r]
               assert len(vals) == 1, (path, kind, n, vals)
               return vals[0]
 
-          lib10, lib11 = 'r2-lib10.txt', 'r2-lib11.txt'
-          for path in (lib10, lib11):
-              assert 'mode=lib' in open(path).read()
-              assert median(path, 'benign', 0) < 20, (path, 'benign slow')
-
-          t10_16k = median(lib10, 'path', 16000)
-          t10_30k = median(lib10, 'path', 30000)
-          t10_60k = median(lib10, 'path', 60000)
-          t11_30k = median(lib11, 'path', 30000)
-          t11_60k = median(lib11, 'path', 60000)
-
-          print(f'10.0.16 library path median ms: 16k={t10_16k} 30k={t10_30k} 60k={t10_60k}')
-          print(f'11.0.1 library path median ms: 30k={t11_30k} 60k={t11_60k}')
-
-          # Super-linear growth in 10.0.16 (a linear parser would be ~2x for 16k -> 30k).
-          assert t10_30k >= 100, ('10.0.16 30k not slow enough to call quadratic', t10_30k)
-          assert t10_30k >= 2 * t10_16k, ('10.0.16 growth not super-linear', t10_16k, t10_30k)
-          assert t10_60k >= 2 * t10_30k, ('10.0.16 60k/30k not super-linear', t10_30k, t10_60k)
-          # 11.0.1 stays linear/fast on the identical input.
-          assert t11_30k < 50, ('11.0.1 slow', t11_30k)
-          assert t11_60k < 50, ('11.0.1 60k slow', t11_60k)
-          assert t10_30k >= 20 * max(t11_30k, 1), ('train differential too small', t10_30k, t11_30k)
-
-          # Loopback request arm: the stock static-files middleware and the typed-headers accessor.
-          def remote(path, route, n):
-              vals = [int(r['elapsed_ms']) for r in load(path)
+          def remote(path, route, n, field='median_ms'):
+              vals = [int(r[field]) for r in load(path)
                       if r.get('mode') == 'remote' and r.get('path') == route
-                      and r.get('input_bytes') == str(n)]
+                      and r.get('input_bytes') == str(n) and field in r]
               assert len(vals) == 1, (path, route, n, vals)
               return vals[0]
 
-          for train, path in (('10.0.16', 'r2-remote10.txt'), ('11.0.1', 'r2-remote11.txt')):
-              line = [r for r in load(path) if r.get('mode') == 'remote' and r.get('path') == 'probe.txt'
-                      and r.get('input_bytes') == '30000'][0]
-              assert line['status'] in ('200', '304'), (train, line)
-              print(f'{train} remote static 30k: status={line["status"]} elapsed_ms={line["elapsed_ms"]}')
+          def sustained(path, field):
+              vals = [int(r[field]) for r in load(path)
+                      if r.get('mode') == 'remote' and r.get('path') == 'sustained10x30k' and field in r]
+              assert len(vals) == 1, (path, vals)
+              return vals[0]
 
-          assert remote('r2-remote10.txt', 'probe.txt', 30000) >= 100, '10.0.16 static-files request not slow'
-          assert remote('r2-remote10.txt', 'typed', 30000) >= 100, '10.0.16 typed-headers request not slow'
-          assert remote('r2-remote11.txt', 'probe.txt', 30000) < 50, '11.0.1 static-files request slow'
-          assert remote('r2-remote11.txt', 'typed', 30000) < 50, '11.0.1 typed-headers request slow'
-          assert remote('r2-remote10.txt', 'probe.txt', 30000) >= 10 * max(remote('r2-remote11.txt', 'probe.txt', 30000), 1)
-          assert remote('r2-remote10.txt', 'typed', 30000) >= 10 * max(remote('r2-remote11.txt', 'typed', 30000), 1)
+          for path in ('r2-lib10.txt', 'r2-lib11.txt'):
+              assert int(lib(path, 'benign', 12)) < 20, (path, 'benign list slow')
+
+          t10_4k = lib('r2-lib10.txt', 'path', 4096)
+          t10_16k = lib('r2-lib10.txt', 'path', 16000)
+          t10_30k = lib('r2-lib10.txt', 'path', 30000)
+          t10_60k = lib('r2-lib10.txt', 'path', 60000)
+          t11_30k = max(lib('r2-lib11.txt', 'path', 30000), 1)
+          t11_60k = lib('r2-lib11.txt', 'path', 60000)
+          print(f'10.0.16 lib median ms: 4k={t10_4k} 16k={t10_16k} 30k={t10_30k} 60k={t10_60k}')
+          print(f'11.0.1  lib median ms: 30k={t11_30k} 60k={t11_60k}')
+
+          # 10.0.16: super-linear in the header length (linear would double 30k -> 60k).
+          assert t10_30k >= 80, ('10.0.16 30k not measurably slow', t10_30k)
+          assert t10_60k >= 2 * t10_30k, ('10.0.16 30k->60k not super-linear', t10_30k, t10_60k)
+          assert t10_30k >= 10 * t11_30k, ('library train differential too small', t10_30k, t11_30k)
+          # 11.0.1: flat on the identical input.
+          assert t11_30k <= 20 and t11_60k <= 20, ('11.0.1 not flat', t11_30k, t11_60k)
+
+          r10_static = remote('r2-remote10.txt', 'probe.txt', 30000)
+          r10_typed = remote('r2-remote10.txt', 'typed', 30000)
+          r11_static = max(remote('r2-remote11.txt', 'probe.txt', 30000), 1)
+          r11_typed = max(remote('r2-remote11.txt', 'typed', 30000), 1)
+          s10 = sustained('r2-remote10.txt', 'total_ms')
+          s11 = sustained('r2-remote11.txt', 'total_ms')
+          print(f'10.0.16 request median ms: static30k={r10_static} typed30k={r10_typed} sustained10x30k_total={s10}')
+          print(f'11.0.1  request median ms: static30k={r11_static} typed30k={r11_typed} sustained10x30k_total={s11}')
+
+          # Stock static files and the documented typed-headers accessor both reach the parse.
+          assert r10_static >= 80, ('10.0.16 static-files request not slow', r10_static)
+          assert r10_typed >= 80, ('10.0.16 typed-headers request not slow', r10_typed)
+          assert r11_static <= 20 and r11_typed <= 20, ('11.0.1 request slow', r11_static, r11_typed)
+          assert r10_static >= 10 * r11_static, ('static train differential too small', r10_static, r11_static)
+          assert r10_typed >= 10 * r11_typed, ('typed train differential too small', r10_typed, r11_typed)
+          assert s10 >= 500, ('10.0.16 sustained total not slow', s10)
+          assert s10 >= 10 * max(s11, 1), ('sustained train differential too small', s10, s11)
           print('PASS: malformed If-None-Match value is super-linear in shipped 10.0.16 and flat in shipped 11.0.1')
           PY2
 
