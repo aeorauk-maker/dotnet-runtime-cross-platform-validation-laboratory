@@ -1,0 +1,33 @@
+name: H48 r5 PKCS12 loader limits
+run-name: H48 r5 PKCS12 loader limits
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            project: net10.csproj
+          - sdk: 11.0.101
+            project: net11.csproj
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: runtime inventory
+        shell: bash
+        run: |
+          dotnet --version
+          dotnet --list-runtimes | grep -E 'NETCore.App|App ' || true
+      - name: loader vs legacy ctor
+        shell: bash
+        run: |
+          set -x
+          dotnet run -c Release --project "poc/h48-r5-pkcs12/${{ matrix.project }}"
