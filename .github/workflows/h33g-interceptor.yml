@@ -62,6 +62,7 @@ jobs:
             kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null
             pkill -f 'poc/h33g' 2>/dev/null
             sleep 2
+            cd "$GITHUB_WORKSPACE"
           }
 
           arm () {
@@ -72,9 +73,11 @@ jobs:
 
           run_mode () {
             MODE="$1"
+            cd "$GITHUB_WORKSPACE"
             echo "=== RDG=$MODE build ==="
             rm -rf poc/h33g/obj poc/h33g/bin
-            ( cd poc/h33g && dotnet build -c Release -p:RDG=$MODE -v m > /tmp/build_$MODE.log 2>&1; echo "BUILD|rdg=$MODE|exit=$?" )
+            sed -i "s|<EnableRequestDelegateGenerator>.*</EnableRequestDelegateGenerator>|<EnableRequestDelegateGenerator>$MODE</EnableRequestDelegateGenerator>|" poc/h33g/h33g.csproj
+            ( cd poc/h33g && dotnet build -c Release -v m > /tmp/build_$MODE.log 2>&1; echo "BUILD|rdg=$MODE|exit=$?" )
             grep -aE "error|warning (CS|RDG)" /tmp/build_$MODE.log | head -5
             start_app "$MODE"
             arm banner "$U/banner"
@@ -92,6 +95,7 @@ jobs:
             arm c3-deny-empty  -X POST -H 'Content-Type: application/json' --data '' "$U/c3-deny"
             arm c3-allow-empty -X POST -H 'Content-Type: application/json' --data '' "$U/c3-allow"
             stop_app
+            cd "$GITHUB_WORKSPACE"
           }
 
           run_mode true

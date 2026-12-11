@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <EnableRequestDelegateGenerator Condition="'$(RDG)' == 'true'">true</EnableRequestDelegateGenerator>
+    <EnableRequestDelegateGenerator>false</EnableRequestDelegateGenerator>
     <NoWarn>$(NoWarn);CS8321</NoWarn>
   </PropertyGroup>
 
