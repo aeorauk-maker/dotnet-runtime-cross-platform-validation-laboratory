@@ -86,23 +86,17 @@ jobs:
 
           static X509Certificate2 CertForML(MLDsa key, string name, out string mode)
           {
-              using var rsa = RSA.Create(2048);
-              var rreq = new CertificateRequest("CN=H26R6-ROOT", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-              using var root = rreq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
               var lreq = new CertificateRequest("CN=" + name, key);
-              var leaf = lreq.Create(root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(8));
-              mode = "RSA-ISSUED-PQ-LEAF";
+              var leaf = lreq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+              mode = "SELFSIGNED-PQ-LEAF";
               return leaf;
           }
 
           static X509Certificate2 CertForSL(SlhDsa key, string name, out string mode)
           {
-              using var rsa = RSA.Create(2048);
-              var rreq = new CertificateRequest("CN=H26R6-ROOT", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-              using var root = rreq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
               var lreq = new CertificateRequest(new X500DistinguishedName("CN=" + name), key);
-              var leaf = lreq.Create(root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(8));
-              mode = "RSA-ISSUED-PQ-LEAF";
+              var leaf = lreq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+              mode = "SELFSIGNED-PQ-LEAF";
               return leaf;
           }
 
