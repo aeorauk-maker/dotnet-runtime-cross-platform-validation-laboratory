@@ -1,0 +1,92 @@
+name: h17g minimal-API validation JIT/trim/AOT parity
+
+on:
+  push:
+    branches: [hunter-h17g-*]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: h17g validation - sdk ${{ matrix.sdk }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: '11.0.x'
+            tfm: 'net11.0'
+          - sdk: '10.0.x'
+            tfm: 'net10.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: toolchain receipt
+        run: |
+          dotnet --version
+          echo '--- SDKs'; dotnet --list-sdks
+          echo '--- runtimes'; dotnet --list-runtimes | grep -E 'Microsoft\.NETCore\.App (10|11)\.' || true
+          uname -srm
+          (clang --version | head -1) || echo 'clang: absent'
+          echo '--- ref-pack validation generator present?'
+          REFROOT="$(dotnet --list-sdks | awk -v v="$(dotnet --version)" '$1==v{print $2}' | head -1)"
+          ls -1 "$REFROOT/packs/Microsoft.AspNetCore.App.Ref"/*/analyzers/dotnet/cs/ 2>/dev/null | grep -i -E 'Validation|RequestDelegate' || echo 'no-validation-generator-name-match'
+
+      - name: JIT publish + run
+        run: |
+          set -e
+          cd poc/h17g-validation
+          if ! dotnet publish -c Release -f ${{ matrix.tfm }} -o out-jit > build-jit.log 2>&1; then
+            echo 'JIT_BUILD_FAILED'; grep -iE 'error [A-Z]+[0-9]+' build-jit.log | head -30; tail -40 build-jit.log; exit 1
+          fi
+          ARM_MODE=jit ./out-jit/h17g-validation > run-jit.log 2>&1 || { echo 'JIT_RUN_FAILED'; tail -80 run-jit.log; exit 1; }
+          echo '--- receipts'; grep -E 'MODE=|FRAMEWORK=|ENV_VERSION=|DYNAMIC_CODE_SUPPORTED=|RESOLVERS=|RESOLVER=' run-jit.log || true
+          echo '--- matrix'; grep -E '^RESULT\|' run-jit.log || true
+
+      - name: trimmed publish + run
+        run: |
+          set -e
+          cd poc/h17g-validation
+          if ! dotnet publish -c Release -f ${{ matrix.tfm }} -r linux-x64 --self-contained true -p:PublishTrimmed=true -p:StripSymbols=true -o out-trim > build-trim.log 2>&1; then
+            echo 'TRIM_BUILD_FAILED'; grep -iE 'error [A-Z]+[0-9]+|warning IL' build-trim.log | head -30; tail -40 build-trim.log; exit 1
+          fi
+          ARM_MODE=trim ./out-trim/h17g-validation > run-trim.log 2>&1 || { echo 'TRIM_RUN_FAILED'; tail -80 run-trim.log; exit 1; }
+          echo '--- receipts'; grep -E 'MODE=|FRAMEWORK=|ENV_VERSION=|DYNAMIC_CODE_SUPPORTED=|RESOLVERS=|RESOLVER=' run-trim.log || true
+          echo '--- matrix'; grep -E '^RESULT\|' run-trim.log || true
+          echo '--- trim warnings (validation/RDG only)'; grep -iE 'warning IL[0-9]+.*(Validat|RequestDelegate)' build-trim.log | head -20 || true
+
+      - name: AOT publish + run
+        run: |
+          set -e
+          cd poc/h17g-validation
+          if ! dotnet publish -c Release -f ${{ matrix.tfm }} -r linux-x64 -p:PublishAot=true -p:StripSymbols=true -o out-aot > build-aot.log 2>&1; then
+            echo 'AOT_BUILD_FAILED'; grep -iE 'error [A-Z]+[0-9]+|warning IL' build-aot.log | head -40; tail -50 build-aot.log; exit 1
+          fi
+          ARM_MODE=aot ./out-aot/h17g-validation > run-aot.log 2>&1 || { echo 'AOT_RUN_FAILED'; tail -80 run-aot.log; exit 1; }
+          echo '--- receipts'; grep -E 'MODE=|FRAMEWORK=|ENV_VERSION=|DYNAMIC_CODE_SUPPORTED=|RESOLVERS=|RESOLVER=' run-aot.log || true
+          echo '--- matrix'; grep -E '^RESULT\|' run-aot.log || true
+          echo '--- AOT warnings (validation only)'; grep -iE 'warning IL[0-9]+.*Validat' build-aot.log | head -20 || true
+
+      - name: side-by-side diff (jit vs trim vs aot)
+        if: always()
+        run: |
+          cd poc/h17g-validation
+          for m in jit trim aot; do
+            [ -f run-$m.log ] && grep -E '^RESULT\|' run-$m.log | sort > matrix-$m.txt
+          done
+          ls -la matrix-*.txt 2>/dev/null || true
+          if [ -f matrix-jit.txt ]; then
+            for m in trim aot; do
+              echo "=== JIT vs $m (only rows that differ) ==="
+              diff matrix-jit.txt matrix-$m.txt || true
+            done
+          fi
