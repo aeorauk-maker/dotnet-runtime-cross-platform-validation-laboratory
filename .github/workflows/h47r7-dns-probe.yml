@@ -1,4 +1,4 @@
-name: H47 r7: managed DNS stub resolver hostile-response probe
+name: H47 r7 managed DNS stub resolver hostile-response probe
 
 on:
   workflow_dispatch:
