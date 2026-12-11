@@ -1,0 +1,166 @@
+name: H26 r5 diagnostics error-path matrix (inert)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runtimes
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes | grep -E 'AspNetCore.App' || true
+      - name: Build and run matrix (net10.0 + net11.0)
+        shell: bash
+        run: |
+          set -u
+          for TFM in net10.0 net11.0; do
+            D="/tmp/h26r5/$TFM"
+            rm -rf "$D"; mkdir -p "$D"
+            cat > "$D/app.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>TFMHERE</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>h26r5probe</AssemblyName>
+              <RootNamespace>h26r5probe</RootNamespace>
+              <InvariantGlobalization>true</InvariantGlobalization>
+            </PropertyGroup>
+          </Project>
+          EOF
+            sed -i "s/TFMHERE/$TFM/" "$D/app.csproj"
+
+            cat > "$D/Program.cs" <<'EOF'
+          using System.Diagnostics;
+          using Microsoft.AspNetCore.Diagnostics;
+          using Microsoft.AspNetCore.Hosting;
+          using Microsoft.AspNetCore.Http;
+          using Microsoft.Extensions.Logging;
+
+          var port1 = int.Parse(args[0]);
+          var port2 = port1 + 10;
+
+          static WebApplication Build(int port, bool scp)
+          {
+              var b = WebApplication.CreateBuilder(Array.Empty<string>());
+              b.WebHost.UseUrls($"http://127.0.0.1:{port}");
+              b.Logging.ClearProviders();
+              var app = b.Build();
+              if (!scp)
+              {
+                  app.UseExceptionHandler(err =>
+                  {
+                      err.Run(async ctx =>
+                      {
+                          var f = ctx.Features.Get<IExceptionHandlerPathFeature>();
+                          ctx.Response.ContentType = "text/plain";
+                          await ctx.Response.WriteAsync($"ERRPAGE status={ctx.Response.StatusCode} path={f?.Path} err={f?.Error.GetType().Name}");
+                      });
+                  });
+                  app.MapGet("/ok", () => "OK");
+                  app.MapGet("/throw", (HttpContext c) => { throw new InvalidOperationException("BOOM-CANARY"); });
+                  app.MapGet("/bad", (HttpContext c) =>
+                  {
+                      var code = int.Parse(c.Request.Query["code"]!);
+                      throw new BadHttpRequestException("PROBE-" + code, code);
+                  });
+                  app.MapGet("/hdr", (HttpContext c) =>
+                  {
+                      c.Response.Headers["X-Probe"] = "canary-hdr";
+                      c.Response.Cookies.Append("H26COOKIE", "canary-cookie");
+                      throw new InvalidOperationException("HDR-CANARY");
+                  });
+                  app.MapGet("/partial", async (HttpContext c) =>
+                  {
+                      c.Response.StatusCode = 200;
+                      c.Response.ContentType = "text/plain";
+                      await c.Response.WriteAsync("PARTIAL-CANARY");
+                      await c.Response.Body.FlushAsync();
+                      throw new InvalidOperationException("AFTER-START-CANARY");
+                  });
+              }
+              else
+              {
+                  app.UseStatusCodePages(async ctx =>
+                  {
+                      ctx.HttpContext.Response.ContentType = "text/plain";
+                      await ctx.HttpContext.Response.WriteAsync($"SCP status={ctx.HttpContext.Response.StatusCode}");
+                  });
+                  app.MapGet("/nf", (HttpContext c) => { c.Response.StatusCode = 404; return Task.CompletedTask; });
+                  app.MapGet("/nf-cl", (HttpContext c) => { c.Response.StatusCode = 404; c.Response.ContentLength = 0; return Task.CompletedTask; });
+                  app.MapGet("/nf-cookie", (HttpContext c) => { c.Response.StatusCode = 404; c.Response.Cookies.Append("H26SCP", "canary"); return Task.CompletedTask; });
+              }
+              return app;
+          }
+
+          var a1 = Build(port1, false);
+          var a2 = Build(port2, true);
+          await a1.StartAsync();
+          await a2.StartAsync();
+
+          var asm = typeof(WebApplication).Assembly.GetName();
+          var diag = typeof(ExceptionHandlerMiddleware).Assembly.GetName();
+          Console.WriteLine($"TRAIN web={asm.Name}/{asm.Version} diag={diag.Name}/{diag.Version}");
+          Console.WriteLine($"DIAGFILE {FileVersion(typeof(ExceptionHandlerMiddleware).Assembly.Location)}");
+          Console.WriteLine($"PORTS {port1} {port2}");
+
+          var paths = new (int p, string path, string method)[]
+          {
+              (port1, "/ok", "GET"),
+              (port1, "/throw", "GET"),
+              (port1, "/bad?code=400", "GET"),
+              (port1, "/bad?code=404", "GET"),
+              (port1, "/bad?code=413", "GET"),
+              (port1, "/bad?code=503", "GET"),
+              (port1, "/bad?code=200", "GET"),
+              (port1, "/bad?code=204", "GET"),
+              (port1, "/bad?code=302", "GET"),
+              (port1, "/hdr", "GET"),
+              (port1, "/partial", "GET"),
+              (port2, "/nf", "GET"),
+              (port2, "/nf-cl", "GET"),
+              (port2, "/nf-cookie", "GET"),
+              (port2, "/nf", "HEAD"),
+          };
+
+          using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
+          foreach (var (p, path, method) in paths)
+          {
+              var req = new HttpRequestMessage(new HttpMethod(method), $"http://127.0.0.1:{p}{path}");
+              try
+              {
+                  using var res = await http.SendAsync(req);
+                  string body = "";
+                  try { body = await res.Content.ReadAsStringAsync(); } catch { body = "<read-failed>"; }
+                  var sc = res.Headers.TryGetValues("Set-Cookie", out var scv) ? string.Join(";", scv) : "-";
+                  var xp = res.Headers.TryGetValues("X-Probe", out var xpv) ? string.Join(";", xpv) : "-";
+                  var cc = res.Headers.TryGetValues("Cache-Control", out var ccv) ? string.Join(";", ccv) : "-";
+                  body = body.Replace("\r", "").Replace("\n", "\\n");
+                  if (body.Length > 90) body = body.Substring(0, 90) + "...";
+                  Console.WriteLine($"ROW {method} {path} status={(int)res.StatusCode} cc={cc} xprobe={xp} setcookie={sc} len={res.Content.Headers.ContentLength} body={body}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"ROW {method} {path} EXC={ex.GetType().Name}:{ex.Message.Replace("\n", " ")}");
+              }
+          }
+
+          await a1.StopAsync();
+          await a2.StopAsync();
+
+          static string FileVersion(string path)
+          {
+              try { return FileVersionInfo.GetVersionInfo(path).FileVersion ?? "?"; } catch { return "?"; }
+          }
+          EOF
+
+            echo "=== BUILD $TFM ==="
+            dotnet build "$D/app.csproj" -c Release -v m --nologo 2>&1 | tail -15
+            "$D/bin/Release/$TFM/h26r5probe" 5411
+            echo "=== END $TFM rc=$? ==="
+            sleep 1
+          done
