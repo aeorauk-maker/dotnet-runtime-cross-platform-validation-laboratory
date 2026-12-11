@@ -1,0 +1,143 @@
+name: h36-r2 malformed-header parse train differential
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Record toolchain
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Install exact supported ASP.NET Core runtimes
+        run: |
+          set -e
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --runtime aspnetcore --version 10.0.16 --install-dir "$HOME/rt10" --no-path
+          bash /tmp/dotnet-install.sh --runtime aspnetcore --version 11.0.1 --install-dir "$HOME/rt11" --no-path
+          "$HOME/rt10/dotnet" --list-runtimes
+          "$HOME/rt11/dotnet" --list-runtimes
+
+      - name: Build harnesses
+        run: |
+          set -e
+          dotnet build poc/h36-r2/rt10 -c Release -v q --nologo
+          dotnet build poc/h36-r2/rt11 -c Release -v q --nologo
+
+      - name: Measure library arm (10.0.16)
+        run: |
+          set -e
+          DOTNET_ROOT="$HOME/rt10" "$HOME/rt10/dotnet" poc/h36-r2/rt10/bin/Release/net10.0/H36R2Rt10.dll lib | tee r2-lib10.txt
+
+      - name: Measure library arm (11.0.1)
+        run: |
+          set -e
+          DOTNET_ROOT="$HOME/rt11" "$HOME/rt11/dotnet" poc/h36-r2/rt11/bin/Release/net11.0/H36R2Rt11.dll lib | tee r2-lib11.txt
+
+      - name: Measure loopback request arm (10.0.16)
+        run: |
+          set -e
+          DOTNET_ROOT="$HOME/rt10" "$HOME/rt10/dotnet" poc/h36-r2/rt10/bin/Release/net10.0/H36R2Rt10.dll remote | tee r2-remote10.txt
+
+      - name: Measure loopback request arm (11.0.1)
+        run: |
+          set -e
+          DOTNET_ROOT="$HOME/rt11" "$HOME/rt11/dotnet" poc/h36-r2/rt11/bin/Release/net11.0/H36R2Rt11.dll remote | tee r2-remote11.txt
+
+      - name: Assert the train differential
+        run: |
+          set -e
+          python3 - <<'PY2'
+          import re
+
+          def load(path):
+              rows = []
+              for line in open(path):
+                  line = line.strip()
+                  if not line or 'env=' not in line:
+                      continue
+                  row = dict(re.findall(r'(\w+)=([^ ]+)', line))
+                  row['_line'] = line
+                  rows.append(row)
+              return rows
+
+          def median(path, kind, n):
+              vals = [int(r['median_ms']) for r in load(path)
+                      if r.get('mode') == 'lib' and r.get('kind') == kind and r.get('input_bytes') == str(n)
+                      and 'median_ms' in r]
+              assert len(vals) == 1, (path, kind, n, vals)
+              return vals[0]
+
+          lib10, lib11 = 'r2-lib10.txt', 'r2-lib11.txt'
+          for path in (lib10, lib11):
+              assert 'mode=lib' in open(path).read()
+              assert median(path, 'benign', 0) < 20, (path, 'benign slow')
+
+          t10_16k = median(lib10, 'path', 16000)
+          t10_30k = median(lib10, 'path', 30000)
+          t10_60k = median(lib10, 'path', 60000)
+          t11_30k = median(lib11, 'path', 30000)
+          t11_60k = median(lib11, 'path', 60000)
+
+          print(f'10.0.16 library path median ms: 16k={t10_16k} 30k={t10_30k} 60k={t10_60k}')
+          print(f'11.0.1 library path median ms: 30k={t11_30k} 60k={t11_60k}')
+
+          # Super-linear growth in 10.0.16 (a linear parser would be ~2x for 16k -> 30k).
+          assert t10_30k >= 100, ('10.0.16 30k not slow enough to call quadratic', t10_30k)
+          assert t10_30k >= 2 * t10_16k, ('10.0.16 growth not super-linear', t10_16k, t10_30k)
+          assert t10_60k >= 2 * t10_30k, ('10.0.16 60k/30k not super-linear', t10_30k, t10_60k)
+          # 11.0.1 stays linear/fast on the identical input.
+          assert t11_30k < 50, ('11.0.1 slow', t11_30k)
+          assert t11_60k < 50, ('11.0.1 60k slow', t11_60k)
+          assert t10_30k >= 20 * max(t11_30k, 1), ('train differential too small', t10_30k, t11_30k)
+
+          # Loopback request arm: the stock static-files middleware and the typed-headers accessor.
+          def remote(path, route, n):
+              vals = [int(r['elapsed_ms']) for r in load(path)
+                      if r.get('mode') == 'remote' and r.get('path') == route
+                      and r.get('input_bytes') == str(n)]
+              assert len(vals) == 1, (path, route, n, vals)
+              return vals[0]
+
+          for train, path in (('10.0.16', 'r2-remote10.txt'), ('11.0.1', 'r2-remote11.txt')):
+              line = [r for r in load(path) if r.get('mode') == 'remote' and r.get('path') == 'probe.txt'
+                      and r.get('input_bytes') == '30000'][0]
+              assert line['status'] in ('200', '304'), (train, line)
+              print(f'{train} remote static 30k: status={line["status"]} elapsed_ms={line["elapsed_ms"]}')
+
+          assert remote('r2-remote10.txt', 'probe.txt', 30000) >= 100, '10.0.16 static-files request not slow'
+          assert remote('r2-remote10.txt', 'typed', 30000) >= 100, '10.0.16 typed-headers request not slow'
+          assert remote('r2-remote11.txt', 'probe.txt', 30000) < 50, '11.0.1 static-files request slow'
+          assert remote('r2-remote11.txt', 'typed', 30000) < 50, '11.0.1 typed-headers request slow'
+          assert remote('r2-remote10.txt', 'probe.txt', 30000) >= 10 * max(remote('r2-remote11.txt', 'probe.txt', 30000), 1)
+          assert remote('r2-remote10.txt', 'typed', 30000) >= 10 * max(remote('r2-remote11.txt', 'typed', 30000), 1)
+          print('PASS: malformed If-None-Match value is super-linear in shipped 10.0.16 and flat in shipped 11.0.1')
+          PY2
+
+      - name: Summarize
+        run: |
+          {
+            echo '### H36-R2 malformed-header parse train differential (inert, loopback only)'
+            echo '```'
+            cat r2-lib10.txt
+            echo '---'
+            cat r2-lib11.txt
+            echo '---'
+            cat r2-remote10.txt
+            echo '---'
+            cat r2-remote11.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
