@@ -25,9 +25,27 @@ jobs:
         shell: bash
         run: |
           dotnet --version
-          dotnet --list-runtimes | grep -E 'NETCore.App|App ' || true
+          dotnet --list-runtimes | grep -E 'Microsoft.NETCore.App ' || true
+          openssl version
+      - name: build throwaway PFX inputs
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p h48-in
+          cd h48-in
+          openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 1 -nodes \
+            -subj "/CN=h48-r5-inert" >/dev/null 2>&1
+          openssl pkcs12 -export -out benign.pfx -inkey key.pem -in cert.pem -passout pass:h48-r5 \
+            -iter 1000 -maciter 1000
+          openssl pkcs12 -export -out kdf.pfx -inkey key.pem -in cert.pem -passout pass:h48-r5 \
+            -iter 5000000 -maciter 1000
+          openssl pkcs12 -export -out mac.pfx -inkey key.pem -in cert.pem -passout pass:h48-r5 \
+            -iter 1000 -maciter 5000000
+          ls -l
       - name: loader vs legacy ctor
         shell: bash
         run: |
           set -x
-          dotnet run -c Release --project "poc/h48-r5-pkcs12/${{ matrix.project }}"
+          dotnet run -c Release --project "poc/h48-r5-pkcs12/${{ matrix.project }}" -- h48-in/benign.pfx h48-r5 benign
+          dotnet run -c Release --no-build --project "poc/h48-r5-pkcs12/${{ matrix.project }}" -- h48-in/kdf.pfx h48-r5 kdf
+          dotnet run -c Release --no-build --project "poc/h48-r5-pkcs12/${{ matrix.project }}" -- h48-in/mac.pfx h48-r5 mac
