@@ -1,0 +1,100 @@
+name: H36 G1 header list-parser recovery contract (inert)
+run-name: H36 G1 inert list-header parse-cost matrix on shipped 10.0.16 / 11.0.1
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'hunter-h36-*'
+    paths:
+      - 'poc/h36-g1/**'
+      - '.github/workflows/h36-g1-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Record toolchain
+        run: |
+          uname -a
+          dotnet --version
+          dotnet --list-sdks
+
+      - name: Install exact supported runtimes
+        run: |
+          set -e
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          sudo bash /tmp/dotnet-install.sh --runtime aspnetcore --version 10.0.16 --install-dir /usr/share/dotnet
+          sudo bash /tmp/dotnet-install.sh --runtime dotnet --version 10.0.16 --install-dir /usr/share/dotnet
+          sudo bash /tmp/dotnet-install.sh --runtime aspnetcore --version 11.0.1 --install-dir /usr/share/dotnet
+          sudo bash /tmp/dotnet-install.sh --runtime dotnet --version 11.0.1 --install-dir /usr/share/dotnet
+          dotnet --list-runtimes | grep -E 'Microsoft\.(AspNetCore|NETCore)\.App (10\.0\.16|11\.0\.1) '
+
+      - name: Measure both supported trains
+        shell: bash
+        run: |
+          set -e
+          cd poc/h36-g1
+          for tfm in net10.0 net11.0; do
+            echo "=== $tfm ==="
+            dotnet run -c Release -f "$tfm" | tee "h36g1-$tfm.txt"
+          done
+
+      - name: Assert harness controls
+        shell: bash
+        run: |
+          set -e
+          python3 - <<'PY'
+          import re, sys
+
+          def load(path):
+              info, arms = {}, {}
+              done = False
+              for line in open(path):
+                  line = line.strip()
+                  if line.startswith('INFO '):
+                      for k, v in re.findall(r'(\w+)=([^\s]+)', line):
+                          info[k] = v
+                  elif line.startswith('ARM '):
+                      d = dict(re.findall(r'(\w+)=([^\s]+)', line))
+                      arms[d['id']] = d
+                  elif line == 'PROBE_DONE':
+                      done = True
+              return info, arms, done
+
+          ten, ten_arms, ten_done = load('poc/h36-g1/h36g1-net10.0.txt')
+          elev, elev_arms, elev_done = load('poc/h36-g1/h36g1-net11.0.txt')
+
+          for name, info, arms, done in (('10.0.16', ten, ten_arms, ten_done), ('11.0.1', elev, elev_arms, elev_done)):
+              assert done, (name, 'PROBE_DONE missing')
+              assert len(arms) == 32, (name, 'expected 32 arms', len(arms))
+              print(name, '|', info.get('rt'), '| arms:', len(arms))
+              for aid in ('H-PD-BENIGN','H-PD-30K-A','H-PD-30K-B','H-NEG-BENIGN','H-NEG-30K-A',
+                          'H-SF-BENIGN','H-SF-7K','H-SF-15K','H-SF-30K',
+                          'H-AE-BENIGN','H-AE-30K-A','H-AL-BENIGN','H-AL-30K-A'):
+                  st = arms[aid]['status']
+                  assert st in ('200','304','500'), (name, aid, 'unexpected status', st)
+              for aid, d in arms.items():
+                  if 'BENIGN' in aid:
+                      assert float(d['ms']) < 60, (name, aid, 'benign arm too slow', d['ms'])
+              if name == '10.0.16':
+                  # Live control: the ETag list decision was quadratic here (public #66668).
+                  assert float(arms['L-ETAG-30K']['ms']) >= 8, (name, 'ETag control not quadratic', arms['L-ETAG-30K'])
+                  assert float(arms['H-SF-30K']['ms']) >= 8, (name, 'static-file ETag control not quadratic', arms['H-SF-30K'])
+              else:
+                  # The fix is present: the same shapes must be flat.
+                  assert float(arms['L-ETAG-30K']['ms']) <= 30, (name, 'ETag list still slow', arms['L-ETAG-30K'])
+                  assert float(arms['H-SF-30K']['ms']) <= 30, (name, 'static-file ETag still slow', arms['H-SF-30K'])
+
+          print('ASSERT: controls OK (ETag quadratic on 10.0.16, flat on 11.0.1; benign arms fast; statuses valid)')
+          print()
+          print('id                        10.0.16ms     11.0.1ms')
+          for aid in ten_arms:
+              print(f"{aid:24} {ten_arms[aid]['ms']:>10} {elev_arms[aid]['ms']:>11}")
+          PY
