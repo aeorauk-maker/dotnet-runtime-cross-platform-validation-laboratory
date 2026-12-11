@@ -1,0 +1,72 @@
+name: h28g1 static-asset endpoint precedence (inert)
+# Inert loopback probe: canaries + a header-only auth handler. No network egress beyond 127.0.0.1.
+on:
+  push:
+    branches:
+      - 'hunter-h28g1-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  precedence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Toolchain inventory
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Build two-train inert probe
+        run: |
+          dotnet build poc/h28g1-precedence/h28g1-precedence.csproj -c Release -v m
+          echo "--- manifests ---"
+          ls -l poc/h28g1-precedence/bin/Release/net10.0/*.staticwebassets.endpoints.json
+          ls -l poc/h28g1-precedence/bin/Release/net11.0/*.staticwebassets.endpoints.json
+
+      - name: Run four arms and probe loopback
+        run: |
+          set -u
+          start () { # $1=tfm $2=mode $3=port
+            ( cd "poc/h28g1-precedence/bin/Release/$1" && \
+              H28_MODE="$2" ASPNETCORE_ENVIRONMENT=Production DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+              dotnet h28g1-precedence.dll --urls "http://127.0.0.1:$3" > "$GITHUB_WORKSPACE/arm-$1-$2.log" 2>&1 & echo $! > "$GITHUB_WORKSPACE/pid-$1-$2" )
+          }
+          start net10.0 mapstatic 5311
+          start net10.0 usestatic 5312
+          start net11.0 mapstatic 5313
+          start net11.0 usestatic 5314
+          ready=0
+          for i in $(seq 1 120); do
+            ok=0
+            for p in 5311 5312 5313 5314; do
+              curl -sf -o /dev/null "http://127.0.0.1:$p/gated/open-dynamic" && ok=$((ok+1))
+            done
+            if [ "$ok" = "4" ]; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "H28G1|READY|$ready"
+          python3 poc/h28g1-precedence/probe.py 5311 mapstatic-net10
+          python3 poc/h28g1-precedence/probe.py 5312 usestatic-net10
+          python3 poc/h28g1-precedence/probe.py 5313 mapstatic-net11
+          python3 poc/h28g1-precedence/probe.py 5314 usestatic-net11
+          for f in "$GITHUB_WORKSPACE"/pid-*; do kill "$(cat "$f")" 2>/dev/null || true; done
+          wait 2>/dev/null || true
+
+      - name: App logs (endpoint table + runtime readback)
+        if: always()
+        run: |
+          for f in arm-*.log; do
+            echo "===== $f"; cat "$f" 2>/dev/null || true
+          done
