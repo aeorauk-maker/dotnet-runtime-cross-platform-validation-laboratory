@@ -1,0 +1,101 @@
+name: H44 G CBOR parser bounds for the passkey handler (inert)
+
+# Inert probe. Fixed bytes built in memory. No files, no network, no processes, no
+# secrets, no Microsoft/customer systems. One process per arm so an unexpected crash
+# is attributed to exactly one arm. DOTNET_GCHeapHardLimit bounds each process at
+# 256 MiB: any allocation driven by a *declared* CBOR count fails deterministically
+# as OutOfMemoryException instead of disturbing the runner.
+
+on:
+  push:
+    paths:
+      - 'poc/h44g/**'
+      - '.github/workflows/h44g-cbor-bounds.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  linux-10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_GCHeapHardLimit: '0x10000000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: probe (10.0.405)
+        shell: bash
+        run: |
+          set +e
+          dotnet --version
+          dotnet --list-runtimes
+          uname -srm
+          cd poc/h44g
+          cp global10.json global.json
+          dotnet build net10/Probe.csproj -c Release -v q
+          echo "BUILD_EXIT=$?"
+          run_arm() {
+            local name="$1"; shift
+            echo "===== ARM ${name} (10.0.405)"
+            dotnet run --project net10/Probe.csproj -c Release --no-build -- "$@"
+            echo "RUN_EXIT_${name}=$?"
+          }
+          run_arm depth63   depth 63
+          run_arm depth64   depth 64
+          run_arm depth65   depth 65
+          run_arm depth100k depth 100000
+          run_arm array_huge array-huge
+          run_arm map_huge   map-huge
+          run_arm dup20k     dup 20000
+          run_arm keys20k_strict keys 20000 strict
+          run_arm keys20k_ctap2  keys 20000 ctap2
+          run_arm passkey_ext_20k passkey-ext 20000
+
+  linux-11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_GCHeapHardLimit: '0x10000000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: probe (11.0.101)
+        shell: bash
+        run: |
+          set +e
+          dotnet --version
+          dotnet --list-runtimes
+          uname -srm
+          cd poc/h44g
+          cp global11.json global.json
+          dotnet build net11/Probe.csproj -c Release -v q
+          echo "BUILD_EXIT=$?"
+          run_arm() {
+            local name="$1"; shift
+            echo "===== ARM ${name} (11.0.101)"
+            dotnet run --project net11/Probe.csproj -c Release --no-build -- "$@"
+            echo "RUN_EXIT_${name}=$?"
+          }
+          run_arm depth63   depth 63
+          run_arm depth64   depth 64
+          run_arm depth65   depth 65
+          run_arm depth100k depth 100000
+          run_arm array_huge array-huge
+          run_arm map_huge   map-huge
+          run_arm dup20k     dup 20000
+          run_arm keys20k_strict keys 20000 strict
+          run_arm keys20k_ctap2  keys 20000 ctap2
+          run_arm passkey_ext_20k passkey-ext 20000

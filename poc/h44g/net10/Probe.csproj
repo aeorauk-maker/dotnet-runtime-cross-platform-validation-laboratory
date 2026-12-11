@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>h44gprobe10</AssemblyName>
+    <RootNamespace>H44G</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- First-party component under test: in-box System.Formats.Cbor shipped with .NET 10.0.16. -->
+  <ItemGroup>
+    <Compile Include="../Program.cs" />
+  </ItemGroup>
+
+</Project>
