@@ -47,42 +47,55 @@ jobs:
           ulimit -c 0
           DOTNET_ROOT="$HOME/rt11" "$HOME/rt11/dotnet" poc/h36-r4/rt11/bin/Release/net11.0/H36R4Rt11.dll drive | tee r4-dcjs11.txt
 
-      - name: Record arms
+      - name: Assert the sibling differential
         run: |
           set -e
           python3 - <<'PY2'
           import re
 
-          def load(path):
-              arms = []
+          def arms(path):
+              rows = []
               for line in open(path):
                   line = line.strip()
                   if not line.startswith('ARM '):
                       continue
-                  row = dict(re.findall(r'(\w+)=([^ ]+)', line))
-                  row['_line'] = line
-                  arms.append(row)
-              return arms
+                  for part in line.split():
+                      pass
+                  row = {
+                      'depth': re.search(r'\bdepth=(\d+)', line).group(1),
+                      'quota': re.search(r'\bquota=(\w+)', line).group(1),
+                      'exit': re.search(r'\bexit=(-?\d+)', line).group(1),
+                      'overflow': re.search(r'\boverflow=(\w+)', line).group(1),
+                      'outcome': (re.search(r'\boutcome=(\w+)', line) or [None, 'none'])[1],
+                      'raw': line,
+                  }
+                  rows.append(row)
+              return rows
 
-          def summary(path):
+          for path in ('r4-dcjs10.txt', 'r4-dcjs11.txt'):
+              rows = arms(path)
+              assert len(rows) == 8, (path, 'expected 8 arms', len(rows))
+
+              benign = [r for r in rows if r['depth'] == '1000']
+              assert benign, (path, 'no benign control')
+              for r in benign:
+                  assert r['exit'] == '0', (path, 'benign exit', r['raw'])
+                  assert r['overflow'] == 'false', (path, 'benign overflow', r['raw'])
+
+              max60 = [r for r in rows if r['depth'] == '60000' and r['quota'] == 'max']
+              bounded60 = [r for r in rows if r['depth'] == '60000' and r['quota'] == 'bounded']
+              assert len(max60) == 2 and len(bounded60) == 2, (path, 'arm set', rows)
+
+              for r in max60:
+                  assert r['overflow'] == 'true' and r['exit'] == '134', (path, 'convenience overload did not abort', r['raw'])
+
+              for r in bounded60:
+                  assert r['overflow'] == 'false', (path, 'bounded reader aborted too', r['raw'])
+                  assert r['outcome'] == 'exception', (path, 'bounded reader did not reject deep input', r['raw'])
+
               for line in open(path):
                   if line.startswith(('SUMMARY ', 'VERDICT: ')):
                       print(path, '|', line.strip())
 
-          total = 0
-          for path in ('r4-dcjs10.txt', 'r4-dcjs11.txt'):
-              arms = load(path)
-              assert len(arms) == 9, (path, 'expected 9 arms', len(arms))
-              total += len(arms)
-              # The benign controls must run to completion: either a clean parse or a
-              # bounded serializer exception, never a process abort.
-              for arm in arms:
-                  if arm.get('depth') == '1000' and arm.get('overflow') == 'true':
-                      raise SystemExit(f'{path}: benign control crashed: {arm["_line"]}')
-                  if arm.get('exit') == '-1':
-                      raise SystemExit(f'{path}: child timeout: {arm["_line"]}')
-              summary(path)
-
-          print(f'ARMS_TOTAL={total}')
-          print('ASSERT: benign controls bounded, all arms recorded')
+          print('ASSERT: convenience overload aborts; guarded sibling bounds the same input')
           PY2
