@@ -65,6 +65,7 @@ jobs:
           </Project>
           EOF
           cat > tool/Program.cs <<'EOF'
+          using System;
           Console.WriteLine("H48G-CANARY-EXECUTED");
           EOF
           dotnet pack tool/H48.Canary.Tool.csproj -c Release -o feed --nologo
