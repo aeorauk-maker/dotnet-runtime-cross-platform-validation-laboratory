@@ -30,10 +30,7 @@ using Microsoft.AspNetCore.Server.HttpSys;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-const string ProbeUser = "h24probe";
-var probePass = Environment.GetEnvironmentVariable("H24PROBE_PASS") ?? "";
-
-Console.WriteLine($"H24G ENV os={Environment.OSVersion.VersionString} runtime={Environment.Version} pass_set={probePass.Length > 0}");
+Console.WriteLine($"H24G ENV os={Environment.OSVersion.VersionString} runtime={Environment.Version} user={Environment.UserName}");
 
 static string Head32(ReadOnlySpan<byte> bytes)
     => bytes.Length == 0 ? "-" : Convert.ToHexString(bytes[..Math.Min(32, bytes.Length)]);
@@ -263,7 +260,7 @@ void RunVariant(string name, int port, ChannelBinding? binding)
         var client = new NegotiateAuthentication(new NegotiateAuthenticationClientOptions
         {
             Package = "NTLM",
-            Credential = new NetworkCredential(ProbeUser, probePass),
+            Credential = CredentialCache.DefaultNetworkCredentials,
             TargetName = "HTTP/localhost",
             Binding = clientBinding,
         });

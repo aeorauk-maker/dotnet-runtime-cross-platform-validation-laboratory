@@ -27,14 +27,10 @@ jobs:
           $dotnetDir | Out-File -FilePath $env:GITHUB_PATH -Append
           "DOTNET_ROOT=$dotnetDir" | Out-File -FilePath $env:GITHUB_ENV -Append
           dotnet --info
-      - name: Create ephemeral probe account and bind loopback certs (7001/7002/7003)
+      - name: Bind loopback certs (7001/7002/7003)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $pass = 'H24ProbePass' + (Get-Random -Minimum 100000 -Maximum 999999)
-          cmd /c "net user h24probe $pass /add /expires:never" | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'local probe user creation failed' }
-          "H24PROBE_PASS=$pass" | Out-File -FilePath $env:GITHUB_ENV -Append
           $cert1 = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddDays(2)
           $cert2 = New-SelfSignedCertificate -DnsName foreignhost -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddDays(2)
           foreach ($pair in @(@(7001, $cert1.Thumbprint), @(7003, $cert1.Thumbprint), @(7002, $cert2.Thumbprint))) {
@@ -51,8 +47,3 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build poc/h24-g-epa/H24Gepa.csproj -c Release
           dotnet run --project poc/h24-g-epa/H24Gepa.csproj -c Release --no-build
-      - name: Remove ephemeral probe account
-        if: always()
-        shell: pwsh
-        run: |
-          cmd /c "net user h24probe /delete" 2>$null | Out-Null
