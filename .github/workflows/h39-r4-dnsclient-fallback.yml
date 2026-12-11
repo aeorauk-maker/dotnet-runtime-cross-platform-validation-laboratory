@@ -1,0 +1,119 @@
+name: h39-r4 dnsclient fallback resolver-source probe
+
+# Inert, loopback-only measurement of Microsoft.Extensions.ServiceDiscovery.Dns 10.10.0 (shipped component,
+# version pinned by released Aspire 13.6.5 / 17.0.1). Question: when an operator pins
+# DnsResolverOptions.Servers and the DnsClient fallback switch is on, which resolver answers?
+#
+# One inert host-resolver marker name (pin-h39.invalid -> 203.0.113.9, TEST-NET-3, no traffic) is added to the
+# ephemeral runner's /etc/hosts and removed again at the end of the job. Nothing connects, no external network
+# is used by the probe, no secrets, no customer data, no destructive payload.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Record toolchain
+        run: |
+          set -e
+          dotnet --info
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Add inert host-resolver marker (reverted below)
+        run: |
+          set -e
+          echo "203.0.113.9 pin-h39.invalid" | sudo tee -a /etc/hosts >/dev/null
+          getent hosts pin-h39.invalid
+
+      - name: Build probe
+        run: |
+          set -e
+          dotnet build poc/h39-r4-dnsclient-fallback -c Release --nologo -v m
+          dotnet list poc/h39-r4-dnsclient-fallback package
+
+      - name: Run probe
+        run: |
+          set -e
+          dotnet poc/h39-r4-dnsclient-fallback/bin/Release/net10.0/H39R4DnsClientFallback.dll | tee out.txt
+          echo "---"
+          cat out.txt
+
+      - name: Assert the measured behaviour
+        run: |
+          set -e
+          python3 - <<'PY2'
+          import re
+
+          arms = {}
+          for line in open('out.txt'):
+              line = line.rstrip('\n')
+              if not line.startswith('arm='):
+                  continue
+              fields = dict(re.findall(r'([A-Za-z_]+)=(\S+)', line))
+              arms[fields['arm']] = fields
+
+          def arm(name):
+              assert name in arms, ('missing arm', name)
+              return arms[name]
+
+          a = arm('srv-pin-off')
+          assert a['result'] == 'ok' and a['count'] == '1', ('pinned SRV did not resolve', a)
+          assert '203.0.113.12:8080' in a['endpoints'], ('unexpected pinned SRV endpoint', a)
+          assert int(a['srv_queries']) >= 1, ('pinned server was not asked', a)
+
+          a = arm('srv-pin-fallback')
+          assert a['queries'] == '0', ('fallback still used the pinned server', a)
+          assert a['result'] == 'exception' and a['ex_type'] == 'System.InvalidOperationException', ('unexpected fallback SRV result', a)
+
+          a = arm('a-pin-off')
+          assert a['result'] == 'ok' and int(a['count']) >= 1, ('pinned A did not resolve', a)
+          assert '203.0.113.11:0' in a['endpoints'], ('unexpected pinned A endpoint', a)
+          assert int(a['a_queries']) >= 1, ('pinned server was not asked', a)
+
+          a = arm('a-pin-fallback')
+          assert a['queries'] == '0', ('fallback still used the pinned server', a)
+          assert a['result'] == 'ok' and int(a['count']) >= 1, ('fallback A did not resolve', a)
+          assert '203.0.113.9:0' in a['endpoints'], ('fallback did not use the host resolver', a)
+
+          a = arm('sys-control')
+          assert a['result'] == 'ok' and '203.0.113.9' in a['addrs'], ('host resolver control failed', a)
+
+          print('PASS: with DnsResolverOptions.Servers pinned to the loopback fake server, the in-box resolver asks')
+          print('      that server; the DnsClient fallback asks it zero times and answers from the host resolver.')
+          PY2
+
+      - name: Revert host-resolver marker
+        if: always()
+        run: |
+          sudo sed -i '/pin-h39.invalid/d' /etc/hosts || true
+          if getent hosts pin-h39.invalid; then echo "marker still present"; else echo "marker removed"; fi
+
+      - name: Summarize
+        run: |
+          {
+            echo '### H39-R4 DnsClient fallback resolver-source probe (inert, loopback only)'
+            echo '```'
+            cat out.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
