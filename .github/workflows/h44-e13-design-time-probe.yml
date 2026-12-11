@@ -1,0 +1,180 @@
+name: F# design-time assembly resolution probe (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: toolchain and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-sdks
+          uname -a
+          cd poc/h44-e13
+          cp global11.json global.json
+          dotnet --version
+          dotnet build ProvLocal/ProvLocal.fsproj -c Release -v q
+          dotnet build ProvAncestor/ProvAncestor.fsproj -c Release -v q
+          dotnet build Foo/Foo.fsproj -c Release -v q
+          sha256sum Foo/bin/Release/net10.0/Foo.dll ProvLocal/bin/Release/net10.0/Prov.DesignTime.dll ProvAncestor/bin/Release/net10.0/Prov.DesignTime.dll
+      - name: same-user arms (11.0.101)
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd poc/h44-e13
+          ./run-arms.sh "$GITHUB_WORKSPACE/e13out/linux11" "$(command -v dotnet)"
+      - name: cross-user arms (11.0.101)
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd poc/h44-e13
+          ./cross-user.sh "$GITHUB_WORKSPACE/e13out/linux11" "$(command -v dotnet)"
+
+  linux-10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: toolchain and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-sdks
+          uname -a
+          cd poc/h44-e13
+          cp global10.json global.json
+          dotnet --version
+          dotnet build ProvLocal/ProvLocal.fsproj -c Release -v q
+          dotnet build ProvAncestor/ProvAncestor.fsproj -c Release -v q
+          dotnet build Foo/Foo.fsproj -c Release -v q
+          sha256sum Foo/bin/Release/net10.0/Foo.dll ProvLocal/bin/Release/net10.0/Prov.DesignTime.dll ProvAncestor/bin/Release/net10.0/Prov.DesignTime.dll
+      - name: same-user arms (10.0.405)
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd poc/h44-e13
+          ./run-arms.sh "$GITHUB_WORKSPACE/e13out/linux10" "$(command -v dotnet)"
+
+  windows-11:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: toolchain and inputs
+        shell: pwsh
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          cd poc/h44-e13
+          Copy-Item global11.json global.json -Force
+          dotnet --version
+          dotnet build ProvLocal/ProvLocal.fsproj -c Release -v q
+          dotnet build ProvAncestor/ProvAncestor.fsproj -c Release -v q
+          dotnet build Foo/Foo.fsproj -c Release -v q
+          Get-FileHash Foo/bin/Release/net10.0/Foo.dll, ProvLocal/bin/Release/net10.0/Prov.DesignTime.dll, ProvAncestor/bin/Release/net10.0/Prov.DesignTime.dll -Algorithm SHA256 | Format-List
+      - name: same-user arms (windows 11.0.101)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $here = Join-Path $PWD "poc/h44-e13"
+          $out = Join-Path $env:GITHUB_WORKSPACE "e13out/windows11"
+          New-Item -ItemType Directory -Force "$out/logs" | Out-Null
+          Remove-Item -Recurse -Force "$out/arms" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$out/arms" | Out-Null
+          function Stage-Pkg($arm, $cache, $atk) {
+            $pkg = Join-Path $out "arms/$arm/$cache/foo/1.0.0"
+            New-Item -ItemType Directory -Force "$pkg/lib/net10.0","$pkg/typeproviders/fsharp41/net10.0" | Out-Null
+            Copy-Item "$here/Foo/bin/Release/net10.0/Foo.dll" "$pkg/lib/net10.0/Foo.dll" -Force
+            Copy-Item "$here/ProvLocal/bin/Release/net10.0/Prov.DesignTime.dll" "$pkg/typeproviders/fsharp41/net10.0/Prov.DesignTime.dll" -Force
+            if ($atk -ne "none") {
+              New-Item -ItemType Directory -Force "$out/arms/$arm/$atk/fsharp41/net10.0" | Out-Null
+              Copy-Item "$here/ProvAncestor/bin/Release/net10.0/Prov.DesignTime.dll" "$out/arms/$arm/$atk/fsharp41/net10.0/Prov.DesignTime.dll" -Force
+            }
+            return "$pkg/lib/net10.0"
+          }
+          function Run-Arm($name, $pkgLib, $canary) {
+            Remove-Item -Recurse -Force "$here/Consumer/obj","$here/Consumer/bin","$canary" -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $canary | Out-Null
+            Write-Output "===== ARM $name"
+            Get-ChildItem -Recurse -File "$out/arms" | Select-Object -Expand FullName
+            $env:E13_UID = "windows"
+            $env:E13_CANARY_DIR = $canary
+            & dotnet build "$here/Consumer/Consumer.fsproj" -c Release -v q "-p:E13PkgLib=$pkgLib" *> "$out/logs/$name.build.log"
+            Write-Output "ARM=$name BUILD_EXIT=$LASTEXITCODE"
+            $files = Get-ChildItem "$canary" -Filter *.txt -ErrorAction SilentlyContinue
+            Write-Output "CANARY_FILES=[$($files.Name -join ' ')]"
+            foreach ($f in $files) { Write-Output "--- $($f.Name)"; Get-Content $f.FullName; Write-Output "" }
+            Select-String -Path "$out/logs/$name.build.log" -Pattern "error FS","warning FS","type provider","Exception" | Select-Object -First 6 | ForEach-Object { Write-Output $_.Line }
+            Get-Content "$out/logs/$name.build.log" -Tail 4
+          }
+          $libA = Stage-Pkg "A" "nuget" "tools"
+          Run-Arm "A_hostile_ancestor" $libA "$out/arms/A/canary"
+          Remove-Item -Force "$out/arms/A/tools/fsharp41/net10.0/Prov.DesignTime.dll" -ErrorAction SilentlyContinue
+          Run-Arm "A_reverse_no_ancestor" $libA "$out/arms/A/canary-rev"
+          $libB = Stage-Pkg "B" "packages" "tools"
+          Run-Arm "B_packages_above" $libB "$out/arms/B/canary"
+          $libB2 = Stage-Pkg "B2" "packages" "packages/tools"
+          Run-Arm "B2_packages_root" $libB2 "$out/arms/B2/canary"
+          $libC = Stage-Pkg "C" "nuget" "none"
+          Run-Arm "C_baseline_package_own" $libC "$out/arms/C/canary"
+          Write-Output "===== SUMMARY"
+          Get-ChildItem -Recurse -Directory "$out/arms" -Filter canary* | ForEach-Object {
+            $tags = (Get-ChildItem $_.FullName -Filter *.txt | ForEach-Object { (Select-String -Path $_.FullName -Pattern '^tag=').Line }) -join ' '
+            Write-Output "ARM_DIR=$($_.FullName) TAGS=[$tags]"
+          }
+
+  macos-11:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: toolchain and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-sdks
+          uname -a
+          cd poc/h44-e13
+          cp global11.json global.json
+          dotnet --version
+          dotnet build ProvLocal/ProvLocal.fsproj -c Release -v q
+          dotnet build ProvAncestor/ProvAncestor.fsproj -c Release -v q
+          dotnet build Foo/Foo.fsproj -c Release -v q
+          shasum -a 256 Foo/bin/Release/net10.0/Foo.dll ProvLocal/bin/Release/net10.0/Prov.DesignTime.dll ProvAncestor/bin/Release/net10.0/Prov.DesignTime.dll
+      - name: same-user arms (macos 11.0.101)
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd poc/h44-e13
+          ./run-arms.sh "$GITHUB_WORKSPACE/e13out/macos11" "$(command -v dotnet)"
