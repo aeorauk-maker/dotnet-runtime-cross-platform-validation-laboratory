@@ -1,0 +1,23 @@
+name: H16 XML formatter type-name probe (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Show SDK and runtime
+        run: dotnet --info
+
+      - name: Build and run inert in-process probe
+        working-directory: poc/h16-xml-typeprobe
+        run: dotnet run -c Release
