@@ -16,7 +16,10 @@ Console.WriteLine($"ENV os={Environment.OSVersion.VersionString} runtime={Enviro
     $"fw={RuntimeInformation.FrameworkDescription} pid={Environment.ProcessId}");
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Logging.ClearProviders();
+// Keep the console logger: a request that reaches Kestrel without the ANCM
+// pairing token is logged at Error by IISMiddleware, which lands in the ANCM
+// stdout log and is the canary for an out-of-band backend request.
+builder.Logging.SetMinimumLevel(LogLevel.Warning);
 // No-op unless ANCM set ASPNETCORE_PORT/APPL_PATH/TOKEN (i.e. only when hosted
 // out-of-process behind IIS). Explicit call keeps this probe on the shipped path.
 builder.WebHost.UseIISIntegration();

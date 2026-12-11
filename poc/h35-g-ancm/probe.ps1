@@ -126,7 +126,18 @@ Send-Arm 'A9_chunked_cl5_pipe' "Transfer-Encoding: chunked`r`n" "Content-Length:
 # 10. empty list element + CL then a second request on the same client connection
 Send-Arm 'A10_comma_cl5_pipe' "Transfer-Encoding: chunked,`r`n" "Content-Length: 5`r`n" $chunked10 -PipeVersion
 
-# 11-13. service health after the hostile framing arms (fresh connections)
+# 11. legal non-canonical list ending in chunked, no CL: does WinHTTP still chunk-encode?
+Send-Arm 'A11_gzip_chunked' "Transfer-Encoding: gzip, chunked`r`n" "" $chunked10
+
+# 12. same header, but the decoded body itself is chunked framing that ends the body
+#     early and starts a second backend request. If ANCM forwards this body raw while
+#     the header says chunked, Kestrel will parse the extra bytes as a new request.
+$smuggle = "0`r`n`r`nGET /probe?m=smuggled HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Length: 0`r`n`r`n"
+$smuggleWire = ('{0:X}' -f $smuggle.Length) + "`r`n" + $smuggle + "`r`n0`r`n`r`n"
+Write-Host "SMUGGLE_PAYLOAD_LEN=$($smuggle.Length)"
+Send-Arm 'A12_gzip_chunked_smuggle' "Transfer-Encoding: gzip, chunked`r`n" "" $smuggleWire
+
+# 13-15. service health after the hostile framing arms (fresh connections)
 foreach ($i in 1..3) {
     $client = New-Object Net.Sockets.TcpClient
     $client.NoDelay = $true
