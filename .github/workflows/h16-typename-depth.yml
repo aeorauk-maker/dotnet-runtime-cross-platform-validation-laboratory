@@ -1,0 +1,43 @@
+name: H16 type-name depth probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Record runtime
+        shell: bash
+        run: dotnet --version; dotnet --list-runtimes | head -5
+      - name: Build
+        shell: bash
+        working-directory: poc/H16TypeNameDepth
+        run: dotnet build -c Release -nologo -v q
+      - name: Arms
+        shell: bash
+        run: |
+          set +e
+          DLL="poc/H16TypeNameDepth/bin/Release/net10.0/H16TypeNameDepth.dll"
+          OUT="$RUNNER_TEMP/h16.out"
+          for d in 16 32 1000 4000 16000 64000; do
+            echo "===== GETTYPE depth=$d ====="
+            dotnet "$DLL" "$d" > "$OUT" 2>&1
+            echo "EXITCODE=$?"
+            tail -4 "$OUT"
+          done
+          for d in 16 32; do
+            echo "===== TYPENAME_MAXNODES20 depth=$d ====="
+            dotnet "$DLL" --tn "$d" > "$OUT" 2>&1
+            echo "EXITCODE=$?"
+            tail -3 "$OUT"
+          done
