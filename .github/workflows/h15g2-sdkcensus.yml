@@ -1,0 +1,78 @@
+name: H15 G2 shipped CLI metadata-consumer census
+
+on:
+  push:
+    branches:
+      - 'hunter-h15g2-*'
+    paths:
+      - 'poc/h15g2/**'
+      - '.github/workflows/h15g2-sdkcensus.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  h15g2:
+    runs-on: windows-2025
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Inventory runner SDKs
+        shell: pwsh
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          Get-ChildItem "C:\Program Files\dotnet\sdk" -Directory | Select-Object -ExpandProperty Name
+
+      - name: Install exact supported SDKs (best effort)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $installer = Join-Path $env:RUNNER_TEMP "dotnet-install.ps1"
+          Invoke-WebRequest "https://dot.net/v1/dotnet-install.ps1" -OutFile $installer
+          $s10 = Join-Path $env:RUNNER_TEMP "sdk10"
+          $s11 = Join-Path $env:RUNNER_TEMP "sdk11"
+          try { & $installer -Version 10.0.405 -InstallDir $s10 -NoPath } catch { "WARN: 10.0.405 install threw: $_" }
+          try { & $installer -Version 11.0.101 -InstallDir $s11 -NoPath } catch { "WARN: 11.0.101 install threw: $_" }
+          "--- sdk10 ---"; if (Test-Path (Join-Path $s10 "dotnet.exe")) { & (Join-Path $s10 "dotnet.exe") --list-sdks }
+          "--- sdk11 ---"; if (Test-Path (Join-Path $s11 "dotnet.exe")) { & (Join-Path $s11 "dotnet.exe") --list-sdks }
+
+      - name: Census Microsoft.DotNet.Cli.CoreUtils metadata-reader types
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Reflection.Metadata
+          $targets = @()
+          $roots = @("C:\Program Files\dotnet\sdk", (Join-Path $env:RUNNER_TEMP "sdk10\sdk"), (Join-Path $env:RUNNER_TEMP "sdk11\sdk"))
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              $targets += Get-ChildItem -Path $root -Recurse -Filter "Microsoft.DotNet.Cli.CoreUtils.dll" -ErrorAction SilentlyContinue
+            }
+          }
+          "TARGET_COUNT=$($targets.Count)"
+          foreach ($f in $targets) {
+            try {
+              $fs = [System.IO.File]::OpenRead($f.FullName)
+              $pe = [System.Reflection.PortableExecutable.PEReader]::new($fs)
+              $mr = $pe.GetMetadataReader()
+              $asm = $mr.GetAssemblyDefinition()
+              $ver = $asm.Version.ToString()
+              $types = New-Object System.Collections.Generic.List[string]
+              foreach ($h in $mr.TypeDefinitions) {
+                $td = $mr.GetTypeDefinition($h)
+                $ns = $mr.GetString($td.Namespace)
+                $nm = $mr.GetString($td.Name)
+                if ($ns -like "Microsoft.DotNet.Cli.Resources*" -or $nm -match "StringResource|ManagedAssembly|SatelliteString|RawResourceReader") {
+                  $types.Add("$ns.$nm")
+                }
+              }
+              "CENSUS $($f.FullName) | asmver=$ver | hits=$($types.Count)"
+              foreach ($t in $types) { "  TYPE $t" }
+              $pe.Dispose(); $fs.Dispose()
+            } catch { "CENSUS_EX $($f.FullName): $($_.Exception.Message)" }
+          }
+          "H15G2_DONE"
