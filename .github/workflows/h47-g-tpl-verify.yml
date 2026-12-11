@@ -36,10 +36,15 @@ jobs:
           echo "=== confirmation / unique-email options"
           grep -n "RequireConfirmedAccount" app/Program.cs || echo NO_REQUIRE_CONFIRMED_ACCOUNT
           grep -n "RequireUniqueEmail" app/Program.cs || echo NO_REQUIRE_UNIQUE_EMAIL
+          echo "=== generated data tree"
+          find app/Data -maxdepth 3 -type f | sort || true
           echo "=== unique username index in the shipped migration"
-          grep -n -A4 '"UserNameIndex"' app/Data/SqlLite/00000000000000_CreateIdentitySchema.cs | grep -E 'UserNameIndex|unique: true' || echo NO_UNIQUE_INDEX
+          mig=$(find app/Data -name "*CreateIdentitySchema.cs" | head -1)
+          echo "MIGRATION=$mig"
+          if [ -n "$mig" ]; then grep -n -A4 '"UserNameIndex"' "$mig" | grep -E 'UserNameIndex|unique: true' || echo NO_UNIQUE_INDEX; else echo NO_MIGRATION_FILE; fi
           echo "=== hashes (generated, SDK 10.0.405)"
-          sha256sum app/Components/Account/Pages/Register.razor app/Program.cs app/Data/SqlLite/00000000000000_CreateIdentitySchema.cs
+          sha256sum app/Components/Account/Pages/Register.razor app/Program.cs
+          [ -n "$mig" ] && sha256sum "$mig" || true
 
   tpl-11:
     runs-on: ubuntu-latest
@@ -70,7 +75,12 @@ jobs:
           echo "=== confirmation / unique-email options"
           grep -n "RequireConfirmedAccount" app/Program.cs || echo NO_REQUIRE_CONFIRMED_ACCOUNT
           grep -n "RequireUniqueEmail" app/Program.cs || echo NO_REQUIRE_UNIQUE_EMAIL
+          echo "=== generated data tree"
+          find app/Data -maxdepth 3 -type f | sort || true
           echo "=== unique username index in the shipped migration"
-          grep -n -A4 '"UserNameIndex"' app/Data/SqlLite/00000000000000_CreateIdentitySchema.cs | grep -E 'UserNameIndex|unique: true' || echo NO_UNIQUE_INDEX
+          mig=$(find app/Data -name "*CreateIdentitySchema.cs" | head -1)
+          echo "MIGRATION=$mig"
+          if [ -n "$mig" ]; then grep -n -A4 '"UserNameIndex"' "$mig" | grep -E 'UserNameIndex|unique: true' || echo NO_UNIQUE_INDEX; else echo NO_MIGRATION_FILE; fi
           echo "=== hashes (generated, SDK 11.0.101)"
-          sha256sum app/Components/Account/Pages/Register.razor app/Program.cs app/Data/SqlLite/00000000000000_CreateIdentitySchema.cs
+          sha256sum app/Components/Account/Pages/Register.razor app/Program.cs
+          [ -n "$mig" ] && sha256sum "$mig" || true
