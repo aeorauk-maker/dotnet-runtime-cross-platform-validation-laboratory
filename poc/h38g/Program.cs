@@ -65,7 +65,18 @@ internal static class H38G
 
         // ---- ZIP arms (the December 2026 fix surface) ----
         ZipExtractArm("zip_plain_benign", BuildStoredZip("benign.txt", Encoding.ASCII.GetBytes("h38g-benign-payload"), declaredUncompressed: -1), "benign.txt");
-        ZipExtractArm("zip_stored_declared_2GiB", BuildStoredZip("stored-size.bin", new byte[1024], declaredUncompressed: 2L * GiB), "stored-size.bin");
+        byte[] zdos = BuildStoredZip("stored-size.bin", new byte[1024], declaredUncompressed: 2L * GiB);
+        ZipReadbackArm("zip_stored_2GiB_readback", zdos);
+        ZipExtractArm("zip_stored_declared_2GiB", zdos, "stored-size.bin");
+        ZipExtractFileArm("zip_extractfile_stored_2GiB", zdos, "single-entry.bin");
+        if (FreeBytes(_root) > 12L * GiB)
+        {
+            ZipExtractArm("zip_stored_declared_4GiB_1", BuildStoredZip("stored-size4.bin", new byte[1024], declaredUncompressed: 4294967295L), "stored-size4.bin");
+        }
+        else
+        {
+            Console.WriteLine("ARM=zip_stored_declared_4GiB_1 SKIP=LOW_FREE_BYTES");
+        }
     }
 
     private static void TarExtractArm(string name, byte[] archive, string expectedName)
@@ -367,6 +378,63 @@ internal static class H38G
             }
         }
         return ~crc;
+    }
+
+    private static void ZipReadbackArm(string name, byte[] archive)
+    {
+        string path = Path.Combine(_root, name + ".zip");
+        File.WriteAllBytes(path, archive);
+        string status;
+        long declaredLength = -1, compressedLength = -1, copied = -1;
+        try
+        {
+            using ZipArchive za = ZipFile.OpenRead(path);
+            ZipArchiveEntry e = za.Entries[0];
+            declaredLength = e.Length;
+            compressedLength = e.CompressedLength;
+            long n = 0;
+            using (Stream s = e.Open())
+            {
+                byte[] buf = new byte[81920];
+                int r;
+                while ((r = s.Read(buf, 0, buf.Length)) > 0) n += r;
+            }
+            copied = n;
+            status = "ok";
+        }
+        catch (Exception ex)
+        {
+            status = OneLine(ex);
+        }
+        Console.WriteLine($"ARM={name} KIND=zip-readback ARCHIVE_BYTES={archive.Length} STATUS={status} ENTRY_LENGTH={declaredLength} ENTRY_COMPRESSED={compressedLength} COPIED={copied}");
+        TryDeleteFile(path);
+    }
+
+    private static void ZipExtractFileArm(string name, byte[] archive, string fileName)
+    {
+        string dir = Path.Combine(_root, name);
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(_root, name + ".zip");
+        string dest = Path.Combine(dir, fileName);
+        File.WriteAllBytes(path, archive);
+        long freeBefore = FreeBytes(_root);
+        string status;
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using ZipArchive za = ZipFile.OpenRead(path);
+            za.Entries[0].ExtractToFile(dest, overwrite: false);
+            status = "ok";
+        }
+        catch (Exception ex)
+        {
+            status = OneLine(ex);
+        }
+        sw.Stop();
+        long freeAfter = FreeBytes(_root);
+        Console.WriteLine($"ARM={name} KIND=zip-extractfile ARCHIVE_BYTES={archive.Length} STATUS={status} ELAPSED_MS={sw.ElapsedMilliseconds} {DescribeFiles(dir, fileName)} FREE_DELTA={freeBefore - freeAfter}");
+        TryDelete(dir);
+        TryDeleteFile(path);
     }
 
     // ---------------- helpers ----------------
