@@ -71,6 +71,7 @@ internal static class Program
     private static int ParseMediaType(string v) => MediaTypeHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
     private static int ParseStringWithQuality(string v) => StringWithQualityHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
     private static int ParseCookie(string v) => CookieHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
+    private static int ParseSetCookie(string v) => SetCookieHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
 
     private static void LibraryArm(string id, string value, Func<string, int> parse)
     {
@@ -116,6 +117,10 @@ internal static class Program
         LibraryArm("L-COOKIE-BENIGN", "a=b", ParseCookie);
         LibraryArm("L-COOKIE-30K-A", Sized("a=b; ", 30000), ParseCookie);
         LibraryArm("L-COOKIE-30K-B", "a=" + QuotePathology(29990), ParseCookie);
+        // SetCookieHeaderValue is the sixth and last public list entry point (no untrusted server-side consumer).
+        LibraryArm("L-SETCOOKIE-BENIGN", "a=b; Path=/", ParseSetCookie);
+        LibraryArm("L-SETCOOKIE-30K-A", "a=" + QuotePathology(29980), ParseSetCookie);
+        LibraryArm("L-SETCOOKIE-30K-B", Sized("a=b; Path=/,", 30000), ParseSetCookie);
     }
 
     // ---------- HTTP arms (stock consumers) ----------

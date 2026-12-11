@@ -73,7 +73,7 @@ jobs:
 
           for name, info, arms, done in (('10.0.16', ten, ten_arms, ten_done), ('11.0.1', elev, elev_arms, elev_done)):
               assert done, (name, 'PROBE_DONE missing')
-              assert len(arms) == 32, (name, 'expected 32 arms', len(arms))
+              assert len(arms) == 35, (name, 'expected 35 arms', len(arms))
               print(name, '|', info.get('rt'), '| arms:', len(arms))
               for aid in ('H-PD-BENIGN','H-PD-30K-A','H-PD-30K-B','H-NEG-BENIGN','H-NEG-30K-A',
                           'H-SF-BENIGN','H-SF-7K','H-SF-15K','H-SF-30K',
