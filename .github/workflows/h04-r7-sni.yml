@@ -1,0 +1,70 @@
+name: H04 r7 server-side SNI bound probe (inert)
+# Inert loopback-only probe: one TcpListener on 127.0.0.1, a self-signed throwaway cert,
+# and hand-built TLS ClientHello bytes from public protocol arithmetic.
+# No attacker content, no files written, no outbound network, no external process, no secrets.
+on:
+  push:
+    branches: ['h04-r7-sni-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu10:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.405' }
+      - name: Toolchain
+        run: |
+          dotnet --version; dotnet --list-runtimes | grep NETCore.App; uname -a
+      - name: Build
+        run: cd poc/h04-r7-sni10 && dotnet build -c Release -v:m
+      - name: Arms
+        continue-on-error: true
+        run: cd poc/h04-r7-sni10 && dotnet run -c Release --no-build; echo "arm_exit=$?"
+
+  ubuntu11:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '11.0.101' }
+      - name: Toolchain
+        run: |
+          dotnet --version; dotnet --list-runtimes | grep NETCore.App; uname -a
+      - name: Build
+        run: cd poc/h04-r7-sni11 && dotnet build -c Release -v:m
+      - name: Arms
+        continue-on-error: true
+        run: cd poc/h04-r7-sni11 && dotnet run -c Release --no-build; echo "arm_exit=$?"
+
+  windows11:
+    runs-on: windows-2022
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '11.0.101' }
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          dotnet --version; dotnet --list-runtimes | Select-String 'NETCore.App'
+      - name: Build
+        shell: pwsh
+        run: cd poc/h04-r7-sni11; dotnet build -c Release -v:m
+      - name: Arms
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cd poc/h04-r7-sni11
+          dotnet run -c Release --no-build
+          "arm_exit=$LASTEXITCODE"
