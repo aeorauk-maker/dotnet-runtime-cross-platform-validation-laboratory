@@ -1,0 +1,25 @@
+name: H22 G antiforgery consumer matrix (inert)
+on:
+  push:
+    paths:
+      - 'poc/h22g/**'
+      - '.github/workflows/h22g-antiforgery.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          uname -srm
+          dotnet --version
+          dotnet --list-runtimes | head -6
+      - name: Build inert probe
+        run: dotnet publish poc/h22g/h22g.csproj -c Release -o "$PWD/out" --nologo -v q
+      - name: Run antiforgery consumer matrix
+        run: bash poc/h22g/run-arms.sh
