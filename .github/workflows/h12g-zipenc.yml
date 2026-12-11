@@ -1,0 +1,60 @@
+name: H12 G zip-encryption shipped-train probe (inert)
+
+# Inert conformance/security probe for the ZIP encryption API that first ships in
+# .NET 11 (ZipEncryptionMethod / ZipFileCreationOptions / ZipExtractionOptions),
+# plus the .NET 10 cross-train read of an archive written under .NET 11.
+# Synthetic printable markers only: no secrets, no network, no external packages,
+# no writes outside the runner temp dir.
+
+on:
+  push:
+    branches: ['h12g-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zipenc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDKs (11 shipped, 10 shipped)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+
+      - name: Record toolchain
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Probe - shipped .NET 11 runtime
+        run: dotnet run -c Release -f net11.0 --project poc/h12g/zipenc
+
+      - name: Probe - shipped .NET 10 runtime reads the .NET 11 archives
+        run: dotnet run -c Release -f net10.0 --project poc/h12g/zipenc
+
+      - name: Foreign reader (stock unzip) cannot read the AES archive
+        continue-on-error: true
+        run: |
+          cd /tmp/h12g
+          ls -l
+          sha256sum ./*.zip
+          echo "--- unzip -l aes256.zip ---"
+          unzip -l aes256.zip || true
+          echo "--- unzip -P <marker> aes256.zip ---"
+          rm -rf /tmp/h12g-unzip && mkdir -p /tmp/h12g-unzip
+          unzip -o -P 'H12G-PASSWORD-MARKER-4f1c' aes256.zip -d /tmp/h12g-unzip || true
+          find /tmp/h12g-unzip -type f -maxdepth 2 -print -exec wc -c {} \; || true
+
+      - name: Cleanup temp work dir
+        if: always()
+        run: rm -rf /tmp/h12g /tmp/h12g-unzip
