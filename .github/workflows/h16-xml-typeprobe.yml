@@ -1,5 +1,8 @@
 name: H16 XML formatter type-name probe (inert)
 on:
+  push:
+    branches:
+      - 'h16-xml-typeprobe-run*'
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +21,6 @@ jobs:
       - name: Show SDK and runtime
         run: dotnet --info
 
-      - name: Measured arms: MVC XML formatters vs request-supplied xsi:type
+      - name: Measured arms - MVC XML formatters vs request-supplied xsi:type
         working-directory: poc/h16-xml-typeprobe
         run: dotnet run -c Release
