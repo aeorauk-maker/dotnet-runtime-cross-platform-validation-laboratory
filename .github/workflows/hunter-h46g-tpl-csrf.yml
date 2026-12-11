@@ -1,0 +1,147 @@
+name: H46G shipped-template backport divergence (inert)
+run-name: H46G inert shipped Blazor-Individual CSRF/backport divergence 10.0.405 vs 11.0.101
+on:
+  push:
+    branches: [ hunter-h46g-tpl-csrf-20261211T1910Z ]
+permissions:
+  contents: read
+jobs:
+  tpl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 11.0.101
+          - sdk: 10.0.405
+    name: sdk-${{ matrix.sdk }}
+    steps:
+      - name: Install pinned SDK ${{ matrix.sdk }}
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version "${{ matrix.sdk }}" --install-dir "$HOME/.dotnet" --no-path
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+          "$HOME/.dotnet/dotnet" --version
+
+      - name: Shipped-template provenance + content receipts
+        run: |
+          set -uo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+          DN="$HOME/.dotnet/dotnet"
+          R=/tmp/h46g
+          rm -rf "$R"; mkdir -p "$R"; cd "$R"
+          echo "=== ENV"; id; uname -a; "$DN" --version; "$DN" --list-sdks
+          echo "=== bundled template packages (shipped artefacts)"
+          find "$HOME/.dotnet/sdk" -maxdepth 3 -path "*Templates*" -name "*.nupkg" -printf '%P\n' | sort | head -20
+          for p in $(find "$HOME/.dotnet/sdk" -maxdepth 3 -path "*Templates*" -name "Microsoft.DotNet.Web.ProjectTemplates*.nupkg"); do
+            echo "NUPKG $(basename "$p")"; sha256sum "$p"
+          done
+          echo "=== template identity/version"
+          "$DN" new list blazor 2>&1 | sed -n '1,12p' || true
+          echo "=== generate shipped Blazor Individual (no restore, no https)"
+          "$DN" new blazor --auth Individual --interactivity Server --no-https --no-restore -o app -n AppG 2>&1 | tail -8
+          A="$R/app"
+          echo "=== generated tree (account surface)"
+          find "$A/Components/Account" -maxdepth 3 -type f | sort | sed "s#$A/##" | head -40
+          echo "=== PROGRAM.cs antiforgery / identity lines"
+          grep -n "UseAntiforgery\|AddIdentity\|RequireConfirmedAccount\|UseHttpsRedirection\|MapAdditionalIdentityEndpoints" "$A/Program.cs" || echo NO_MATCH_PROGRAM
+          echo "=== FORGOTPASSWORD recipient"
+          grep -n "FindByEmailAsync\|GetEmailAsync\|storedEmail\|SendPasswordResetLinkAsync\|Input.Email" "$A/Components/Account/Pages/ForgotPassword.razor" || echo NO_MATCH_FP
+          echo "=== RESENDEMAILCONFIRMATION recipient"
+          grep -n "FindByEmailAsync\|GetEmailAsync\|storedEmail\|SendConfirmationLinkAsync\|Input.Email" "$A/Components/Account/Pages/ResendEmailConfirmation.razor" || echo NO_MATCH_REC
+          echo "=== REGISTER confirmation recipient"
+          grep -n "SendConfirmationLinkAsync\|Input.Email" "$A/Components/Account/Pages/Register.razor" || echo NO_MATCH_REG
+          echo "=== REDIRECT MANAGER guard"
+          sed -n '1,40p' "$A/Components/Account/IdentityRedirectManager.cs"
+          echo "=== ACCOUNT ENDPOINTS + antiforgery metadata"
+          grep -n "MapPost\|RequireAntiforgeryToken\|IAntiforgeryValidationFeature\|FromForm" "$A/Components/Account/IdentityComponentsEndpointRouteBuilderExtensions.cs" || echo NO_MATCH_ENDPOINTS
+          echo "=== STATUS MESSAGE component"
+          sed -n '1,25p' "$A/Components/Account/Shared/StatusMessage.razor" 2>/dev/null || echo NO_STATUS_COMPONENT
+          echo "=== generated hashes"
+          for f in Program.cs Components/Account/Pages/ForgotPassword.razor Components/Account/Pages/ResendEmailConfirmation.razor Components/Account/IdentityRedirectManager.cs Components/Account/IdentityComponentsEndpointRouteBuilderExtensions.cs; do
+            [ -f "$A/$f" ] && sha256sum "$A/$f"
+          done
+
+      - name: Behavioural PAIR - antiforgery on shipped Identity forms (loopback only)
+        run: |
+          set +e; set -uo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+          DN="$HOME/.dotnet/dotnet"; A=/tmp/h46g/app; B=http://127.0.0.1:5099
+          cd "$A" || { echo "NO_APP_DIR"; exit 0; }
+          echo "=== build"
+          "$DN" build -c Release -v q 2>&1 | tail -4; echo "BUILD_EXIT=${PIPESTATUS[0]}"
+          export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="$B"
+          "$DN" run -c Release --no-build --urls "$B" > /tmp/h46g/app.log 2>&1 &
+          APP_PID=$!; echo "APP_PID=$APP_PID"
+          for i in $(seq 1 60); do
+            c=$(curl -s -o /dev/null -w '%{http_code}' "$B/Account/ForgotPassword" 2>/dev/null)
+            [ "$c" = "200" ] && { echo "APP_UP_${i}s"; break; }
+            sleep 1
+          done
+          echo "=== GET /Account/ForgotPassword"
+          curl -s -c /tmp/h46g/cj.txt -b /tmp/h46g/cj.txt -D /tmp/h46g/fp.hdr "$B/Account/ForgotPassword" -o /tmp/h46g/fp.html -w 'GET_STATUS=%{http_code}\n'
+          grep -i 'set-cookie' /tmp/h46g/fp.hdr | sed 's/=[^;]*/=<redacted-value>/' || true
+          echo "--- rendered form field names:"
+          grep -o 'name="[^"]*"' /tmp/h46g/fp.html | sort -u | head -12 || true
+          echo "--- antiforgery literals in html:"
+          grep -io 'requestverificationtoken\|antiforgery\|__request' /tmp/h46g/fp.html | sort | uniq -c || true
+          echo "--- handler:"
+          grep -o 'name="_handler"[^>]*' /tmp/h46g/fp.html | head -2 || true
+          TOKEN=$(grep -o 'name="__RequestVerificationToken"[^>]*value="[^"]*"' /tmp/h46g/fp.html | sed -n 's/.*value="\([^"]*\)".*/\1/p' | head -1); TOKEN=${TOKEN:-}
+          echo "TOKEN_LEN=${#TOKEN}"
+          post() { # name url data...
+            local n="$1"; local url="$2"; shift 2
+            curl -s -b /tmp/h46g/cj.txt -c /tmp/h46g/cj.txt -o "/tmp/h46g/$n.out" -D "/tmp/h46g/$n.hdr" -X POST "$url" "$@"
+            echo "$n status=$(head -1 /tmp/h46g/$n.hdr | tr -d '\r')"
+            grep -i '^location:' "/tmp/h46g/$n.hdr" | tr -d '\r' | head -1 || true
+          }
+          echo "=== ARM FP_T (control: token from form)"
+          if [ -n "$TOKEN" ]; then
+            post FP_T "$B/Account/ForgotPassword" --data-urlencode "_handler=forgot-password" --data-urlencode "Input.Email=probe@example.com" --data-urlencode "__RequestVerificationToken=$TOKEN"
+          else echo "FP_T skipped=no token field"; fi
+          echo "=== ARM FP_N (hostile: cookie only, no token field)"
+          post FP_N "$B/Account/ForgotPassword" --data-urlencode "_handler=forgot-password" --data-urlencode "Input.Email=probe@example.com"
+          echo "=== GET /Account/Register"
+          curl -s -c /tmp/h46g/cj2.txt -b /tmp/h46g/cj2.txt "$B/Account/Register" -o /tmp/h46g/reg.html -w 'REG_GET=%{http_code}\n'
+          RH=$(grep -o 'name="_handler" value="[^"]*"' /tmp/h46g/reg.html | head -1 | sed -n 's/.*value="\([^"]*\)".*/\1/p'); RH=${RH:-register}
+          echo "REG_HANDLER=$RH"
+          echo "=== ARM RG_N (hostile: register with no token field)"
+          cp /tmp/h46g/cj2.txt /tmp/h46g/cjreg.txt
+          curl -s -b /tmp/h46g/cjreg.txt -c /tmp/h46g/cjreg.txt -o /tmp/h46g/rg.out -D /tmp/h46g/rg.hdr -X POST "$B/Account/Register" \
+            --data-urlencode "_handler=$RH" \
+            --data-urlencode "Input.Email=h46g-probe@example.com" \
+            --data-urlencode "Input.Password=H46g!Passw0rd#1" \
+            --data-urlencode "Input.ConfirmPassword=H46g!Passw0rd#1"
+          echo "RG_N status=$(head -1 /tmp/h46g/rg.hdr | tr -d '\r')"; grep -i '^location:' /tmp/h46g/rg.hdr | tr -d '\r' | head -1 || true
+          sleep 2
+          echo "--- DB/log witness after RG_N:"
+          grep -c 'INSERT INTO "AspNetUsers"' /tmp/h46g/app.log || true
+          grep -o 'click the link to confirm your account[^"]*' /tmp/h46g/app.log | head -2 || true
+          echo "=== GET /Account/Login"
+          curl -s -c /tmp/h46g/cjl.txt -b /tmp/h46g/cjl.txt "$B/Account/Login" -o /tmp/h46g/login.html -w 'LOGIN_GET=%{http_code}\n'
+          LH=$(grep -o 'name="_handler" value="[^"]*"' /tmp/h46g/login.html | head -1 | sed -n 's/.*value="\([^"]*\)".*/\1/p'); LH=${LH:-login}
+          echo "LOGIN_HANDLER=$LH"
+          echo "=== ARM LG_N (hostile: login post, no token field)"
+          curl -s -b /tmp/h46g/cjl.txt -c /tmp/h46g/cjl.txt -o /tmp/h46g/lg.out -D /tmp/h46g/lg.hdr -X POST "$B/Account/Login" \
+            --data-urlencode "_handler=$LH" \
+            --data-urlencode "Input.Email=h46g-probe@example.com" \
+            --data-urlencode "Input.Password=H46g!Passw0rd#1"
+          echo "LG_N status=$(head -1 /tmp/h46g/lg.hdr | tr -d '\r')"
+          echo "LG_N_has_login_error=$(grep -ci 'Invalid login attempt\|not allowed' /tmp/h46g/lg.out)"
+          echo "=== ARM LG_T (control: token from login form)"
+          LT=$(grep -o 'name="__RequestVerificationToken"[^>]*value="[^"]*"' /tmp/h46g/login.html | sed -n 's/.*value="\([^"]*\)".*/\1/p' | head -1); LT=${LT:-}
+          echo "LOGIN_TOKEN_LEN=${#LT}"
+          if [ -n "$LT" ]; then
+            curl -s -b /tmp/h46g/cjl.txt -o /tmp/h46g/lgt.out -D /tmp/h46g/lgt.hdr -X POST "$B/Account/Login" \
+              --data-urlencode "_handler=$LH" --data-urlencode "Input.Email=h46g-probe@example.com" \
+              --data-urlencode "Input.Password=H46g!Passw0rd#1" --data-urlencode "__RequestVerificationToken=$LT"
+            echo "LG_T status=$(head -1 /tmp/h46g/lgt.hdr | tr -d '\r')"
+          else echo "LG_T skipped=no token field"; fi
+          echo "=== app log tail"
+          tail -15 /tmp/h46g/app.log || true
+          kill "$APP_PID" 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true
+          echo "=== cleanup"; rm -rf /tmp/h46g; ls -d /tmp/h46g 2>/dev/null || echo "temp-removed"
+          echo "=== DONE"
