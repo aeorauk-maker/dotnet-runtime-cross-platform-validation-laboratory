@@ -58,7 +58,7 @@ jobs:
             try {
               $fs = [System.IO.File]::OpenRead($f.FullName)
               $pe = [System.Reflection.PortableExecutable.PEReader]::new($fs)
-              $mr = $pe.GetMetadataReader()
+              $mr = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
               $asm = $mr.GetAssemblyDefinition()
               $ver = $asm.Version.ToString()
               $types = New-Object System.Collections.Generic.List[string]
