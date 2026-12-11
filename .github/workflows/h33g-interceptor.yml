@@ -1,0 +1,99 @@
+name: H33 G-11 interceptor-identity completeness (inert)
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['10.0.405', '11.0.101']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: Probe RDG interceptor identity (inert, loopback only)
+        shell: bash
+        run: |
+          set +e
+          echo "=== SDK requested=${{ matrix.sdk }} ==="
+          dotnet --version
+          dotnet --list-runtimes | grep -E 'Microsoft.AspNetCore.App|Microsoft.NETCore.App' | tail -4
+          case "${{ matrix.sdk }}" in
+            10.0.*) TFM=net10.0 ;;
+            11.0.*) TFM=net11.0 ;;
+            *) TFM=net10.0 ;;
+          esac
+          echo "TFM=$TFM"
+          cat > global.json <<EOF
+          { "sdk": { "version": "${{ matrix.sdk }}", "rollForward": "disable" } }
+          EOF
+          sed -i "s|<TargetFramework>net10.0</TargetFramework>|<TargetFramework>$TFM</TargetFramework>|" poc/h33g/h33g.csproj
+
+          U=http://127.0.0.1:5233
+          PID=""
+
+          start_app () {
+            local mode="$1"
+            cd "$GITHUB_WORKSPACE/poc/h33g"
+            ASPNETCORE_URLS="$U" ASPNETCORE_ENVIRONMENT=Production \
+              dotnet run -c Release --no-build --project . > /tmp/app_$mode.log 2>&1 &
+            PID=$!
+            READY=no
+            for i in $(seq 1 60); do
+              CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$U/state")
+              if [ "$CODE" = "200" ]; then READY=yes; break; fi
+              sleep 1
+            done
+            echo "READY|rdg=$mode|$READY|code=$CODE"
+            grep -aE '^(RUNTIME|BANNER)\|' /tmp/app_$mode.log | head -3
+          }
+
+          stop_app () {
+            kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null
+            pkill -f 'poc/h33g' 2>/dev/null
+            sleep 2
+          }
+
+          arm () {
+            local name="$1"; shift
+            CODE=$(curl -s -o /tmp/h33g_body -w '%{http_code}' --max-time 10 "$@")
+            echo "ARM|tfm=$TFM|rdg=$MODE|name=$name|code=$CODE|body=$(head -c 120 /tmp/h33g_body | tr '\n' ' ')"
+          }
+
+          run_mode () {
+            MODE="$1"
+            echo "=== RDG=$MODE build ==="
+            rm -rf poc/h33g/obj poc/h33g/bin
+            ( cd poc/h33g && dotnet build -c Release -p:RDG=$MODE -v m > /tmp/build_$MODE.log 2>&1; echo "BUILD|rdg=$MODE|exit=$?" )
+            grep -aE "error|warning (CS|RDG)" /tmp/build_$MODE.log | head -5
+            start_app "$MODE"
+            arm banner "$U/banner"
+            arm p1-body-json -X POST -H 'Content-Type: application/json' --data '{"tag":"ATTACKER"}' "$U/p1-body"
+            arm p1-svc-json  -X POST -H 'Content-Type: application/json' --data '{"tag":"ATTACKER"}' "$U/p1-svc"
+            arm c1-svc-json  -X POST -H 'Content-Type: application/json' --data '{"tag":"ATTACKER"}' "$U/c1-svc"
+            arm p2-b-b       -X POST "$U/p2-b?b=BBB"
+            arm p2-b-a       -X POST "$U/p2-b?a=AAA"
+            arm p2-a-a       -X POST "$U/p2-a?a=AAA"
+            arm c2-b-b       -X POST "$U/c2-b?b=BBB"
+            arm c2-b-a       -X POST "$U/c2-b?a=AAA"
+            arm p3-deny-empty  -X POST -H 'Content-Type: application/json' --data '' "$U/p3-deny"
+            arm p3-allow-empty -X POST -H 'Content-Type: application/json' --data '' "$U/p3-allow"
+            arm p3-deny-json   -X POST -H 'Content-Type: application/json' --data '{"tag":"ATTACKER"}' "$U/p3-deny"
+            arm c3-deny-empty  -X POST -H 'Content-Type: application/json' --data '' "$U/c3-deny"
+            arm c3-allow-empty -X POST -H 'Content-Type: application/json' --data '' "$U/c3-allow"
+            stop_app
+          }
+
+          run_mode true
+          run_mode false
+          echo "DONE|tfm=$TFM"
