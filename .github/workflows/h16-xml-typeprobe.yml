@@ -18,6 +18,12 @@ jobs:
       - name: Show SDK and runtime
         run: dotnet --info
 
-      - name: Build and run inert in-process probe
+      - name: Measured arms: MVC XML formatters vs request-supplied xsi:type
         working-directory: poc/h16-xml-typeprobe
         run: dotnet run -c Release
+
+      - name: Control: CoreLib type-name parser on the same strings
+        if: always()
+        continue-on-error: true
+        working-directory: poc/h16-xml-typeprobe
+        run: dotnet run -c Release --no-build -- --control
