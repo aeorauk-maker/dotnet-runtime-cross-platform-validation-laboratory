@@ -1,0 +1,71 @@
+name: H13-G inert Uri/Path classification census (win+linux, both trains)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'hunter-h13g-*'
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: ${{ matrix.os }} ${{ matrix.sdk }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            sdk: "11.0.101"
+            tfm: "net11.0"
+          - os: ubuntu-24.04
+            sdk: "10.0.405"
+            tfm: "net10.0"
+          - os: windows-2025
+            sdk: "11.0.101"
+            tfm: "net11.0"
+          - os: windows-2025
+            sdk: "10.0.405"
+            tfm: "net10.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: Write inert probe project
+        shell: bash
+        run: |
+          set -euo pipefail
+          P="$RUNNER_TEMP/h13gprobe"
+          mkdir -p "$P"
+          cat > "$P/h13gprobe.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>__TFM__</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>disable</ImplicitUsings>
+              <InvariantGlobalization>false</InvariantGlobalization>
+              <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+            </PropertyGroup>
+          </Project>
+          EOF
+          sed -i "s/__TFM__/${{ matrix.tfm }}/" "$P/h13gprobe.csproj"
+          cp "$GITHUB_WORKSPACE/.github/h13g/Program.cs" "$P/Program.cs"
+          echo "PROBE_DIR=$P" >> "$GITHUB_ENV"
+
+      - name: Build and run probe (inert, string-level only)
+        shell: bash
+        run: |
+          set -uo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+          dotnet --version
+          dotnet --list-runtimes
+          dotnet run --project "$PROBE_DIR" -c Release 2>&1 | tee "$RUNNER_TEMP/probe.txt"
+          echo "PROBE-EXIT=${PIPESTATUS[0]}"
+          echo "ROWS=$(grep -c '^ROW|' "$RUNNER_TEMP/probe.txt" || true) BASES=$(grep -c '^BASE|' "$RUNNER_TEMP/probe.txt" || true) EQS=$(grep -c '^EQ|' "$RUNNER_TEMP/probe.txt" || true)"
