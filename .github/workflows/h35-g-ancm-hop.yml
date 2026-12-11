@@ -1,0 +1,138 @@
+name: H35 G ANCM out-of-process request-framing hop (inert)
+
+# Inert loopback readback for LANES/H35: when IIS hosts an app out-of-process, the
+# module (ANCM V2) copies the client's framing headers (Transfer-Encoding /
+# Content-Length) into a new request to the backend Kestrel process and re-reads the
+# request entity body itself. Question: does the backend request Kestrel builds agree
+# with the bytes ANCM sends, for a client-chosen non-canonical framing header?
+# Two supported trains (10.0.16 LTS vs 11.0.1 STS), same app source, one factor
+# changed (runtime/ANCM hosting bundle). Loopback only, bounded reads, no files
+# outside the job workspace, no secrets, no external traffic.
+
+on:
+  push:
+    branches:
+      - 'hunter-h35-g-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iis-outofprocess:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tfm: net10.0
+            sdk: 10.0.405
+            hb: 10.0.16
+          - tfm: net11.0
+            sdk: 11.0.101
+            hb: 11.0.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDK and matching ASP.NET Core hosting bundle (ANCM V2)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $root = Join-Path $env:ProgramFiles 'dotnet'
+          & $inst -Version '${{ matrix.sdk }}' -InstallDir $root -NoPath
+          $root | Out-File -FilePath $env:GITHUB_PATH -Append
+          "DOTNET_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $hb = Join-Path $env:RUNNER_TEMP 'dotnet-hosting.exe'
+          Invoke-WebRequest -Uri 'https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/${{ matrix.hb }}/dotnet-hosting-${{ matrix.hb }}-win.exe' -OutFile $hb
+          $hbLog = Join-Path $env:RUNNER_TEMP 'hb.log'
+          $p = Start-Process -FilePath $hb -ArgumentList '/quiet','/norestart','/log',$hbLog -Wait -PassThru
+          Write-Host "HB_EXIT=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Get-Content $hbLog -Tail 40; throw 'hosting bundle install failed' }
+          & "$env:SystemRoot\System32\inetsrv\appcmd.exe" list modules |
+            Select-String -Pattern 'AspNetCoreModule' | ForEach-Object { Write-Host "MODULE $($_.Line.Trim())" }
+          & iisreset /noforce | Write-Host
+          Write-Host "IISRESET_EXIT=$LASTEXITCODE"
+          & (Join-Path $root 'dotnet.exe') --list-runtimes | Select-String -Pattern 'AspNetCore.App 1[01]\.'
+          Get-ChildItem "$env:ProgramFiles\IIS\Asp.Net Core Module" -Recurse -Filter 'aspnetcorev2*.dll' -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "ANCM_DLL=$($_.FullName) ver=$($_.VersionInfo.FileVersion)" }
+
+      - name: Host inert app under IIS out-of-process and probe the framing hop
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "C:\inetpub\h35gancm\${{ matrix.tfm }}"
+          dotnet publish poc/h35-g-ancm/H35AncmHop.csproj -c Release -f ${{ matrix.tfm }} -o $out
+          if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
+
+          # Force an out-of-process hosting model and detailed errors for the probe.
+          $cfg = Join-Path $out 'web.config'
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <location path="." inheritInChildApplications="false">
+              <system.webServer>
+                <handlers>
+                  <add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" />
+                </handlers>
+                <aspNetCore processPath="C:\Program Files\dotnet\dotnet.exe" arguments=".\H35AncmHop.dll" hostingModel="outofprocess" stdoutLogEnabled="true" stdoutLogFile=".\logs\stdout" />
+                <httpErrors errorMode="Detailed" existingResponse="PassThrough" />
+              </system.webServer>
+            </location>
+          </configuration>
+          '@ | Out-File -FilePath $cfg -Encoding utf8
+          New-Item -ItemType Directory -Force -Path (Join-Path $out 'logs') | Out-Null
+          icacls $out /grant 'IIS_IUSRS:(OI)(CI)(RX)' 'IUSR:(OI)(CI)(RX)' | Out-Null
+          icacls (Join-Path $out 'logs') /grant 'IIS_IUSRS:(OI)(CI)(M)' 'IUSR:(OI)(CI)(M)' | Out-Null
+          Write-Host '== effective web.config'
+          Get-Content $cfg
+
+          Import-Module WebAdministration
+          if (Get-Website -Name 'h35gancm' -ErrorAction SilentlyContinue) { Remove-Website -Name 'h35gancm' }
+          if (Test-Path 'IIS:\AppPools\h35gancm') { Remove-WebAppPool -Name 'h35gancm' }
+          New-WebAppPool -Name 'h35gancm'
+          Set-ItemProperty 'IIS:\AppPools\h35gancm' -Name processModel.identityType -Value 4
+          New-Website -Name 'h35gancm' -PhysicalPath $out -Port 8099 -ApplicationPool 'h35gancm' | Out-Null
+          Start-Website -Name 'h35gancm'
+          Write-Host "POOL_STATE=$((Get-WebAppPoolState -Name 'h35gancm').Value)"
+
+          $ok = $false
+          for ($i = 0; $i -lt 15; $i++) {
+            try {
+              $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8099/version' -UseBasicParsing -TimeoutSec 5
+              if ($r.StatusCode -eq 200) { Write-Host "WARMUP $($r.Content)"; $ok = $true; break }
+            } catch {
+              Write-Host "warmup-attempt ${i}: $($_.Exception.Message)"
+              $resp = $_.Exception.Response
+              if ($resp) {
+                try {
+                  $sr = New-Object IO.StreamReader($resp.GetResponseStream())
+                  $body = $sr.ReadToEnd()
+                  if ($body.Length -gt 0) { Write-Host "WARMUP_BODY=$(($body.Substring(0, [Math]::Min(800, $body.Length))).Replace("`r", ' ').Replace("`n", ' '))" }
+                } catch { }
+              }
+              Start-Sleep -Seconds 3
+            }
+          }
+          if (-not $ok) {
+            Write-Host 'WARMUP-FAILED'
+            Get-ChildItem (Join-Path $out 'logs') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== LOG $($_.Name)"; Get-Content $_.FullName -Tail 60 }
+            Get-WinEvent -LogName Application -MaxEvents 20 -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -match 'IIS|AspNetCore' } |
+              ForEach-Object { Write-Host "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message)" }
+            throw 'app did not warm up'
+          }
+
+          # Prove the request ran out-of-process: the app's pid must differ from w3wp's.
+          Write-Host "W3WP_PIDS=$((Get-Process w3wp -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ',')"
+          Write-Host "DOTNET_PIDS=$((Get-Process dotnet -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ',')"
+
+          & (Join-Path $PWD 'poc/h35-g-ancm/probe.ps1') -Port 8099
+
+          Write-Host '== ANCM stdout log'
+          Get-ChildItem (Join-Path $out 'logs') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== LOG $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+          Get-WinEvent -LogName Application -MaxEvents 15 -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -match 'IIS|AspNetCore' } |
+            ForEach-Object { Write-Host "EVENT $($_.TimeCreated) $($_.ProviderName) $($_.Message)" }
