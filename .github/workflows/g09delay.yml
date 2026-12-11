@@ -1,0 +1,81 @@
+name: H09-G delayed client certificate validation on Windows (inert)
+
+# Inert probe. Every certificate is minted at run time inside the process; the only socket is
+# 127.0.0.1 loopback. Windows sharp arm installs one harness root into CurrentUser\Root for the
+# duration of one arm and removes it. No external host, no secrets, no customer data, no artifact
+# uploads, no persistence. Nothing is measured on a Microsoft or customer system.
+on:
+  push:
+    paths:
+      - 'poc/g09delay/**'
+      - '.github/workflows/g09delay.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  delay:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            channel: '10.0'
+            tfm: 'net10.0'
+            label: 'ubuntu-10.0.16'
+          - os: ubuntu-latest
+            channel: '11.0'
+            tfm: 'net11.0'
+            label: 'ubuntu-11.0.1'
+          - os: windows-latest
+            channel: '10.0'
+            tfm: 'net10.0'
+            label: 'windows-10.0.16'
+          - os: windows-latest
+            channel: '11.0'
+            tfm: 'net11.0'
+            label: 'windows-11.0.1'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install dotnet channel
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.channel }}.x
+
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -eux
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes | grep -E 'Microsoft.NETCore.App (10|11)\.' || true
+
+      - name: Build harness
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+          dotnet build poc/g09delay/g09delay.csproj -c Release -p:H09Tfm=${{ matrix.tfm }}
+
+      - name: Delayed client certificate arms
+        shell: bash
+        run: |
+          set -uo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+          dotnet run --project poc/g09delay/g09delay.csproj -c Release --no-build -p:H09Tfm=${{ matrix.tfm }} \
+            2>&1 | tee "$GITHUB_WORKSPACE/g09delay-${{ matrix.label }}.log" || true
+
+      - name: Summarize
+        if: always()
+        shell: bash
+        run: |
+          echo "=== g09delay ${{ matrix.label }} observed lines ==="
+          grep -E 'ENV |ARM |ARM_STORE|CLEANUP|DONE' "$GITHUB_WORKSPACE/g09delay-${{ matrix.label }}.log" || \
+            cat "$GITHUB_WORKSPACE/g09delay-${{ matrix.label }}.log"
