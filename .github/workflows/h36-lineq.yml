@@ -9,7 +9,7 @@ permissions:
 jobs:
   differential:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -22,13 +22,13 @@ jobs:
           dotnet --list-sdks
           dotnet --list-runtimes
 
-      - name: Build both tag-source harnesses
+      - name: Build tag-source harnesses
         run: |
           set -e
           dotnet build poc/h36-lineq/v10 -c Release -v q --nologo
           dotnet build poc/h36-lineq/v11 -c Release -v q --nologo
 
-      - name: Measure (benign, over-limit, benign) on each train source
+      - name: Measure tag sources (benign, over-limit, benign)
         run: |
           set -e
           : > h36-v10.txt
@@ -40,12 +40,37 @@ jobs:
             dotnet run --project poc/h36-lineq/v11 -c Release --no-build -- "$n" | tee -a h36-v11.txt
           done
 
-      - name: Assert the measured differential
+      - name: Install exact supported ASP.NET Core runtimes
+        run: |
+          set -e
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --runtime aspnetcore --version 10.0.16 --install-dir "$HOME/rt10" --no-path
+          bash /tmp/dotnet-install.sh --runtime aspnetcore --version 11.0.1 --install-dir "$HOME/rt11" --no-path
+          "$HOME/rt10/dotnet" --list-runtimes
+          "$HOME/rt11/dotnet" --list-runtimes
+
+      - name: Build shipped-assembly harnesses
+        run: |
+          set -e
+          dotnet build poc/h36-lineq/shipped10 -c Release -v q --nologo
+          dotnet build poc/h36-lineq/shipped11 -c Release -v q --nologo
+
+      - name: Measure shipped assemblies (benign, over-limit, benign)
+        run: |
+          set -e
+          : > h36-shipped10.txt
+          : > h36-shipped11.txt
+          for n in 0 1048576 0; do
+            DOTNET_ROOT="$HOME/rt10" "$HOME/rt10/dotnet" poc/h36-lineq/shipped10/bin/Release/net10.0/H36Shipped10.dll "$n" | tee -a h36-shipped10.txt
+          done
+          for n in 0 1048576 0; do
+            DOTNET_ROOT="$HOME/rt11" "$HOME/rt11/dotnet" poc/h36-lineq/shipped11/bin/Release/net11.0/H36Shipped11.dll "$n" | tee -a h36-shipped11.txt
+          done
+
+      - name: Assert tag-source differential
         run: |
           set -e
           python3 - <<'PY'
-          import re, sys
-
           def rows(path):
               out = {}
               for line in open(path):
@@ -58,38 +83,67 @@ jobs:
 
           v10 = rows('h36-v10.txt')
           v11 = rows('h36-v11.txt')
-
-          # Benign control on both trains: short line is accepted with its exact length.
           for train, r in (('10.0.16', v10), ('11.0.1', v11)):
               assert r[0][0]['outcome'] == 'ok', (train, r[0])
               assert int(r[0][0]['line_len']) == 6, (train, r[0])
-
-          # v10.0.16: over-limit line is accepted whole (limit not enforced cumulatively).
           a = v10[1048576][0]
-          assert a['outcome'] == 'ok', a
-          assert int(a['line_len']) == 6 + 1048576, a
-
+          assert a['outcome'] == 'ok' and int(a['line_len']) == 6 + 1048576, a
           b = v10[8388608][0]
-          assert b['outcome'] == 'ok', b
-          assert int(b['line_len']) == 6 + 8388608, b
-
-          # v11.0.1: same input is rejected at the documented 16,384-byte line limit.
+          assert b['outcome'] == 'ok' and int(b['line_len']) == 6 + 8388608, b
           for n in (1048576, 8388608):
               c = v11[n][0]
               assert 'InvalidDataException' in c['outcome'], c
               assert 'Line length limit 16384 exceeded.' in c['outcome'], c
               assert int(c['alloc_bytes']) < 1000000, c
+          print('PASS tag source: v10.0.16 accepts 8 MiB line; v11.0.1 rejects at 16,384 bytes')
+          PY
 
-          print('PASS: v10.0.16 accepts 8 MiB header-shaped line; v11.0.1 throws at 16,384 bytes')
+      - name: Assert shipped-assembly differential
+        run: |
+          set -e
+          python3 - <<'PY'
+          def rows(path):
+              out = {}
+              for line in open(path):
+                  line = line.strip()
+                  if not line:
+                      continue
+                  kv = dict(p.split('=', 1) for p in line.split(' ') if '=' in p)
+                  out.setdefault(int(kv['input_bytes']), []).append(kv)
+              return out
+
+          s10 = rows('h36-shipped10.txt')
+          s11 = rows('h36-shipped11.txt')
+          # benign control
+          for train, r in (('10.0.16', s10), ('11.0.1', s11)):
+              assert r[0][0]['outcome'] == 'section', (train, r[0])
+          assert '10.0.16' in s10[0][0]['aspnetcore'], s10[0][0]
+          assert '11.0.1' in s11[0][0]['aspnetcore'], s11[0][0]
+          a = s10[1048576][0]
+          assert 'Multipart headers length limit 16384 exceeded.' in a['outcome'], a
+          assert '10.0.16' in a['aspnetcore'], a
+          assert int(a['alloc_bytes']) > 1000000, a
+          b = s11[1048576][0]
+          assert 'Line length limit 16384 exceeded.' in b['outcome'], b
+          assert '11.0.1' in b['aspnetcore'], b
+          assert int(b['alloc_bytes']) < 1000000, b
+          print('PASS shipped: 10.0.16 buffers 1 MiB then rejects; 11.0.1 rejects at 16,384 bytes')
           PY
 
       - name: Summarize
         run: |
           {
             echo '### H36 line-limit train differential (inert)'
+            echo 'tag source:'
             echo '```'
             cat h36-v10.txt
             echo '---'
             cat h36-v11.txt
+            echo '```'
+            echo 'shipped:'
+            echo '```'
+            cat h36-shipped10.txt
+            echo '---'
+            cat h36-shipped11.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
