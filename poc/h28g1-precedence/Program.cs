@@ -19,10 +19,15 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
-if (mode == "mapstatic")
+if (mode is "mapstatic" or "mapstatic-auth")
 {
-    app.MapStaticAssets();
-    Console.WriteLine("H28G1|MOUNT|mapstatic|MapStaticAssets()");
+    var assets = app.MapStaticAssets();
+    if (mode == "mapstatic-auth")
+    {
+        // REVERSE control: protect the static asset endpoints themselves.
+        assets.RequireAuthorization();
+    }
+    Console.WriteLine($"H28G1|MOUNT|{mode}|MapStaticAssets(){(mode == "mapstatic-auth" ? ".RequireAuthorization()" : "")}");
 }
 else
 {
@@ -40,11 +45,16 @@ app.MapGet("/files/{name}", (string name) => Results.Text($"DYNAMIC-FILE-{name}"
 app.MapGet("/gated/dynamic-only", () => "DYNAMIC-ONLY").RequireAuthorization();
 app.MapGet("/gated/open-dynamic", () => "DYNAMIC-OPEN");
 
+var webEnv = app.Environment;
+Console.WriteLine($"H28G1|WEBROOT|{mode}|content={webEnv.ContentRootPath}|webroot={webEnv.WebRootPath}|report_exists={File.Exists(Path.Combine(webEnv.WebRootPath ?? string.Empty, "gated/report.txt"))}|public_exists={File.Exists(Path.Combine(webEnv.WebRootPath ?? string.Empty, "public.txt"))}");
+
 // Negative-space receipt: every routable endpoint, its order, and whether it carries authorization.
 foreach (var ep in ((IEndpointRouteBuilder)app).DataSources.SelectMany(d => d.Endpoints).OfType<RouteEndpoint>().OrderBy(e => e.Order))
 {
     var authz = ep.Metadata.GetMetadata<IAuthorizeData>() is null ? "none" : "require";
-    Console.WriteLine($"H28G1|EP|{mode}|{ep.RoutePattern.RawText}|order={ep.Order}|authz={authz}");
+    var descriptor = ep.Metadata.GetMetadata<Microsoft.AspNetCore.StaticAssets.StaticAssetDescriptor>();
+    var assetPath = descriptor is null ? "-" : descriptor.AssetPath;
+    Console.WriteLine($"H28G1|EP|{mode}|{ep.RoutePattern.RawText}|order={ep.Order}|authz={authz}|asset={assetPath}");
 }
 
 Console.WriteLine($"H28G1|ENV|{mode}|runtime={Environment.Version}|fx={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
