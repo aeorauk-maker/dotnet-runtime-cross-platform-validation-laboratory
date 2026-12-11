@@ -1,0 +1,82 @@
+name: H06 XML decision matrix (inert)
+
+# Inert XML conformance probe for the .NET 10.0.16 / 11.0.1 supported trains.
+# Reads only a canary file it creates in the system temp directory. No network egress,
+# no exploit payload, no secrets, no customer data. Source-review companion only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  net10:
+    name: net10.0 matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain (official Microsoft SDK install only if absent)
+        run: |
+          set -euo pipefail
+          echo "I runner_os=$RUNNER_OS image=${ImageOS:-unknown}"
+          if ! command -v dotnet >/dev/null 2>&1; then
+            curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+            bash /tmp/di.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+            echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+            export PATH="$HOME/.dotnet:$PATH"
+          fi
+          if ! dotnet --list-sdks | grep -qE '^10\.'; then
+            curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+            bash /tmp/di.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+            echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+            export PATH="$HOME/.dotnet:$PATH"
+          fi
+          dotnet --list-sdks || true
+          dotnet --list-runtimes || true
+
+      - name: Run matrix
+        env:
+          H06Tfm: net10.0
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.dotnet:$PATH"
+          ls -1 poc
+          cd poc/h06-xmlmatrix
+          dotnet --version
+          dotnet build -c Release -v m 2>&1 | tail -25
+          dotnet bin/Release/net10.0/h06probe.dll 2>&1 | tee /tmp/h06-net10.log
+
+  net11:
+    name: net11.0 matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain (official Microsoft SDK install only if absent)
+        run: |
+          set -euo pipefail
+          echo "I runner_os=$RUNNER_OS image=${ImageOS:-unknown}"
+          if ! dotnet --list-sdks 2>/dev/null | grep -qE '^11\.'; then
+            curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+            bash /tmp/di.sh --channel 11.0 --install-dir "$HOME/.dotnet"
+            echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+            export PATH="$HOME/.dotnet:$PATH"
+          fi
+          dotnet --list-sdks || true
+          dotnet --list-runtimes || true
+
+      - name: Run matrix
+        env:
+          H06Tfm: net11.0
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.dotnet:$PATH"
+          cd poc/h06-xmlmatrix
+          dotnet --version
+          dotnet build -c Release -v m 2>&1 | tail -25
+          dotnet bin/Release/net11.0/h06probe.dll 2>&1 | tee /tmp/h06-net11.log
