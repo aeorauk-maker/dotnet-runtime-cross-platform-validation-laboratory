@@ -1,0 +1,99 @@
+name: H08 G inert loopback TLS frame and certificate-validation probe
+
+on:
+  push:
+    branches:
+      - 'h08g-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Record toolchain
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Build probe (net11)
+        run: |
+          set -e
+          dotnet build poc/h08g-tlsframe -c Release -f net11.0 -v q --nologo
+
+      - name: Build probe (net10, best effort)
+        run: |
+          set +e
+          dotnet build poc/h08g-tlsframe -c Release -f net10.0 -v q --nologo
+          echo "build_net10=$?"
+
+      - name: Install exact supported runtimes 11.0.1 and 10.0.16
+        run: |
+          set +e
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --runtime dotnet --version 11.0.1 --install-dir "$HOME/rt-11.0.1" --no-path
+          echo "runtime_install_11_0_1=$?"
+          bash /tmp/dotnet-install.sh --runtime dotnet --version 10.0.16 --install-dir "$HOME/rt-10.0.16" --no-path
+          echo "runtime_install_10_0_16=$?"
+          "$HOME/rt-11.0.1/dotnet" --list-runtimes
+          "$HOME/rt-10.0.16/dotnet" --list-runtimes
+          exit 0
+
+      - name: Leg 1 - SDK runtime 11.0.0 (default engine)
+        run: |
+          set +e
+          dotnet poc/h08g-tlsframe/bin/Release/net11.0/H08GTlsFrame.dll | tee leg-sdk11.txt
+          echo "exit_sdk11=$?"
+
+      - name: Leg 2 - pinned shipped 11.0.1 (default engine)
+        run: |
+          set +e
+          DOTNET_ROOT="$HOME/rt-11.0.1" "$HOME/rt-11.0.1/dotnet" \
+            poc/h08g-tlsframe/bin/Release/net11.0/H08GTlsFrame.dll | tee leg-1101-new.txt
+          echo "exit_1101_new=$?"
+
+      - name: Leg 3 - pinned shipped 11.0.1 (legacy handshake switch)
+        run: |
+          set +e
+          DOTNET_SYSTEM_NET_SECURITY_USELEGACYSSLSTREAMHANDSHAKE=1 DOTNET_ROOT="$HOME/rt-11.0.1" \
+            "$HOME/rt-11.0.1/dotnet" poc/h08g-tlsframe/bin/Release/net11.0/H08GTlsFrame.dll | tee leg-1101-legacy.txt
+          echo "exit_1101_legacy=$?"
+
+      - name: Leg 4 - pinned shipped 10.0.16 (default engine of that train)
+        run: |
+          set +e
+          if [ -f poc/h08g-tlsframe/bin/Release/net10.0/H08GTlsFrame.dll ]; then
+            DOTNET_ROOT="$HOME/rt-10.0.16" "$HOME/rt-10.0.16/dotnet" \
+              poc/h08g-tlsframe/bin/Release/net10.0/H08GTlsFrame.dll | tee leg-10016.txt
+            echo "exit_10016=$?"
+          else
+            echo "net10 build absent" | tee leg-10016.txt
+          fi
+
+      - name: Summarize
+        run: |
+          {
+            echo '### H08 G inert loopback TLS probe'
+            for f in leg-sdk11.txt leg-1101-new.txt leg-1101-legacy.txt leg-10016.txt; do
+              echo "#### $f"
+              echo '```'
+              cat "$f" 2>/dev/null || echo '(no output)'
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assert a verdict was produced on shipped 11.0.1
+        run: |
+          set -e
+          grep -q '^SUMMARY arms=' leg-1101-new.txt
+          grep -q '^VERDICT g_tls_frame=' leg-1101-new.txt
+          echo 'PASS: probe produced a verdict on the pinned 11.0.1 runtime'

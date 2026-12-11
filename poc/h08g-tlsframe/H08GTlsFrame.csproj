@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>H08GTlsFrame</AssemblyName>
+    <RootNamespace>H08GTlsFrame</RootNamespace>
+    <NoWarn>SYSLIB0057;CA1416;CA2022</NoWarn>
+  </PropertyGroup>
+</Project>
