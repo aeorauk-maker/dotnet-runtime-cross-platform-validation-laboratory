@@ -1,0 +1,32 @@
+name: H27 r2 inert matrix (host filter / forwarded host+proto / CORS wildcard)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: h27r2-probe-20261211T1310Z
+      - name: Record toolchain
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes | grep -E "Microsoft\.(AspNetCore|NETCore)\.App" || true
+      - name: Matrix on ASP.NET Core 11.0.0
+        run: |
+          dotnet --version
+          dotnet build poc/h27r2-probe/probe11/probe11.csproj -c Release -v m
+          dotnet run --project poc/h27r2-probe/probe11/probe11.csproj -c Release --no-build | tee h27r2-net11.log
+      - name: Matrix on ASP.NET Core 10.0.15
+        run: |
+          dotnet build poc/h27r2-probe/probe10/probe10.csproj -c Release -v m
+          dotnet run --project poc/h27r2-probe/probe10/probe10.csproj -c Release --no-build | tee h27r2-net10.log
+      - name: Hash and summarise
+        run: |
+          sha256sum h27r2-net11.log h27r2-net10.log
+          grep -c "^ROW|" h27r2-net11.log h27r2-net10.log
+          grep "^ENV|" h27r2-net11.log h27r2-net10.log
