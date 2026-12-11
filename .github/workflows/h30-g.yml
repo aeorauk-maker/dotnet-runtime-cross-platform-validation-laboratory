@@ -1,0 +1,65 @@
+name: h30-g signalr parser-length and long-poll limit canary
+
+on:
+  push:
+    paths:
+      - 'poc/h30g/**'
+      - '.github/workflows/h30-g.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: H30-G - shipped SignalR server parser/length bounds, both trains (inert, loopback only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+
+      - name: toolchain receipt
+        run: |
+          set -euo pipefail
+          dotnet --version
+          echo '--- SDKs'; dotnet --list-sdks
+          echo '--- runtimes'; dotnet --list-runtimes | grep -E 'Microsoft\.(NETCore|AspNetCore)\.App (10|11)\.' || true
+          uname -srm
+
+      - name: build both trains
+        run: |
+          set -euo pipefail
+          cd poc/h30g
+          for tfm in net11.0 net10.0; do
+            echo "##### BUILD $tfm"
+            dotnet build -c Release -f "$tfm" -v q 2>&1 | tail -8
+          done
+
+      - name: run both trains
+        run: |
+          set -euo pipefail
+          cd poc/h30g
+          for tfm in net11.0 net10.0; do
+            echo "##### TRAIN $tfm"
+            ./bin/Release/"$tfm"/G-probe 2>&1 | tee run-"$tfm".log
+          done
+
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo '### H30-G SignalR shipped-server parser/length canary'
+            echo '```'
+            for f in poc/h30g/run-*.log; do
+              echo "--- $f"; cat "$f" 2>/dev/null || true
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
