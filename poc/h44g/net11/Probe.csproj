@@ -14,6 +14,7 @@
   <!-- First-party component under test: in-box System.Formats.Cbor shipped with .NET 11.0.1. -->
   <ItemGroup>
     <Compile Include="../Program.cs" />
+    <PackageReference Include="System.Formats.Cbor" Version="11.0.1" />
   </ItemGroup>
 
 </Project>

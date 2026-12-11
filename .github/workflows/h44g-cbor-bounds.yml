@@ -33,7 +33,7 @@ jobs:
       - name: probe (10.0.405)
         shell: bash
         run: |
-          set +e
+          set -e
           dotnet --version
           dotnet --list-runtimes
           uname -srm
@@ -41,6 +41,7 @@ jobs:
           cp global10.json global.json
           dotnet build net10/Probe.csproj -c Release -v q
           echo "BUILD_EXIT=$?"
+          set +e
           run_arm() {
             local name="$1"; shift
             echo "===== ARM ${name} (10.0.405)"
@@ -75,7 +76,7 @@ jobs:
       - name: probe (11.0.101)
         shell: bash
         run: |
-          set +e
+          set -e
           dotnet --version
           dotnet --list-runtimes
           uname -srm
@@ -83,6 +84,7 @@ jobs:
           cp global11.json global.json
           dotnet build net11/Probe.csproj -c Release -v q
           echo "BUILD_EXIT=$?"
+          set +e
           run_arm() {
             local name="$1"; shift
             echo "===== ARM ${name} (11.0.101)"
