@@ -1,0 +1,52 @@
+name: H41 G1 telemetry read/send key separation (inert)
+
+# Inert, sanitized probe on the OFFICIAL shipped Aspire Dashboard 17.0.1 binary.
+# Loopback only. Every token/key is a literal marker string. No secrets, no external targets,
+# no customer data, no report narrative, no MSRC contact.
+
+on:
+  push:
+    branches: [h41-g1-*]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keysep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch shipped Aspire Dashboard 17.0.1 (official NuGet flat container)
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/h41g1"
+          mkdir -p "$W/dash"
+          url="https://api.nuget.org/v3-flatcontainer/aspire.dashboard.sdk.linux-x64/17.0.1/aspire.dashboard.sdk.linux-x64.17.0.1.nupkg"
+          curl -sSL --retry 3 --retry-delay 2 -o "$W/dash.nupkg" "$url"
+          sha256sum "$W/dash.nupkg"
+          unzip -q -o "$W/dash.nupkg" -d "$W/dash"
+          chmod +x "$W/dash/tools/Aspire.Dashboard"
+          ls -l "$W/dash/tools/Aspire.Dashboard"
+          grep -o '<version>[^<]*' "$W/dash/Aspire.Dashboard.Sdk.linux-x64.nuspec" | head -1 || true
+
+      - name: Record environment
+        run: |
+          uname -a
+          head -3 /etc/os-release
+          curl --version | head -1
+          python3 --version
+
+      - name: Run inert arms
+        run: |
+          set -o pipefail
+          bash h41g1/run.sh 2>&1 | tee "$RUNNER_TEMP/h41g1/arms.log"
+          echo "H41G_LOG_SHA=$(sha256sum "$RUNNER_TEMP/h41g1/arms.log" | cut -d' ' -f1)"
+
+      - name: Kill leftover dashboard processes
+        if: always()
+        run: |
+          pkill -f 'tools/Aspire.Dashboard' 2>/dev/null || true
+          ps -ef | grep -i 'Aspire.Dashboard' | grep -v grep || echo "NO_DASHBOARD_PROCESS"
