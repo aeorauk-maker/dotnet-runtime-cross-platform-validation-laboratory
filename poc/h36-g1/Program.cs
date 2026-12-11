@@ -67,7 +67,7 @@ internal static class Program
     // ---------- library arms (the parser itself, no HTTP) ----------
 
     private static int ParseEntityTag(string v) => EntityTagHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
-    private static int ParseCacheControl(string v) => CacheControlHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
+    private static int ParseNameValue(string v) => NameValueHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
     private static int ParseMediaType(string v) => MediaTypeHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
     private static int ParseStringWithQuality(string v) => StringWithQualityHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
     private static int ParseCookie(string v) => CookieHeaderValue.TryParseList(new[] { v }, out var r) ? r.Count : -1;
@@ -100,15 +100,11 @@ internal static class Program
         LibraryArm("L-ETAG-15K", QuotePathology(15000), ParseEntityTag);
         LibraryArm("L-ETAG-30K", QuotePathology(30000), ParseEntityTag);
 
-        // Cache-Control list: the 11.0.1 recovery contract says a failing element parser must report
-        // the characters it consumed. GetCacheControlLength returns 0 after parsing the whole value
-        // when one directive fails validation, so the recovery loop advances one character and re-parses.
-        LibraryArm("L-CC-BENIGN", "no-store, max-age=0", ParseCacheControl);
-        LibraryArm("L-CC-2K", Sized("no-store=a,", 2000), ParseCacheControl);
-        LibraryArm("L-CC-4K", Sized("no-store=a,", 4000), ParseCacheControl);
-        LibraryArm("L-CC-8K", Sized("no-store=a,", 8000), ParseCacheControl);
-        LibraryArm("L-CC-16K", Sized("no-store=a,", 16000), ParseCacheControl);
-        LibraryArm("L-CC2-16K", Sized("max-age=abc,", 16000), ParseCacheControl);
+        // NameValueHeaderValue exposes a public list entry point; its element parser always returns a
+        // non-zero consumed length once it has read a name, so the recovery loop cannot re-scan here.
+        LibraryArm("L-NAMEVAL-BENIGN", "a=b", ParseNameValue);
+        LibraryArm("L-NAMEVAL-30K-A", new string('a', 29990) + "=b", ParseNameValue);
+        LibraryArm("L-NAMEVAL-30K-B", "a=" + QuotePathology(29990), ParseNameValue);
 
         // Siblings: media type / string-with-quality / cookie list parsers.
         LibraryArm("L-MEDIA-BENIGN", "application/json", ParseMediaType);
@@ -149,6 +145,7 @@ internal static class Program
         app.MapGet("/neg", () => "neg-ok").Accepts<Dictionary<string, string>>("application/json");
         app.MapGet("/ae", () => Results.Text(new string('a', 4096), "text/plain"));
         app.MapGet("/al", () => "al-ok");
+        app.MapGet("/cookie", (HttpContext ctx) => ctx.Request.GetTypedHeaders().Cookie.Count.ToString());
 
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
@@ -176,6 +173,10 @@ internal static class Program
             // Request localization: Accept-Language -> StringWithQuality list parser.
             new("H-AL-BENIGN", "/al", "Accept-Language", "en-US"),
             new("H-AL-30K-A", "/al", "Accept-Language", new string('a', 29980) + ";q=zz"),
+            // Typed-headers accessor: Request.Headers.Cookie.GetList<CookieHeaderValue>() -> cookie list parser.
+            new("H-COOKIE-BENIGN", "/cookie", "Cookie", "a=b"),
+            new("H-COOKIE-15K", "/cookie", "Cookie", Sized("a=b; ", 15000)),
+            new("H-COOKIE-30K", "/cookie", "Cookie", Sized("a=b; ", 30000)),
         };
 
         var warmed = new HashSet<string>();

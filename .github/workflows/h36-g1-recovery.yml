@@ -77,7 +77,8 @@ jobs:
               print(name, '|', info.get('rt'), '| arms:', len(arms))
               for aid in ('H-PD-BENIGN','H-PD-30K-A','H-PD-30K-B','H-NEG-BENIGN','H-NEG-30K-A',
                           'H-SF-BENIGN','H-SF-7K','H-SF-15K','H-SF-30K',
-                          'H-AE-BENIGN','H-AE-30K-A','H-AL-BENIGN','H-AL-30K-A'):
+                          'H-AE-BENIGN','H-AE-30K-A','H-AL-BENIGN','H-AL-30K-A',
+                          'H-COOKIE-BENIGN','H-COOKIE-15K','H-COOKIE-30K'):
                   st = arms[aid]['status']
                   assert st in ('200','304','500'), (name, aid, 'unexpected status', st)
               for aid, d in arms.items():
