@@ -77,7 +77,8 @@ internal static class Program
         // ClassWithMembersAndTypes: object id 1, one string member "Tag"
         ms.WriteByte(0x05); I32(1); LP(typeof(Canary).FullName!); I32(1); LP("Tag"); I32(2);
         ms.WriteByte(0x01); // BinaryType.String
-        LP("NRBF-OK");      // member value
+        // String member values are BinaryObjectString records (record type 6), not inline strings.
+        ms.WriteByte(0x06); I32(3); LP("NRBF-OK");
         ms.WriteByte(0x0B); // MessageEnd
         return ms.ToArray();
     }
