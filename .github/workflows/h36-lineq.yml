@@ -1,0 +1,95 @@
+name: h36 line-limit train differential
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Record toolchain
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Build both tag-source harnesses
+        run: |
+          set -e
+          dotnet build poc/h36-lineq/v10 -c Release -v q --nologo
+          dotnet build poc/h36-lineq/v11 -c Release -v q --nologo
+
+      - name: Measure (benign, over-limit, benign) on each train source
+        run: |
+          set -e
+          : > h36-v10.txt
+          : > h36-v11.txt
+          for n in 0 1048576 8388608 0; do
+            dotnet run --project poc/h36-lineq/v10 -c Release --no-build -- "$n" | tee -a h36-v10.txt
+          done
+          for n in 0 1048576 8388608 0; do
+            dotnet run --project poc/h36-lineq/v11 -c Release --no-build -- "$n" | tee -a h36-v11.txt
+          done
+
+      - name: Assert the measured differential
+        run: |
+          set -e
+          python3 - <<'PY'
+          import re, sys
+
+          def rows(path):
+              out = {}
+              for line in open(path):
+                  line = line.strip()
+                  if not line:
+                      continue
+                  kv = dict(p.split('=', 1) for p in line.split(' ') if '=' in p)
+                  out.setdefault(int(kv['input_bytes']), []).append(kv)
+              return out
+
+          v10 = rows('h36-v10.txt')
+          v11 = rows('h36-v11.txt')
+
+          # Benign control on both trains: short line is accepted with its exact length.
+          for train, r in (('10.0.16', v10), ('11.0.1', v11)):
+              assert r[0][0]['outcome'] == 'ok', (train, r[0])
+              assert int(r[0][0]['line_len']) == 6, (train, r[0])
+
+          # v10.0.16: over-limit line is accepted whole (limit not enforced cumulatively).
+          a = v10[1048576][0]
+          assert a['outcome'] == 'ok', a
+          assert int(a['line_len']) == 6 + 1048576, a
+
+          b = v10[8388608][0]
+          assert b['outcome'] == 'ok', b
+          assert int(b['line_len']) == 6 + 8388608, b
+
+          # v11.0.1: same input is rejected at the documented 16,384-byte line limit.
+          for n in (1048576, 8388608):
+              c = v11[n][0]
+              assert 'InvalidDataException' in c['outcome'], c
+              assert 'Line length limit 16384 exceeded.' in c['outcome'], c
+              assert int(c['alloc_bytes']) < 1000000, c
+
+          print('PASS: v10.0.16 accepts 8 MiB header-shaped line; v11.0.1 throws at 16,384 bytes')
+          PY
+
+      - name: Summarize
+        run: |
+          {
+            echo '### H36 line-limit train differential (inert)'
+            echo '```'
+            cat h36-v10.txt
+            echo '---'
+            cat h36-v11.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
