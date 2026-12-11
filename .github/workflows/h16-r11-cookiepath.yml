@@ -1,0 +1,57 @@
+name: H16 r11 inert cookie PathBase escaping (two shipped trains)
+# INERT probe. Loopback Kestrel + library calls only; every remote endpoint is https://issuer.invalid and
+# redirects are not followed, so there is no egress. No file IO beyond the build, no secrets, no customer
+# data, no report narrative.
+on:
+  push:
+    branches: [ "hunter-h16-r11-cookiepath-20261211T1917Z" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe cookie PathBase escaping ${{ matrix.train }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: '10.0.405'
+            expect: '10.0.16'
+            proj: 'probe10/probe10.csproj'
+            train: 'net10.0 / 10.0.16'
+          - sdk: '11.0.101'
+            expect: '11.0.1'
+            proj: 'probe11/probe11.csproj'
+            train: 'net11.0 / 11.0.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: poc/h16-r11
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner and commit
+        run: |
+          uname -a
+          git rev-parse HEAD
+          echo "ImageOS=$ImageOS ImageVersion=$ImageVersion"
+      - name: Setup dotnet from matrix
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '${{ matrix.sdk }}'
+      - name: Pin SDK with global.json and assert it won
+        run: |
+          printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' '${{ matrix.sdk }}' > global.json
+          dotnet --list-sdks
+          dotnet --version
+          test "$(dotnet --version)" = '${{ matrix.sdk }}' || { echo "SDK_PIN_MISMATCH"; exit 1; }
+          echo "SDK_CHECK=${{ matrix.sdk }}"
+      - name: Assert shipped train runtime
+        run: |
+          dotnet --list-runtimes
+          dotnet --list-runtimes | grep -F 'Microsoft.AspNetCore.App ${{ matrix.expect }}' || { echo "MISSING_ASPNETCORE_${{ matrix.expect }}"; exit 1; }
+          echo "RUNTIME_CHECK=${{ matrix.expect }}"
+      - name: Run inert cookie PathBase probe
+        run: dotnet run --project '${{ matrix.proj }}' -c Release
