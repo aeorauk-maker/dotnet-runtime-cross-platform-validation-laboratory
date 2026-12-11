@@ -25,7 +25,7 @@ jobs:
           done
           echo "--- 10 dir ---"; "$RUNNER_TEMP/d10/dotnet" --list-runtimes
           echo "--- 11 dir ---"; "$RUNNER_TEMP/d11/dotnet" --list-runtimes
-      - name: Build and run inert DataProtection XML-Encryption matrix
+      - name: Build and run inert DataProtection XML-Encryption matrix v2
         shell: bash
         run: |
           set -uo pipefail
@@ -45,8 +45,10 @@ jobs:
           </Project>
           PROJEOF
           cat > Program.cs <<'CSEOF'
+          using System.Diagnostics;
           using System.Net;
           using System.Net.Sockets;
+          using System.Reflection;
           using System.Runtime.InteropServices;
           using System.Security.Cryptography;
           using System.Security.Cryptography.X509Certificates;
@@ -58,13 +60,38 @@ jobs:
 
           const string NS_ENC = "http://www.w3.org/2001/04/xmlenc#";
           const string NS_DSIG = "http://www.w3.org/2000/09/xmldsig#";
+          const string NS_XSL = "http://www.w3.org/1999/XSL/Transform";
           const string XSLT_URL = "http://www.w3.org/TR/1999/REC-xslt-19991116";
           const string BASE64_URL = "http://www.w3.org/2000/09/xmldsig#base64";
+          const string SWITCH = "System.Security.Cryptography.Xml.AllowDangerousEncryptedXmlTransforms";
           var enc = XNamespace.Get(NS_ENC);
           var dsig = XNamespace.Get(NS_DSIG);
+          var xsl = XNamespace.Get(NS_XSL);
 
           void Log(string s) => Console.WriteLine("H26G|" + s);
           string Clean(string s) => s.Replace('\n', ' ').Replace('\r', ' ');
+
+          if (args.Length == 3 && args[0] == "--child-xslt")
+          {
+              using var childCert = X509CertificateLoader.LoadPkcs12(File.ReadAllBytes(args[1]), "h26g");
+              AppContext.SetSwitch(SWITCH, true);
+              var childSc = new ServiceCollection();
+              childSc.AddDataProtection().ProtectKeysWithCertificate(childCert);
+              var childSp = childSc.BuildServiceProvider();
+              var childDec = new EncryptedXmlDecryptor(childSp);
+              var childEd = XDocument.Load(args[2]).Root!;
+              Log($"CHILD_SWITCHON|BEGIN|switch={(AppContext.TryGetSwitch(SWITCH, out var sv) ? sv.ToString() : "unset")}");
+              try
+              {
+                  var output = childDec.Decrypt(childEd);
+                  Log($"CHILD_SWITCHON|SURVIVED|len={output.ToString().Length}");
+              }
+              catch (Exception e)
+              {
+                  Log($"CHILD_SWITCHON|EXC|{e.GetType().Name}:{Clean(e.Message)}");
+              }
+              return;
+          }
 
           var root = Path.Combine(Path.GetTempPath(), "h26g-" + Guid.NewGuid().ToString("N"));
           Directory.CreateDirectory(root);
@@ -77,6 +104,7 @@ jobs:
           Log($"DP_ASM|{typeof(IDataProtectionProvider).Assembly.FullName}");
           Log($"DPX_ASM|{typeof(EncryptedXmlDecryptor).Assembly.FullName}");
           Log($"CRYPTOXML_ASM|{typeof(System.Security.Cryptography.Xml.EncryptedXml).Assembly.FullName}");
+          Log($"SWITCH_DEFAULT|{(AppContext.TryGetSwitch(SWITCH, out var dv) ? dv.ToString() : "unset")}");
 
           using var rsa = RSA.Create(2048);
           var certReq = new CertificateRequest("CN=h26g-keyenc", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -110,6 +138,23 @@ jobs:
           var keyDoc = XDocument.Load(keyPFile);
           var edOriginal = keyDoc.Descendants(enc + "EncryptedData").First();
           XElement CloneEd() => new XElement(edOriginal);
+          XElement RecursiveSheet() => new XElement(xsl + "stylesheet", new XAttribute("version", "1.0"),
+              new XElement(xsl + "template", new XAttribute("match", "/"),
+                  new XElement(xsl + "call-template", new XAttribute("name", "h26gloop"))),
+              new XElement(xsl + "template", new XAttribute("name", "h26gloop"),
+                  new XElement(xsl + "call-template", new XAttribute("name", "h26gloop")),
+                  new XElement(xsl + "text", "x")));
+
+          XElement WithCipherRef(string uri, string transform, XElement? transformChild = null)
+          {
+              var ed = CloneEd();
+              var cd = ed.Element(enc + "CipherData")!;
+              var t = new XElement(dsig + "Transform", new XAttribute("Algorithm", transform));
+              if (transformChild != null) t.Add(transformChild);
+              cd.ReplaceAll(new XElement(enc + "CipherReference", new XAttribute("URI", uri),
+                  new XElement(enc + "Transforms", t)));
+              return ed;
+          }
 
           try
           {
@@ -127,27 +172,6 @@ jobs:
               {
                   Log($"DIRECT_BENIGN|EXC|{e.GetType().Name}:{Clean(e.Message)}");
               }
-
-              XElement WithCipherRef(string uri, string transform)
-              {
-                  var ed = CloneEd();
-                  var cd = ed.Element(enc + "CipherData")!;
-                  cd.ReplaceAll(new XElement(enc + "CipherReference", new XAttribute("URI", uri),
-                      new XElement(dsig + "Transforms",
-                          new XElement(dsig + "Transform", new XAttribute("Algorithm", transform)))));
-                  return ed;
-              }
-
-              try
-              {
-                  var plain = dec.Decrypt(WithCipherRef("", XSLT_URL));
-                  Log($"XSLT|OK|len={plain.ToString().Length}");
-              }
-              catch (Exception e)
-              {
-                  Log($"XSLT|EXC|{e.GetType().Name}:{Clean(e.Message)}");
-              }
-              Log("XSLT|PROCESS_ALIVE|true");
 
               var listener = new TcpListener(IPAddress.Loopback, 0);
               listener.Start();
@@ -175,6 +199,44 @@ jobs:
               {
                   Log($"BASE64|EXC|{e.GetType().Name}:{Clean(e.Message)}");
               }
+
+              var edXslt = WithCipherRef("", XSLT_URL, RecursiveSheet());
+              try
+              {
+                  var plain = dec.Decrypt(new XElement(edXslt));
+                  Log($"XSLT_DEFAULT|OK|len={plain.ToString().Length}");
+              }
+              catch (Exception e)
+              {
+                  Log($"XSLT_DEFAULT|EXC|{e.GetType().Name}:{Clean(e.Message)}");
+              }
+              Log("XSLT_DEFAULT|PROCESS_ALIVE|true");
+
+              var edPath = Path.Combine(root, "xslt-ed.xml");
+              File.WriteAllText(edPath, edXslt.ToString());
+              var pfxPath = Path.Combine(root, "cert.pfx");
+              File.WriteAllBytes(pfxPath, cert.Export(X509ContentType.Pfx, "h26g"));
+              var asm = Assembly.GetEntryAssembly()!.Location;
+              var psi = new ProcessStartInfo(Environment.ProcessPath!)
+              {
+                  RedirectStandardOutput = true,
+                  RedirectStandardError = true,
+                  UseShellExecute = false,
+              };
+              psi.ArgumentList.Add(asm);
+              psi.ArgumentList.Add("--child-xslt");
+              psi.ArgumentList.Add(pfxPath);
+              psi.ArgumentList.Add(edPath);
+              using var child = Process.Start(psi)!;
+              var childOut = child.StandardOutput.ReadToEnd();
+              var childErr = child.StandardError.ReadToEnd();
+              child.WaitForExit();
+              foreach (var line in childOut.Split('\n'))
+              {
+                  if (line.Contains("H26G|")) Log("CHILD_STDOUT|" + line.Substring(line.IndexOf("H26G|") + 5).TrimEnd());
+              }
+              Log($"CHILD|EXITCODE|{child.ExitCode}");
+              Log($"CHILD|STDERR_TAIL|{Clean(childErr.Substring(Math.Max(0, childErr.Length - 200)))}");
           }
           catch (Exception e)
           {
