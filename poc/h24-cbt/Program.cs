@@ -55,8 +55,9 @@ WebApplication Build(string label, string level, Action<HttpSysOptions> configur
     app.Run(async context =>
     {
         var tls = context.Features.Get<ITlsConnectionFeature>();
+        ReadOnlyMemory<byte> token = default;
         var hasCbt = tls is not null
-            && tls.TryGetChannelBindingBytes(ChannelBindingKind.Endpoint, out var token);
+            && tls.TryGetChannelBindingBytes(ChannelBindingKind.Endpoint, out token);
         var length = hasCbt ? token.Length : 0;
         var head = hasCbt ? Convert.ToHexString(token.Span[..Math.Min(32, token.Length)]) : "-";
         context.Response.ContentType = "text/plain";
