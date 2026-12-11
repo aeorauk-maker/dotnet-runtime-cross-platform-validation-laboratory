@@ -98,7 +98,7 @@ jobs:
                   sys.stderr.write("FEED %s %s\n" % (self.command, self.path))
           http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), H).serve_forever()
           PY
-          (python3 server.py v3 "$FEED_PORT" > feed.log 2>&1 &)
+          (python3 server.py "$WORK" "$FEED_PORT" > feed.log 2>&1 &)
           sleep 1
           curl -s -o /dev/null -w 'index_http=%{http_code}\n' "http://127.0.0.1:${FEED_PORT}/v3/index.json"
           curl -s "http://127.0.0.1:${FEED_PORT}/v3/repo-sign.json"; echo
