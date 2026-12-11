@@ -45,7 +45,8 @@ stop_server() {
 }
 
 start_server() { # <tag> <api-authmode> <api-key> <otlp-key> <browser-token> <data-dir>
-  local tag="$1" apimode="$2" apikey="$3" otlpkey="$4" btok="$5" data="$6" logfile="$WORK/server-$tag.log"
+  local tag="$1" apimode="$2" apikey="$3" otlpkey="$4" btok="$5" data="$6"
+  local logfile="$WORK/server-$tag.log"
   stop_server
   rm -rf "$data"; mkdir -p "$data"
   local extra=()
