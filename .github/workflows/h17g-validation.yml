@@ -76,6 +76,22 @@ jobs:
           echo '--- matrix'; grep -E '^RESULT\|' run-aot.log || true
           echo '--- AOT warnings (validation only)'; grep -iE 'warning IL[0-9]+.*Validat' build-aot.log | head -20 || true
 
+      - name: F# consumer arm (non-C# compilation: no C# source generator can run)
+        continue-on-error: true
+        run: |
+          cd poc/h17g-fsharp
+          if ! dotnet publish -c Release -f ${{ matrix.tfm }} -o out-fs > build-fs.log 2>&1; then
+            echo 'FSHARP_BUILD_FAILED'
+            grep -iE 'error FS|error [A-Z]+[0-9]+' build-fs.log | head -20
+            tail -30 build-fs.log
+            exit 0
+          fi
+          if ! ./out-fs/h17g-fsharp > run-fs.log 2>&1; then
+            echo 'FSHARP_RUN_FAILED'; tail -40 run-fs.log; exit 0
+          fi
+          echo '--- receipts'; grep -E 'MODE=|FRAMEWORK=' run-fs.log || true
+          echo '--- F# matrix'; grep -E '^RESULT\|' run-fs.log || true
+
       - name: side-by-side diff (jit vs trim vs aot)
         if: always()
         run: |

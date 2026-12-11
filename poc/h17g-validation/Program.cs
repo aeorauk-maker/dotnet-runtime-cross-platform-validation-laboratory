@@ -14,6 +14,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Validation;
 
+#pragma warning disable ASP0029 // Microsoft.Extensions.Validation is evaluation-only on 10.0.16; stable on 11.0.1
+
 var port = 5199;
 var baseUrl = $"http://127.0.0.1:{port}";
 
@@ -50,6 +52,7 @@ app.MapPost("/async", (AsyncDto d) => "HANDLER_RAN:async");
 
 await app.StartAsync();
 
+#if NET11_0_OR_GREATER
 var opts = app.Services.GetRequiredService<IOptions<ValidationOptions>>().Value;
 Console.WriteLine($"RESOLVERS={opts.Resolvers.Count}");
 foreach (var r in opts.Resolvers)
@@ -68,15 +71,7 @@ else
 {
     Console.WriteLine("RESULT|manual-widget|found=NO|errors=-");
 }
-var probeParam = typeof(Probe).GetMethod(nameof(Probe.ProbeMethod))!.GetParameters()[0];
-if (opts.TryGetValidatableParameterInfo(probeParam, out _))
-{
-    Console.WriteLine("RESULT|manual-param|found=YES");
-}
-else
-{
-    Console.WriteLine("RESULT|manual-param|found=NO");
-}
+#endif
 
 using var http = new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(20) };
 
@@ -200,17 +195,14 @@ public sealed class Clock : IClock
     public DateTime Now => DateTime.UtcNow;
 }
 
+#if NET11_0_OR_GREATER
 [ValidatableType]
 public sealed class Widget
 {
     [Required]
     public string? Name { get; set; }
 }
-
-public static class Probe
-{
-    public static void ProbeMethod([Required] string? value) { }
-}
+#endif
 
 [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Property | AttributeTargets.Field, AllowMultiple = false)]
 public sealed class EvenNumberAttribute : ValidationAttribute
@@ -243,7 +235,6 @@ public sealed class NonEmptyAsyncAttribute : AsyncValidationAttribute
 [JsonSerializable(typeof(List<Item>))]
 [JsonSerializable(typeof(IvoDto))]
 [JsonSerializable(typeof(SkipDto))]
-[JsonSerializable(typeof(Widget))]
 #if NET11_0_OR_GREATER
 [JsonSerializable(typeof(AsyncDto))]
 #endif
