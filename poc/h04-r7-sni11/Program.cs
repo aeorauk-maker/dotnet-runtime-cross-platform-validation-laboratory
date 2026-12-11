@@ -72,20 +72,16 @@ internal static class Program
             {
                 using TcpClient client = await listener.AcceptTcpClientAsync();
                 using SslStream ssl = new(client.GetStream(), leaveInnerStreamOpen: false);
-                SslServerAuthenticationOptions options = new()
+                ServerOptionsSelectionCallback optionsCallback = (stream, hello, state, ct) =>
                 {
-                    EnabledSslProtocols = SslProtocols.Tls12,
-                    ServerOptionsSelectionCallback = (s, hello, state, ct) =>
-                    {
-                        invoked = true;
-                        seen = hello.ServerName;
-                        // Inert canary: stop the handshake the moment the app callback is reached.
-                        throw new AuthenticationException("H04R7_CANARY");
-                    },
+                    invoked = true;
+                    seen = hello.ServerName;
+                    // Inert canary: stop the handshake the moment the app callback is reached.
+                    throw new AuthenticationException("H04R7_CANARY");
                 };
                 try
                 {
-                    await ssl.AuthenticateAsServerAsync(options, CancellationToken.None);
+                    await ssl.AuthenticateAsServerAsync(optionsCallback, state: null, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
