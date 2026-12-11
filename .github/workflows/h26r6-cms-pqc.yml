@@ -151,11 +151,31 @@ jobs:
               var algParts = Kids(der, sigAlg.Content, sigAlg.Length);
               var oid = algParts[0];
               string sourceOid = DecodeOid(der, oid.Content, oid.Length);
-              byte[] target = OidDer(targetOid);
-              if (target.Length != oid.Length) throw new InvalidOperationException($"oid der length {oid.Length} vs {target.Length}");
+              byte[] targetTlv = OidDer(targetOid);
+              byte[] targetContent = targetTlv[2..];
+              if (targetContent.Length != oid.Length) throw new InvalidOperationException($"oid content length {oid.Length} vs {targetContent.Length}");
               byte[] patched = (byte[])der.Clone();
-              target.CopyTo(patched, oid.Content);
+              targetContent.CopyTo(patched, oid.Content);
               return (patched, oid.Content, sourceOid);
+          }
+
+          static byte[] FlipSignature(byte[] der)
+          {
+              var outer = Kids(der, 0, der.Length);
+              var ci = Kids(der, outer[0].Content, outer[0].Length);
+              var explicit0 = ci[1];
+              var sdSeq = Kids(der, explicit0.Content, explicit0.Length)[0];
+              var sd = Kids(der, sdSeq.Content, sdSeq.Length);
+              var signerSet = sd[^1];
+              var signers = Kids(der, signerSet.Content, signerSet.Length);
+              var si = signers[0];
+              var parts = Kids(der, si.Content, si.Length);
+              int sigAlgIdx = parts[3].Tag == 0xA0 ? 4 : 3;
+              var sig = parts[sigAlgIdx + 1];
+              if (sig.Tag != 0x04) throw new InvalidOperationException("signature tag " + sig.Tag);
+              byte[] flipped = (byte[])der.Clone();
+              flipped[sig.Content + sig.Length - 1] ^= 0x55;
+              return flipped;
           }
 
           static (bool Ok, string Err) Verify(byte[] der, X509Certificate2 cert)
@@ -193,6 +213,8 @@ jobs:
               using X509Certificate2 otherCert = CertForML(other, "H26R6-OTHER-" + label, out _);
               var (okC, errC) = Verify(der, otherCert);
               Console.WriteLine($"H26R6|{label}|CTRL_WRONG_CERT|accepted={okC}|err={errC}");
+              var (okS, errS) = Verify(FlipSignature(der), cert);
+              Console.WriteLine($"H26R6|{label}|CTRL_BAD_SIG|accepted={okS}|err={errS}");
               var (p, off, source) = PatchSignerInfoOid(der, targetOid);
               var (okP, errP) = Verify(p, cert);
               Console.WriteLine($"H26R6|{label}|TAMPER_OID|source={source}|target={targetOid}|patch_offset={off}|claimed={Claimed(p)}|key={alg.Name}|certkey={keyAlg}|accepted={okP}|err={errP}");
@@ -210,6 +232,8 @@ jobs:
               string keyAlg = cert.GetSlhDsaPublicKey()!.Algorithm.Name;
               var (okB, errB) = Verify(der, cert);
               Console.WriteLine($"H26R6|{label}|BENIGN|key={alg.Name}|emitted={emitted}|certkey={keyAlg}|certmode={certmode}|encoded_len={der.Length}|accepted={okB}|err={errB}");
+              var (okS, errS) = Verify(FlipSignature(der), cert);
+              Console.WriteLine($"H26R6|{label}|CTRL_BAD_SIG|accepted={okS}|err={errS}");
               var (p, off, source) = PatchSignerInfoOid(der, targetOid);
               var (okP, errP) = Verify(p, cert);
               Console.WriteLine($"H26R6|{label}|TAMPER_OID|source={source}|target={targetOid}|patch_offset={off}|claimed={Claimed(p)}|key={alg.Name}|certkey={keyAlg}|accepted={okP}|err={errP}");
