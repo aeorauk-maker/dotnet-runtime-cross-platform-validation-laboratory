@@ -1,0 +1,92 @@
+name: H32 G antiforgery consumer differential (inert)
+
+# Owner-authorized public runner. Inert: loopback only, no network egress, no secrets,
+# fixed canary strings. Tests the shipped 10.0.16 and 11.0.1 antiforgery consumer paths.
+on:
+  push:
+    branches: ['hunter-h32g-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install exact supported SDKs (LTS 10.0.405 / STS 11.0.101)
+        run: |
+          set -e
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 10.0.405 --install-dir "$HOME/sdk10" --no-path
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/sdk11" --no-path
+          echo "--- sdk10 ---"; "$HOME/sdk10/dotnet" --version; "$HOME/sdk10/dotnet" --list-runtimes | grep -E 'NETCore.App|AspNetCore.App' | head -6
+          echo "--- sdk11 ---"; "$HOME/sdk11/dotnet" --version; "$HOME/sdk11/dotnet" --list-runtimes | grep -E 'NETCore.App|AspNetCore.App' | head -6
+
+      - name: Build one source for both trains
+        run: |
+          set -e
+          "$HOME/sdk10/dotnet" build h32g -c Release -f net10.0 -v q --nologo
+          "$HOME/sdk11/dotnet" build h32g -c Release -f net11.0 -v q --nologo
+
+      - name: Run the consumer matrix on both trains (UA=1 documented UseAntiforgery, UA=0 auto-CSRF only)
+        run: |
+          set -u
+          run_matrix() {
+            local NAME=$1 DOTNET=$2 DLL=$3 UA=$4 PORT=5301 JAR=/tmp/jar-$NAME-$UA
+            echo "===== TRAIN=$NAME UA=$UA ====="
+            rm -f "$JAR"
+            ASPNETCORE_URLS="http://127.0.0.1:$PORT" ASPNETCORE_ENVIRONMENT=Production UA="$UA" \
+              "$DOTNET" "$DLL" > /tmp/app-$NAME-$UA.log 2>&1 &
+            local PID=$!
+            local UP=no
+            for i in $(seq 1 80); do
+              if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then UP=yes; break; fi
+              sleep 0.5
+            done
+            echo "startup=$UP pid=$PID"
+            local TOK=""
+            TOK=$(curl -s -c "$JAR" "http://127.0.0.1:$PORT/token" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+            echo "token_len=${#TOK}"
+
+            probe() {
+              local CASE=$1 P=$2 SFS=$3 ORIGIN=$4 TOKARG=$5
+              local CODE CAN
+              CODE=$(curl -s -o /tmp/body -D /tmp/hdr -w '%{http_code}' \
+                -b "$JAR" -c "$JAR" \
+                -H 'Content-Type: application/x-www-form-urlencoded' \
+                -H "Sec-Fetch-Site: $SFS" \
+                ${ORIGIN:+-H "Origin: $ORIGIN"} \
+                ${TOKARG:+-H "__RequestVerificationToken: $TOKARG"} \
+                -X POST --data '' "http://127.0.0.1:$PORT$P")
+              CAN=$(grep -i '^x-canary:' /tmp/hdr | tr -d '\r' | cut -d' ' -f2)
+              printf 'PROBE|%s|UA=%s|%s|sfs=%s|origin=%s|token=%s|status=%s|canary=%s\n' \
+                "$NAME" "$UA" "$CASE" "$SFS" "${ORIGIN:-none}" "$([ -n "$TOKARG" ] && echo yes || echo no)" "$CODE" "${CAN:-none}"
+            }
+
+            probe ctl-require          /ctl/require   same-origin "" ""
+            probe ctl-require-cross    /ctl/require   cross-site https://evil.example ""
+            probe ctl-require-token    /ctl/require   same-origin "" "$TOK"
+            probe ctl-classic          /ctl/classic   same-origin "" ""
+            probe ctl2-require         /ctl2/require  same-origin "" ""
+            probe page-require         /req           same-origin "" ""
+            probe page-require-cross   /req           cross-site https://evil.example ""
+            probe page-require-token   /req           same-origin "" "$TOK"
+            probe page-inherit         /inherit       same-origin "" ""
+            probe page-inherit-cross   /inherit       cross-site https://evil.example ""
+            probe page-inherit-token   /inherit       same-origin "" "$TOK"
+            probe page-handler         /handler       same-origin "" ""
+            probe page-handler-cross   /handler       cross-site https://evil.example ""
+            probe page-ignoreplain     /ignoreplain   same-origin "" ""
+
+            kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null
+            echo "--- app log tail $NAME UA=$UA ---"; tail -5 /tmp/app-$NAME-$UA.log
+          }
+
+          run_matrix "10.0.16" "$HOME/sdk10/dotnet" h32g/bin/Release/net10.0/h32g.dll 1
+          run_matrix "10.0.16" "$HOME/sdk10/dotnet" h32g/bin/Release/net10.0/h32g.dll 0
+          run_matrix "11.0.1"  "$HOME/sdk11/dotnet" h32g/bin/Release/net11.0/h32g.dll 1
+          run_matrix "11.0.1"  "$HOME/sdk11/dotnet" h32g/bin/Release/net11.0/h32g.dll 0
