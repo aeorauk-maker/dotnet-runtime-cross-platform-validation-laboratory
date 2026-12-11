@@ -1,0 +1,58 @@
+name: H07 G round NRBF materializer consumer proof (inert)
+
+on:
+  push:
+    branches:
+      - hunter-h07-g-20261211
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install supported .NET SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes | Select-String -Pattern "NETCore|AspNetCore|WindowsDesktop"
+
+      - name: Build inert probe
+        shell: pwsh
+        run: dotnet build -c Release poc/h07g-nrbf/G07Probe.csproj
+
+      - name: Run on both shipped trains
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $n10 = "poc/h07g-nrbf/bin/Release/net10.0-windows/G07Probe.dll"
+          $n11 = "poc/h07g-nrbf/bin/Release/net11.0-windows/G07Probe.dll"
+          & dotnet $n10 *>&1 | Tee-Object -FilePath $env:RUNNER_TEMP\net10.log
+          & dotnet $n11 *>&1 | Tee-Object -FilePath $env:RUNNER_TEMP\net11.log
+          Write-Host "##### NET10 ARM #####"
+          Get-Content $env:RUNNER_TEMP\net10.log | Select-String -Pattern "^(RUNTIME|RUNTIME_DIR|OS|ARCH|CANARY_PATH|NRBF_LEN|DECODE|MAT|CENSUS|CONSUMER|DEFINER|DOTNET_ROOT)="
+          Get-Content $env:RUNNER_TEMP\net10.log | Select-String -Pattern "^(DECODE|MAT|CENSUS|CONSUMER|DEFINER|DOTNET_ROOT)\|"
+          Write-Host "##### NET11 ARM #####"
+          Get-Content $env:RUNNER_TEMP\net11.log | Select-String -Pattern "^(RUNTIME|RUNTIME_DIR|OS|ARCH|CANARY_PATH|NRBF_LEN)="
+          Get-Content $env:RUNNER_TEMP\net11.log | Select-String -Pattern "^(DECODE|MAT|CENSUS|CONSUMER|DEFINER|DOTNET_ROOT)\|"
+          Write-Host "##### DIFF (excluding absolute paths) #####"
+          $a = Get-Content $env:RUNNER_TEMP\net10.log | Where-Object { $_ -notmatch "^(RUNTIME|RUNTIME_DIR)=|g07-canary-|CANARY_PATH=" }
+          $b = Get-Content $env:RUNNER_TEMP\net11.log | Where-Object { $_ -notmatch "^(RUNTIME|RUNTIME_DIR)=|g07-canary-|CANARY_PATH=" }
+          $d = Compare-Object -ReferenceObject $a -DifferenceObject $b -IncludeEqual:$false
+          if ($null -eq $d) { Write-Host "PAIR_DIFF=EMPTY" } else { $d | ForEach-Object { Write-Host ("DIFF|" + $_.SideIndicator + "|" + $_.InputObject) } }
+          exit 0
