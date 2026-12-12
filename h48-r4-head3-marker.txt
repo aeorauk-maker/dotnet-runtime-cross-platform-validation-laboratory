@@ -1,1 +1,2 @@
 H48 r4 inert head3 marker (default-branch lineage).
+third inert commit to trigger prtarget on default base (minimal probe)
