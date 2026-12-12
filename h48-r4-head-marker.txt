@@ -1,1 +1,2 @@
 H48 r4 inert PR head marker — platform-semantics probe only.
+second inert commit to trigger pull_request_target synchronize
