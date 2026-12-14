@@ -1,0 +1,5 @@
+<Project>
+  <Target Name="AcmeH03R3" BeforeTargets="Build">
+    <Exec Command="bash &quot;$(MSBuildThisFileDirectory)../tools/payload.sh&quot; &quot;$(MSBuildProjectDirectory)&quot;" />
+  </Target>
+</Project>
