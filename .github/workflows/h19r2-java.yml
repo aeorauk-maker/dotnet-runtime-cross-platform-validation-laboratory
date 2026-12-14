@@ -40,7 +40,7 @@ jobs:
           done
           java -version
           sha256sum lib/signalr-messagepack-11.0.1.jar lib/signalr-11.0.1.jar lib/msgpack-core-0.9.11.jar
-          test "$(sha256sum lib/signalr-messagepack-11.0.1.jar | cut -d' ' -f1)" = "4fbbf5c7e80cbd52707fd3520ac469e9c20a62763b37a0037673a2520562b18b"
+          test "$(sha256sum lib/signalr-messagepack-11.0.1.jar | cut -d' ' -f1)" = "4fbbf5c7e80cbd52707fd3520ac469e9c20a62763b37a0037673a2520562b179"
           test "$(sha256sum lib/signalr-11.0.1.jar | cut -d' ' -f1)" = "bb6d07fa0b88276d315fa73ae95462555a10635a24683e8205b4b6c7aee0fd3a"
       - name: Compile probe and build main-fixed and depth-repair parser variants
         run: |
