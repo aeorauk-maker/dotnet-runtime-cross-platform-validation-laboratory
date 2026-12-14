@@ -1,0 +1,57 @@
+name: H07 auth train-delta inert probe (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+
+      - name: Print SDK and runtime identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== SDK/RUNTIME 11 ====="
+          "$HOME/.dotnet11/dotnet" --list-sdks
+          "$HOME/.dotnet11/dotnet" --list-runtimes
+          echo "===== SDK/RUNTIME 10 ====="
+          "$HOME/.dotnet10/dotnet" --list-sdks
+          "$HOME/.dotnet10/dotnet" --list-runtimes
+          echo "===== HOST ====="
+          uname -a || true
+          id || true
+
+      - name: Run inert train-delta probes (11.0.1 and 10.0.16)
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          run_one() {
+            local sdkdir="$1" tfm="$2" project="$3" name="$4" label="$5"
+            echo "===== H07 RUN ${label} (${tfm}) ====="
+            cd "$GITHUB_WORKSPACE/$project"
+            "$sdkdir/dotnet" build -c Release --nologo -v:minimal -p:TargetFrameworks="$tfm"
+            "$sdkdir/dotnet" "bin/Release/$tfm/$name.dll"
+            echo "===== H07 DONE ${label} ====="
+          }
+          run_one "$HOME/.dotnet11" net11.0 poc/h07-auth-delta/cookie-store h07-cookie-store cookie-store-11.0.1
+          run_one "$HOME/.dotnet10" net10.0 poc/h07-auth-delta/cookie-store h07-cookie-store cookie-store-10.0.16
+          run_one "$HOME/.dotnet11" net11.0 poc/h07-auth-delta/composite h07-composite composite-11.0.1
+          run_one "$HOME/.dotnet10" net10.0 poc/h07-auth-delta/composite h07-composite composite-10.0.16
