@@ -1,0 +1,87 @@
+name: H19 R3 Java client JSON/Gson and 10.0.16 parity probe (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  java-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download served Java client 11.0.1 and 10.0.16 and dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p lib
+          base=https://repo1.maven.org/maven2
+          for u in \
+            com/microsoft/signalr/messagepack/signalr-messagepack/11.0.1/signalr-messagepack-11.0.1.jar \
+            com/microsoft/signalr/messagepack/signalr-messagepack/10.0.16/signalr-messagepack-10.0.16.jar \
+            com/microsoft/signalr/signalr/11.0.1/signalr-11.0.1.jar \
+            com/microsoft/signalr/signalr/10.0.16/signalr-10.0.16.jar \
+            org/msgpack/msgpack-core/0.9.11/msgpack-core-0.9.11.jar \
+            org/msgpack/jackson-dataformat-msgpack/0.9.11/jackson-dataformat-msgpack-0.9.11.jar \
+            com/fasterxml/jackson/core/jackson-databind/2.18.4/jackson-databind-2.18.4.jar \
+            com/fasterxml/jackson/core/jackson-core/2.18.4/jackson-core-2.18.4.jar \
+            com/fasterxml/jackson/core/jackson-annotations/2.18.4/jackson-annotations-2.18.4.jar \
+            io/reactivex/rxjava3/rxjava/3.0.11/rxjava-3.0.11.jar \
+            org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar \
+            com/google/code/gson/gson/2.8.9/gson-2.8.9.jar \
+            com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar \
+            com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar \
+            org/jetbrains/kotlin/kotlin-stdlib/1.8.21/kotlin-stdlib-1.8.21.jar \
+            org/slf4j/slf4j-api/1.7.25/slf4j-api-1.7.25.jar; do
+            curl -fsSL --retry 3 --max-time 60 "$base/$u" -o "lib/$(basename $u)"
+          done
+          java -version
+          sha256sum lib/signalr-messagepack-11.0.1.jar lib/signalr-messagepack-10.0.16.jar lib/signalr-11.0.1.jar lib/signalr-10.0.16.jar
+          test "$(sha256sum lib/signalr-messagepack-11.0.1.jar | cut -d' ' -f1)" = "4fbbf5c7e80cbd52707fd3520ac469e9c20a62763b37a0037673a2520562b179"
+          test "$(sha256sum lib/signalr-messagepack-10.0.16.jar | cut -d' ' -f1)" = "26341581b207a860058531f812e78793a4f48c214f9a01014709110deb76b44e"
+          test "$(sha256sum lib/signalr-11.0.1.jar | cut -d' ' -f1)" = "bb6d07fa0b88276d315fa73ae95462555a10635a24683e8205b4b6c7aee0fd3a"
+          test "$(sha256sum lib/signalr-10.0.16.jar | cut -d' ' -f1)" = "0cb39b8f5ca8f9d9750dd9d51ea2984f140f4a41a8b9e0b6fd095960bc1bfbfb"
+          mkdir -p lib11 lib10
+          cp lib/*.jar lib11/; cp lib/*.jar lib10/
+          rm lib11/signalr-messagepack-10.0.16.jar lib11/signalr-10.0.16.jar
+          rm lib10/signalr-messagepack-11.0.1.jar lib10/signalr-11.0.1.jar
+      - name: Compile probe
+        run: |
+          set -euo pipefail
+          javac -cp "lib11/*" -d classes h19r3/H19R3Probe.java
+      - name: Run 12 arms on 11.0.1 and 10.0.16
+        run: |
+          set -euo pipefail
+          : > results.txt
+          run_arm() {
+            local name="$1" cpdir="$2" mode="$3" depth="$4" xmx="$5"
+            echo "== ARM $name mode=$mode depth=$depth" | tee -a results.txt
+            if [ -n "$xmx" ]; then
+              java "$xmx" -cp "$cpdir:classes" H19R3Probe "$mode" "$depth" 2>&1 | tee -a results.txt
+            else
+              java -cp "$cpdir:classes" H19R3Probe "$mode" "$depth" 2>&1 | tee -a results.txt
+            fi
+            echo | tee -a results.txt
+          }
+          # classpath order: cpdir first holds the selected client jars; then shared deps only.
+          mkdir -p cp11 cp10
+          cp lib11/*.jar cp11/; cp lib10/*.jar cp10/
+          run_arm s11-mp-benign cp11 mp-benign 1 ""
+          run_arm s11-mp-binary cp11 mp-binary 60000 "-Xmx128m"
+          run_arm s11-mp-nested-array cp11 mp-nested-array 60000 ""
+          run_arm s11-mp-nested-map cp11 mp-nested-map 30000 ""
+          run_arm s11-json-benign cp11 json-benign 1 ""
+          run_arm s11-json-deep cp11 json-deep 30000 ""
+          run_arm s10-mp-benign cp10 mp-benign 1 ""
+          run_arm s10-mp-binary cp10 mp-binary 60000 "-Xmx128m"
+          run_arm s10-mp-nested-array cp10 mp-nested-array 60000 ""
+          run_arm s10-mp-nested-map cp10 mp-nested-map 30000 ""
+          run_arm s10-json-benign cp10 json-benign 1 ""
+          run_arm s10-json-deep cp10 json-deep 30000 ""
+          python3 h19r3/assert_results.py
+          cat results.txt >> "$GITHUB_STEP_SUMMARY" || true
