@@ -1,0 +1,203 @@
+name: H24 R2 named-mutex current-train reachability (inert)
+
+# Inert served-bits audit of public CVE-2026-96231 named-mutex scope semantics on current trains.
+# Downloads public NuGet runtime packs and runs a local synthetic named-mutex probe. No secrets, no write.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 10.0.405 and ilspycmd
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 10.0.405 --install-dir /opt/h24r2/d10
+          export DOTNET_ROOT=/opt/h24r2/d10
+          export PATH=/opt/h24r2/d10:$PATH
+          dotnet --info | sed -n '1,12p'
+          dotnet tool install --global ilspycmd --version 11.3.0.10298
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          ilspycmd --version
+      - name: Current-train pack markers and IL/decompilation
+        shell: bash
+        run: |
+          set -uo pipefail
+          export DOTNET_ROOT=/opt/h24r2/d10
+          export PATH=/opt/h24r2/d10:$HOME/.dotnet/tools:$PATH
+          mkdir -p /tmp/h24r2/cores /tmp/h24r2/il
+          cat > /tmp/h24r2_packs.py <<'PY'
+          import hashlib, io, os, urllib.request, zipfile
+          MARKERS = [b"UnsafeDefaultMutexScopeGlobal", b"CalculateUserScope"]
+          BASE = [
+              ("linux-x64", "microsoft.netcore.app.runtime.linux-x64"),
+              ("osx-x64", "microsoft.netcore.app.runtime.osx-x64"),
+              ("linux-bionic-x64", "microsoft.netcore.app.runtime.linux-bionic-x64"),
+              ("linux-bionic-arm64", "microsoft.netcore.app.runtime.linux-bionic-arm64"),
+              ("android-arm", "microsoft.netcore.app.runtime.mono.android-arm"),
+              ("android-arm64", "microsoft.netcore.app.runtime.mono.android-arm64"),
+              ("android-x64", "microsoft.netcore.app.runtime.mono.android-x64"),
+              ("ios-arm64", "microsoft.netcore.app.runtime.mono.ios-arm64"),
+              ("iossimulator-arm64", "microsoft.netcore.app.runtime.mono.iossimulator-arm64"),
+              ("iossimulator-x64", "microsoft.netcore.app.runtime.mono.iossimulator-x64"),
+              ("tvos-arm64", "microsoft.netcore.app.runtime.mono.tvos-arm64"),
+              ("tvossimulator-arm64", "microsoft.netcore.app.runtime.mono.tvossimulator-arm64"),
+              ("maccatalyst-arm64", "microsoft.netcore.app.runtime.mono.maccatalyst-arm64"),
+              ("maccatalyst-x64", "microsoft.netcore.app.runtime.mono.maccatalyst-x64"),
+              ("browser-wasm", "microsoft.netcore.app.runtime.mono.browser-wasm"),
+              ("wasi-wasm", "microsoft.netcore.app.runtime.mono.wasi-wasm"),
+              ("nativeaot-linux-x64", "microsoft.netcore.app.runtime.nativeaot.linux-x64"),
+              ("nativeaot-osx-arm64", "microsoft.netcore.app.runtime.nativeaot.osx-arm64"),
+          ]
+          ITEMS = [(label, pkg, ver) for label, pkg in BASE for ver in ("10.0.16", "11.0.1")]
+          ITEMS += [("linux-x64", "microsoft.netcore.app.runtime.linux-x64", "10.0.12"),
+                    ("android-x64", "microsoft.netcore.app.runtime.mono.android-x64", "10.0.12")]
+          def fetch(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "h24r2-inert-audit"})
+              with urllib.request.urlopen(req, timeout=240) as r:
+                  return r.read()
+          for label, pkg, ver in ITEMS:
+              url = f"https://api.nuget.org/v3-flatcontainer/{pkg}/{ver}/{pkg}.{ver}.nupkg"
+              try:
+                  data = fetch(url)
+              except Exception as e:
+                  print(f"H24R2_ARM label={label} pkg={pkg} ver={ver} ERROR={type(e).__name__}:{e}", flush=True)
+                  continue
+              nupkg_sha = hashlib.sha256(data).hexdigest()
+              try:
+                  z = zipfile.ZipFile(io.BytesIO(data))
+                  cores = [n for n in z.namelist() if n.endswith("System.Private.CoreLib.dll")]
+              except Exception as e:
+                  print(f"H24R2_ARM label={label} pkg={pkg} ver={ver} nupkg_sha256={nupkg_sha} ZIP_ERROR={type(e).__name__}:{e}", flush=True)
+                  continue
+              if not cores:
+                  print(f"H24R2_ARM label={label} pkg={pkg} ver={ver} nupkg_sha256={nupkg_sha} CORELIB=missing", flush=True)
+                  continue
+              core = cores[0]
+              dll = z.read(core)
+              dll_sha = hashlib.sha256(dll).hexdigest()
+              out = f"/tmp/h24r2/cores/{label}-{ver}.dll"
+              open(out, "wb").write(dll)
+              hits = [1 if dll.find(m) >= 0 else 0 for m in MARKERS]
+              print(
+                  f"H24R2_ARM label={label} pkg={pkg} ver={ver} nupkg_sha256={nupkg_sha} "
+                  f"nupkg_size={len(data)} corelib={core} dll_size={len(dll)} dll_sha256={dll_sha} "
+                  f"MARKER_SWITCH={hits[0]} MARKER_CALC={hits[1]} saved={out}", flush=True,
+              )
+          print("H24R2_PACKS_DONE", flush=True)
+          PY
+          python3 /tmp/h24r2_packs.py
+          for ver in 10.0.12 10.0.16 11.0.1; do
+            for label in linux-x64 android-x64 ios-arm64 nativeaot-linux-x64; do
+              dll="/tmp/h24r2/cores/${label}-${ver}.dll"
+              [ -f "$dll" ] || continue
+              il="/tmp/h24r2/il/${label}-${ver}.il"
+              cs="/tmp/h24r2/il/${label}-${ver}.cs"
+              echo "H24R2_IL_BEGIN label=${label} ver=${ver}"
+              ilspycmd -il -t System.Threading.Mutex "$dll" > "$il" 2>"$il.err" || echo "H24R2_IL_RC=$?"
+              echo "H24R2_IL label=${label} ver=${ver} size=$(stat -c%s "$il" 2>/dev/null || echo 0) Calc=$(grep -c 'CalculateUserScope' "$il" 2>/dev/null || true) Switch=$(grep -c 'UnsafeDefaultMutexScopeGlobal' "$il" 2>/dev/null || true) BuildName=$(grep -c 'BuildNameForOptions' "$il" 2>/dev/null || true) IsUserScope=$(grep -c 'isUserScope' "$il" 2>/dev/null || true)"
+              if [ "$label" = "linux-x64" ] && { [ "$ver" = "10.0.16" ] || [ "$ver" = "11.0.1" ]; }; then
+                ilspycmd -t System.Threading.Mutex "$dll" > "$cs" 2>"$cs.err" || echo "H24R2_CS_RC=$?"
+                echo "H24R2_CS label=${label} ver=${ver} size=$(stat -c%s "$cs" 2>/dev/null || echo 0) Calc=$(grep -c 'CalculateUserScope' "$cs" 2>/dev/null || true) Switch=$(grep -c 'UnsafeDefaultMutexScopeGlobal' "$cs" 2>/dev/null || true)"
+              fi
+              echo "H24R2_IL_END label=${label} ver=${ver}"
+            done
+          done
+
+  reachability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDKs 10.0.405 and 11.0.101 and NativeAOT prerequisites
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang zlib1g-dev >/dev/null
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 10.0.405 --install-dir /opt/h24r2/d10
+          bash /tmp/di.sh --version 11.0.101 --install-dir /opt/h24r2/d11
+      - name: Named-mutex default-scope reachability on CoreCLR and NativeAOT
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/h24r2/app
+          cat > /tmp/h24r2/app/Program.cs <<'CS'
+          using System;
+          using System.Threading;
+          string baseName = "h24r2-" + Guid.NewGuid().ToString("N");
+          string name = "Global\\" + baseName;
+          try
+          {
+              using var m = new Mutex(false, name);
+              bool openedGlobal = false;
+              string openResult = "none";
+              try
+              {
+                  using var m2 = Mutex.OpenExisting(name, new NamedWaitHandleOptions { CurrentUserOnly = false, CurrentSessionOnly = false });
+                  openedGlobal = true;
+                  openResult = "opened";
+              }
+              catch (Exception e)
+              {
+                  openResult = e.GetType().Name;
+              }
+              bool hasSwitch = AppContext.TryGetSwitch("System.Threading.Mutex.UnsafeDefaultMutexScopeGlobal", out bool switchValue);
+              Console.WriteLine($"H24R2_BEHAVIOR openedGlobal={openedGlobal} openResult={openResult} switchPresent={hasSwitch} switchValue={switchValue}");
+          }
+          catch (Exception e)
+          {
+              Console.WriteLine($"H24R2_BEHAVIOR createFailed={e.GetType().Name} msg={e.Message.Replace('\n',' ')}");
+          }
+          CS
+          for spec in "10.0.405:net10.0:/opt/h24r2/d10" "11.0.101:net11.0:/opt/h24r2/d11"; do
+            sdk="${spec%%:*}"; rest="${spec#*:}"; tfm="${rest%%:*}"; root="${rest##*:}"
+            export DOTNET_ROOT="$root"
+            export PATH="$root:$PATH"
+            echo "H24R2_SDK sdk=$sdk tfm=$tfm"
+            dotnet --version
+            dotnet --list-runtimes | grep 'Microsoft.NETCore.App' || true
+            for variant in default global; do
+              dir="/tmp/h24r2/app-$tfm-$variant"
+              rm -rf "$dir"; mkdir -p "$dir"; cp /tmp/h24r2/app/Program.cs "$dir/Program.cs"
+              cat > "$dir/h24mutex.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$tfm</TargetFramework>
+              <ImplicitUsings>disable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+              <AssemblyName>h24mutex</AssemblyName>
+            </PropertyGroup>
+          EOF
+              if [ "$variant" = "global" ]; then
+                cat >> "$dir/h24mutex.csproj" <<'EOF'
+            <ItemGroup>
+              <RuntimeHostConfigurationOption Include="System.Threading.Mutex.UnsafeDefaultMutexScopeGlobal" Value="true" />
+            </ItemGroup>
+          EOF
+              fi
+              echo '</Project>' >> "$dir/h24mutex.csproj"
+              echo "H24R2_CORECLR_BEGIN sdk=$sdk tfm=$tfm variant=$variant"
+              dotnet run -c Release --project "$dir" 2>&1 | grep 'H24R2_BEHAVIOR' || true
+              echo "H24R2_AOT_BEGIN sdk=$sdk tfm=$tfm variant=$variant"
+              if dotnet publish -c Release -r linux-x64 -p:PublishAot=true -o "$dir/aot" "$dir/h24mutex.csproj" >"$dir/aot.log" 2>&1; then
+                "$dir/aot/h24mutex" 2>&1 | grep 'H24R2_BEHAVIOR' || true
+                sha=$(shasum -a 256 "$dir/aot/h24mutex" | awk '{print $1}')
+                echo "H24R2_AOT_SHA sdk=$sdk tfm=$tfm variant=$variant sha=$sha"
+              else
+                echo "H24R2_AOT_FAIL sdk=$sdk tfm=$tfm variant=$variant"
+                tail -25 "$dir/aot.log"
+              fi
+            done
+          done
+          echo "H24R2_REACH_DONE"
