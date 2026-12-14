@@ -1,0 +1,86 @@
+name: h01-typename
+run-name: "h01 type-name parser and loader probe"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  served:
+    name: served ${{ matrix.band }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - band: "10"
+            tfm: "net10.0"
+            old_sdk: "10.0.404"
+            new_sdk: "10.0.405"
+          - band: "11"
+            tfm: "net11.0"
+            old_sdk: "11.0.100"
+            new_sdk: "11.0.101"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDKs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          mkdir -p "/opt/h01/${{ matrix.old_sdk }}" "/opt/h01/${{ matrix.new_sdk }}"
+          bash /tmp/dotnet-install.sh --version "${{ matrix.old_sdk }}" --install-dir "/opt/h01/${{ matrix.old_sdk }}"
+          bash /tmp/dotnet-install.sh --version "${{ matrix.new_sdk }}" --install-dir "/opt/h01/${{ matrix.new_sdk }}"
+          for sdk in "${{ matrix.old_sdk }}" "${{ matrix.new_sdk }}"; do
+            echo "=== /opt/h01/$sdk ==="
+            "/opt/h01/$sdk/dotnet" --version
+            "/opt/h01/$sdk/dotnet" --list-runtimes
+          done
+
+      - name: Build probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd h01-typename
+          "/opt/h01/${{ matrix.new_sdk }}/dotnet" publish probe/Probe.csproj -c Release -o out -p:ProbeTfm=${{ matrix.tfm }}
+
+      - name: Run probe on both served trains
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd h01-typename
+          for sdk in "${{ matrix.old_sdk }}" "${{ matrix.new_sdk }}"; do
+            D="/opt/h01/$sdk/dotnet"
+            RUNTIME=$("$D" --list-runtimes | awk '/Microsoft.NETCore.App/ {print $2}' | sort -V | tail -1)
+            echo "========== TRAIN sdk=$sdk runtime=$RUNTIME =========="
+            echo "--- version ---"
+            "$D" --fx-version "$RUNTIME" out/TypeNameProbe.dll version
+            echo "--- nul ---"
+            "$D" --fx-version "$RUNTIME" out/TypeNameProbe.dll nul
+            for n in 10 19 20 21 25 100; do
+              echo "--- parser depth $n ---"
+              "$D" --fx-version "$RUNTIME" out/TypeNameProbe.dll parser "$n"
+            done
+            for n in 10 1000; do
+              echo "--- loader main depth $n ---"
+              (ulimit -c 0; "$D" --fx-version "$RUNTIME" out/TypeNameProbe.dll depth "$n")
+              echo "EXITCODE=$?"
+            done
+            for spec in "1000 1024" "5000 1024" "20000 1024" "20000" "50000" "100000"; do
+              echo "--- loader depth spec $spec ---"
+              if [ "$spec" = "1000 1024" ] || [ "$spec" = "5000 1024" ] || [ "$spec" = "20000 1024" ]; then
+                set -- $spec
+                (ulimit -c 0; "$D" --fx-version "$RUNTIME" out/TypeNameProbe.dll depth-thread "$1" "$2")
+              else
+                (ulimit -c 0; "$D" --fx-version "$RUNTIME" out/TypeNameProbe.dll depth "$spec")
+              fi
+              echo "EXITCODE=$?"
+            done
+          done
