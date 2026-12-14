@@ -13,3 +13,5 @@ Both files are byte-identical to the payload used by the same round's non-CI arm
 variable is the delivery channel.
 
 Re-synchronised after the base fixture fix (inert).
+
+Resync 2 after the consumer fixture fix (inert).
