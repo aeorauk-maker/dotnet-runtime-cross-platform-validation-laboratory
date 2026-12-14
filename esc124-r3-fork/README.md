@@ -11,3 +11,5 @@ It exists only to exercise the artifact trust boundary between an untrusted `pul
 
 Both files are byte-identical to the payload used by the same round's non-CI arms, so the only
 variable is the delivery channel.
+
+Re-synchronised after the base fixture fix (inert).
