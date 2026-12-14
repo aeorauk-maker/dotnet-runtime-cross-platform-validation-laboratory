@@ -3,11 +3,13 @@ run-name: H48 R1 ChangeWave probe ${{ github.ref_name }}
 
 # H48, 2026-12-14. Inert, sanitized probe. No secrets, no customer data, no Microsoft systems.
 # Measures, on the shipped SDKs:
-#   1. MSBuild ChangeWave ceiling per train via [MSBuild]::AreFeaturesEnabled(18.11..18.15)
-#   2. Unzip single Include/Exclude pattern normalization vs archive entry normalization
-#      (single '**/*.dll' / '**\*.dll' / list '**/*.dll;**/*.pdb' / no filter; file list read back from disk)
-#   3. AssignTargetPath relative-specifier handling for '../outside.txt' vs '..\outside.txt'
-# All inputs are local inert text files created by this workflow.
+#   1. Unzip single Include/Exclude pattern normalization vs archive entry normalization
+#      (Include "lib/**", Exclude "lib/*.dll", Exclude "lib\*.dll", list Exclude "lib/*.dll;lib/*.pdb")
+#   2. AssignTargetPath relative-specifier handling for '../outside.txt' vs '..\outside.txt'
+#   3. The [MSBuild]::AreFeaturesEnabled value with MSBUILDDISABLEFEATURESFROMVERSION unset (note: this is the
+#      opt-out comparison, NOT an implementation census of the binary's wave list)
+# All inputs are local inert text files created by this workflow. Attempt 1 (run 49379339706) failed on
+# Windows because '/p:' switches were path-mangled by the shell; this revision uses '-p:' plus cygpath.
 
 on:
   workflow_dispatch:
@@ -43,7 +45,7 @@ jobs:
           set -eu
           W="$RUNNER_TEMP/h48r1"
           rm -rf "$W"
-          mkdir -p "$W/proj/sub" "$W/ziptree"
+          mkdir -p "$W/proj/sub" "$W/ziptree/lib"
           printf 'H48-R1-outside\n' > "$W/outside.txt"
           printf 'H48-R1-inside\n' > "$W/proj/sub/inside.txt"
           printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > "$W/global.json"
@@ -52,21 +54,19 @@ jobs:
           echo "H48R1 dotnet_version=$(dotnet --version)"
           echo "H48R1 msbuild_version=$(dotnet msbuild -version | tr '\n' ' ')"
           echo "H48R1 env_disable_wave=${MSBUILDDISABLEFEATURESFROMVERSION:-unset}"
-      - name: Build inert zip fixture
+      - name: Build inert zip fixture (lib/secret.dll + lib/keep.txt)
         shell: bash
         run: |
           set -eu
           W="$RUNNER_TEMP/h48r1"
-          printf 'H48-R1-DLL-entry\n' > "$W/ziptree/secret.dll"
-          printf 'H48-R1-TXT-entry\n' > "$W/ziptree/keep.txt"
+          printf 'H48-R1-DLL-entry\n' > "$W/ziptree/lib/secret.dll"
+          printf 'H48-R1-TXT-entry\n' > "$W/ziptree/lib/keep.txt"
+          WW=$(cygpath -w "$W" 2>/dev/null || echo "$W")
           if [ "$RUNNER_OS" = "Windows" ]; then
-            powershell -NoProfile -Command "Compress-Archive -Path '$W/ziptree/secret.dll','$W/ziptree/keep.txt' -DestinationPath '$W/fixture.zip' -Force"
+            powershell -NoProfile -Command "Compress-Archive -Path '$WW\\ziptree\\lib\\secret.dll','$WW\\ziptree\\lib\\keep.txt' -DestinationPath '$WW\\fixture.zip' -Force"
+            powershell -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::OpenRead('$WW\\fixture.zip').Entries | ForEach-Object { 'H48R1 zip_entry=' + \$_.FullName }"
           else
-            (cd "$W/ziptree" && zip -q "$W/fixture.zip" secret.dll keep.txt)
-          fi
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            powershell -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::OpenRead('$W/fixture.zip').Entries | ForEach-Object { 'H48R1 zip_entry=' + \$_.FullName }"
-          else
+            (cd "$W/ziptree" && zip -q "$W/fixture.zip" lib/secret.dll lib/keep.txt)
             python3 -c "import zipfile;print('H48R1 zip_entry=' + ','.join(zipfile.ZipFile('$W/fixture.zip').namelist()))"
           fi
       - name: Write inert probe project
@@ -84,9 +84,10 @@ jobs:
               <Message Importance="high" Text="H48R1 MSBUILD_VERSION=$(MSBuildVersion)" />
               <Message Importance="high" Text="H48R1 WAVE_18_11=$([MSBuild]::AreFeaturesEnabled(18.11)) WAVE_18_12=$([MSBuild]::AreFeaturesEnabled(18.12)) WAVE_18_13=$([MSBuild]::AreFeaturesEnabled(18.13)) WAVE_18_14=$([MSBuild]::AreFeaturesEnabled(18.14)) WAVE_18_15=$([MSBuild]::AreFeaturesEnabled(18.15))" />
               <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/none" />
-              <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/single_slash" Exclude="**/*.dll" />
-              <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/single_backslash" Exclude="**\*.dll" />
-              <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/list" Exclude="**/*.dll;**/*.pdb" />
+              <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/include_single_slash" Include="lib/**" />
+              <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/exclude_single_slash" Exclude="lib/*.dll" />
+              <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/exclude_single_backslash" Exclude="lib\*.dll" />
+              <Unzip SourceFiles="$(Zip)" DestinationFolder="$(Out)/exclude_list" Exclude="lib/*.dll;lib/*.pdb" />
               <AssignTargetPath Files="@(RelSlash)" RootFolder="$(MSBuildProjectDirectory)">
                 <Output TaskParameter="AssignedFiles" ItemName="RelSlashOut" />
               </AssignTargetPath>
@@ -97,14 +98,16 @@ jobs:
               <Message Importance="high" Text="H48R1 ASSIGN_BACKSLASH=@(RelBackOut->'%(TargetPath)')" />
               <ItemGroup>
                 <FNone Include="$(Out)/none/**/*" />
-                <FSlash Include="$(Out)/single_slash/**/*" />
-                <FBack Include="$(Out)/single_backslash/**/*" />
-                <FList Include="$(Out)/list/**/*" />
+                <FInc Include="$(Out)/include_single_slash/**/*" />
+                <FExcSlash Include="$(Out)/exclude_single_slash/**/*" />
+                <FExcBack Include="$(Out)/exclude_single_backslash/**/*" />
+                <FExcList Include="$(Out)/exclude_list/**/*" />
               </ItemGroup>
-              <Message Importance="high" Text="H48R1 UNZIP_NONE=@(FNone->'%(Filename)%(Extension)', ',')" />
-              <Message Importance="high" Text="H48R1 UNZIP_SINGLE_SLASH=@(FSlash->'%(Filename)%(Extension)', ',')" />
-              <Message Importance="high" Text="H48R1 UNZIP_SINGLE_BACKSLASH=@(FBack->'%(Filename)%(Extension)', ',')" />
-              <Message Importance="high" Text="H48R1 UNZIP_LIST=@(FList->'%(Filename)%(Extension)', ',')" />
+              <Message Importance="high" Text="H48R1 UNZIP_NONE=@(FNone->'%(RecursiveDir)%(Filename)%(Extension)', ',')" />
+              <Message Importance="high" Text="H48R1 UNZIP_INCLUDE_SINGLE_SLASH=@(FInc->'%(RecursiveDir)%(Filename)%(Extension)', ',')" />
+              <Message Importance="high" Text="H48R1 UNZIP_EXCLUDE_SINGLE_SLASH=@(FExcSlash->'%(RecursiveDir)%(Filename)%(Extension)', ',')" />
+              <Message Importance="high" Text="H48R1 UNZIP_EXCLUDE_SINGLE_BACKSLASH=@(FExcBack->'%(RecursiveDir)%(Filename)%(Extension)', ',')" />
+              <Message Importance="high" Text="H48R1 UNZIP_EXCLUDE_LIST=@(FExcList->'%(RecursiveDir)%(Filename)%(Extension)', ',')" />
             </Target>
           </Project>
           EOF
@@ -115,12 +118,17 @@ jobs:
           set -eu
           W="$RUNNER_TEMP/h48r1"
           cd "$W/proj"
+          WW=$(cygpath -w "$W" 2>/dev/null || echo "$W")
           echo "H48R1 cwd=$(pwd)"
-          dotnet msbuild probe.proj /nologo /p:Zip="$W/fixture.zip" /p:Out="$W/out"
-          echo "H48R1 exit=$?"
+          set +e
+          dotnet msbuild probe.proj -nologo -p:Zip="$WW/fixture.zip" -p:Out="$WW/out"
+          rc=$?
+          set -e
+          echo "H48R1 exit=$rc"
+          test "$rc" -eq 0
           echo "H48R1 --- extracted tree ---"
           if [ "$RUNNER_OS" = "Windows" ]; then
-            powershell -NoProfile -Command "Get-ChildItem -Recurse -File '$W/out' | ForEach-Object { 'H48R1 out_file=' + \$_.FullName.Substring(('$W/out').Length) }"
+            powershell -NoProfile -Command "Get-ChildItem -Recurse -File '$WW\\out' | ForEach-Object { 'H48R1 out_file=' + \$_.FullName.Substring(('$WW\\out').Length) }"
           else
             (cd "$W/out" && find . -type f | sort | sed 's/^/H48R1 out_file=/')
           fi
