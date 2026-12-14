@@ -9,7 +9,7 @@ run-name: H48 R1 ChangeWave probe ${{ github.ref_name }}
 #   3. The [MSBuild]::AreFeaturesEnabled value with MSBUILDDISABLEFEATURESFROMVERSION unset (note: this is the
 #      opt-out comparison, NOT an implementation census of the binary's wave list)
 # All inputs are local inert text files created by this workflow. Attempt 1 (run 49379339706) failed on
-# Windows because '/p:' switches were path-mangled by the shell; this revision uses '-p:' plus cygpath.
+# Windows because '/p:' switches were path-mangled by the shell; this revision uses '-p:' plus cygpath. Revision 3 creates the zip with pwsh Compress-Archive on the lib directory and verifies the entry names, because attempt 2's Windows fixture was flattened (run 49380611832).
 
 on:
   workflow_dispatch:
@@ -62,13 +62,11 @@ jobs:
           printf 'H48-R1-DLL-entry\n' > "$W/ziptree/lib/secret.dll"
           printf 'H48-R1-TXT-entry\n' > "$W/ziptree/lib/keep.txt"
           WW=$(cygpath -w "$W" 2>/dev/null || echo "$W")
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            powershell -NoProfile -Command "Compress-Archive -Path '$WW\\ziptree\\lib\\secret.dll','$WW\\ziptree\\lib\\keep.txt' -DestinationPath '$WW\\fixture.zip' -Force"
-            powershell -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::OpenRead('$WW\\fixture.zip').Entries | ForEach-Object { 'H48R1 zip_entry=' + \$_.FullName }"
-          else
-            (cd "$W/ziptree" && zip -q "$W/fixture.zip" lib/secret.dll lib/keep.txt)
-            python3 -c "import zipfile;print('H48R1 zip_entry=' + ','.join(zipfile.ZipFile('$W/fixture.zip').namelist()))"
-          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then LIB="$WW\\ziptree\\lib"; ZIP="$WW\\fixture.zip"; else LIB="$W/ziptree/lib"; ZIP="$W/fixture.zip"; fi
+          pwsh -NoProfile -Command "Compress-Archive -Path '$LIB' -DestinationPath '$ZIP' -Force; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::OpenRead('$ZIP').Entries | ForEach-Object { 'H48R1 zip_entry=' + \$_.FullName }" | tee "$W/zipentries.txt"
+          grep -q 'lib[\\/]secret.dll' "$W/zipentries.txt"
+          grep -q 'lib[\\/]keep.txt' "$W/zipentries.txt"
+          echo "H48R1 FIXTURE_OK"
       - name: Write inert probe project
         shell: bash
         run: |
