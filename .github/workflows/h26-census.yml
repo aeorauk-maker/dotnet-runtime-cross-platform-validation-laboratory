@@ -1,0 +1,142 @@
+name: H26 census compiler output cache fence (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  h26-census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install served SDK trains 10.0.405 and 11.0.101
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/dotnet10" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$RUNNER_TEMP/dotnet11" --no-path
+
+      - name: Served-bits census and compiler-cache fence probe (synthetic, inert)
+        shell: bash
+        run: |
+          set -uo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1
+          export DOTNET_NOLOGO=1
+          run_census() {
+            local root="$1" ver="$2" tfm="$3"
+            export DOTNET_ROOT="$root"
+            export PATH="$root:$PATH"
+            echo "===== TRAIN $ver ($tfm) ====="
+            "$root/dotnet" --version
+            "$root/dotnet" --list-sdks
+            local bincore="$root/sdk/$ver/Roslyn/bincore"
+            for a in Microsoft.CodeAnalysis.dll Microsoft.CodeAnalysis.CSharp.dll VBCSCompiler.dll csc.dll; do
+              if [ -f "$bincore/$a" ]; then sha256sum "$bincore/$a"; stat -c '%a %s %n' "$bincore/$a"; fi
+            done
+            for a in "$root/sdk/$ver/MSBuild.dll" "$root/sdk/$ver/Roslyn/Microsoft.Managed.Core.targets" "$root/sdk/$ver/Roslyn/Microsoft.CSharp.Core.targets"; do
+              if [ -f "$a" ]; then sha256sum "$a"; stat -c '%a %s %n' "$a"; fi
+            done
+            echo "--- high-level opt-in token count in served Roslyn targets (UseRoslynCompilerCache) ---"
+            for t in "$root/sdk/$ver/Roslyn/Microsoft.Managed.Core.targets" "$root/sdk/$ver/Roslyn/Microsoft.CSharp.Core.targets"; do
+              [ -f "$t" ] && printf '%s: %s\n' "$t" "$(grep -c 'UseRoslynCompilerCache' "$t" || true)"
+            done
+            echo "--- served DLL feature strings (utf16) ---"
+            python3 - "$bincore" <<'PY'
+          import sys, pathlib
+          b = pathlib.Path(sys.argv[1])
+          terms = ["use-global-cache", "ROSLYN_CACHE_PATH", "roslyn-cache", "UseRoslynCompilerCache"]
+          for name in ["Microsoft.CodeAnalysis.dll", "VBCSCompiler.dll"]:
+              p = b / name
+              if not p.exists():
+                  print(f"{name}: MISSING"); continue
+              data = p.read_bytes()
+              enc = []
+              for t in terms:
+                  if t.encode("utf-16le") in data or t.encode("ascii") in data:
+                      enc.append(t)
+              print(f"{name}: feature_tokens={enc}")
+          PY
+            local work="$RUNNER_TEMP/probe-$ver"
+            rm -rf "$work"; mkdir -p "$work"; cd "$work"
+            cat > probe.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Library</OutputType>
+              <TargetFramework>$tfm</TargetFramework>
+              <AssemblyName>probe</AssemblyName>
+              <Features>use-global-cache</Features>
+              <Deterministic>true</Deterministic>
+              <UseSharedCompilation>true</UseSharedCompilation>
+            </PropertyGroup>
+          </Project>
+          EOF
+            printf 'public class A { public static int Value() => 1; }\n' > A.cs
+            echo "--- build 1 ---"
+            "$root/dotnet" build -c Release -v:m > build1.log 2>&1; echo "build1_rc=$?"
+            local out1="$work/bin/Release/$tfm/probe.dll"
+            shasum -a 256 "$out1"
+            local cache="$HOME/.local/share/roslyn-cache"
+            echo "cache_root=$cache"
+            stat -c 'cache_root_mode=%a owner=%U type=%F' "$cache" 2>&1 || true
+            find "$cache" -maxdepth 3 -type f 2>/dev/null | sort | sed 's/^/CACHEFILE /'
+            local entry; entry=$(find "$cache" -name assembly -type f 2>/dev/null | head -1)
+            echo "entry=$entry"
+            local lu; lu="$(dirname "$entry")/last-used"
+            stat -c 'last_used_before=%Y' "$lu" 2>/dev/null || echo "last_used_before=absent"
+            sleep 2
+            echo "--- build 2 (control rebuild from zero) ---"
+            rm -rf bin obj
+            "$root/dotnet" build -c Release -v:m > build2.log 2>&1; echo "build2_rc=$?"
+            local buf; buf=$(shasum -a 256 "$out1" | cut -d' ' -f1)
+            echo "build2_assembly_sha=$buf"
+            stat -c 'last_used_after=%Y' "$lu" 2>/dev/null || true
+            echo "--- variant assembly for cache-content tamper control ---"
+            local vt="$RUNNER_TEMP/probe-variant-$ver"; rm -rf "$vt"; mkdir -p "$vt"; cd "$vt"
+            cat > probe.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Library</OutputType>
+              <TargetFramework>$tfm</TargetFramework>
+              <AssemblyName>probe</AssemblyName>
+            </PropertyGroup>
+          </Project>
+          EOF
+            printf 'public class A { public static int Value() => 2; public static string Tag() => "H26-TAMPERED-CACHE-CONTENT"; }\n' > A.cs
+            "$root/dotnet" build -c Release -v:m > variant.log 2>&1; echo "variant_rc=$?"
+            local vout="$vt/bin/Release/$tfm/probe.dll"
+            local vsha; vsha=$(shasum -a 256 "$vout" | cut -d' ' -f1)
+            echo "variant_assembly_sha=$vsha"
+            cp "$entry" "$RUNNER_TEMP/orig-entry-$ver"
+            cp "$vout" "$entry"
+            echo "tampered_entry_sha=$(shasum -a 256 "$entry" | cut -d' ' -f1)"
+            echo "--- build 3 (after cache-entry content replaced) ---"
+            cd "$work"; rm -rf bin obj
+            "$root/dotnet" build -c Release -v:m > build3.log 2>&1; echo "build3_rc=$?"
+            local b3; b3=$(shasum -a 256 "$out1" | cut -d' ' -f1)
+            echo "build3_assembly_sha=$b3"
+            if [ "$b3" = "$vsha" ]; then echo "TAMPER_RESTORED=cached-content"; else echo "TAMPER_RESTORED=no"; fi
+            echo "--- reverse: restore original entry, rebuild from zero ---"
+            cp "$RUNNER_TEMP/orig-entry-$ver" "$entry"; rm -rf bin obj
+            "$root/dotnet" build -c Release -v:m > build4.log 2>&1; echo "build4_rc=$?"
+            local b4; b4=$(shasum -a 256 "$out1" | cut -d' ' -f1)
+            echo "build4_assembly_sha=$b4"
+            if [ "$b4" = "$buf" ]; then echo "REVERSE_RESTORED=original"; else echo "REVERSE_RESTORED=no"; fi
+            echo "--- compiler server socket census (/tmp) ---"
+            find /tmp -maxdepth 1 -type s -exec stat -c 'SOCKET mode=%a owner=%U path=%n' {} \; 2>/dev/null | sort
+            python3 - "$root/sdk/$ver/Roslyn/bincore" <<'PY'
+          import base64, getpass, hashlib, os, sys
+          client = sys.argv[1].lower().rstrip("/")
+          user = getpass.getuser()
+          h = base64.b64encode(hashlib.sha256(f"{user}.False.{client}".encode()).digest()).decode().replace("/", "_").replace("=", "")
+          print(f"expected_pipe_name=/tmp/{h} user={user} client_dir={client}")
+          PY
+            echo "--- compiler server process ---"
+            ps -eo user,pid,args | grep -F 'VBCSCompiler' | grep -v grep | sed 's#^#PS #' || true
+            echo "===== END TRAIN $ver ====="
+          }
+          run_census "$RUNNER_TEMP/dotnet10" "10.0.405" "net10.0"
+          run_census "$RUNNER_TEMP/dotnet11" "11.0.101" "net11.0"
+          echo "H26_CENSUS_DONE"
