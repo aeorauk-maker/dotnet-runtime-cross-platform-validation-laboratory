@@ -19,6 +19,32 @@ jobs:
           bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/dotnet10" --no-path
           bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$RUNNER_TEMP/dotnet11" --no-path
 
+      - name: Create a second local principal for the peer-check arm (synthetic, inert)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo useradd -m h26probe 2>/dev/null || true
+          id h26probe
+          cat > /tmp/h26_sock_probe.py <<'PY'
+          import socket, sys
+          path = sys.argv[1]
+          try:
+              s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+              s.settimeout(5)
+              s.connect(path)
+              print("CONNECT=ok")
+              try:
+                  s.sendall(b"H26PROBE-NOT-A-BUILD-REQUEST")
+                  data = s.recv(16)
+                  print("RECV=%r" % (data,))
+              except Exception as e:
+                  print("IOERR=%s %s" % (type(e).__name__, e))
+              s.close()
+          except Exception as e:
+              print("CONNECT_ERR=%s %s" % (type(e).__name__, e))
+          PY
+          chmod 755 /tmp/h26_sock_probe.py
+
       - name: Served-bits census and compiler-cache fence probe (synthetic, inert)
         shell: bash
         run: |
@@ -59,6 +85,7 @@ jobs:
                       enc.append(t)
               print(f"{name}: feature_tokens={enc}")
           PY
+            rm -rf "$HOME/.local/share/roslyn-cache"
             local work="$RUNNER_TEMP/probe-$ver"
             rm -rf "$work"; mkdir -p "$work"; cd "$work"
             cat > probe.csproj <<EOF
@@ -133,6 +160,18 @@ jobs:
           h = base64.b64encode(hashlib.sha256(f"{user}.False.{client}".encode()).digest()).decode().replace("/", "_").replace("=", "")
           print(f"expected_pipe_name=/tmp/{h} user={user} client_dir={client}")
           PY
+            echo "--- second local principal (h26probe) connect arm ---"
+            local expected; expected=$(python3 - "$root/sdk/$ver/Roslyn/bincore" <<'PY'
+          import base64, getpass, hashlib, sys
+          client = sys.argv[1].lower().rstrip("/")
+          user = getpass.getuser()
+          h = base64.b64encode(hashlib.sha256(f"{user}.False.{client}".encode()).digest()).decode().replace("/", "_").replace("=", "")
+          print(f"/tmp/{h}")
+          PY
+          )
+            echo "probe_target=$expected"
+            stat -c 'probe_target_mode=%a owner=%U' "$expected" 2>&1 || true
+            sudo -u h26probe python3 /tmp/h26_sock_probe.py "$expected" 2>&1 | sed 's/^/SECOND_USER /'
             echo "--- compiler server process ---"
             ps -eo user,pid,args | grep -F 'VBCSCompiler' | grep -v grep | sed 's#^#PS #' || true
             echo "===== END TRAIN $ver ====="
