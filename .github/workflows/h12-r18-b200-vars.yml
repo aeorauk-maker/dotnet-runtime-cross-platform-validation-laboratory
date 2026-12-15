@@ -1,0 +1,54 @@
+name: h12-r18-b200-vars
+run-name: "H12 R18 - B200 served Windows SDK bundle install-variable census (10.0.405 vs 11.0.101; inert strings only)"
+
+# B200: Windows SDK bundle DOTNETHOME variable removal and other install variables in 10.0 LTS.
+# Downloads the served x64 SDK bundles for 10.0.405 and 11.0.101 and greps (ASCII + UTF-16LE) for the
+# DOTNETHOME* variables, the similarity-check override, the InstallPath* localization strings, and the
+# MsiPackage properties EXEFULLPATH/ALLOWMSIINSTALL. No installation, no execution; served bits only.
+# Public PRs #55912/#55915 removed the DOTNETHOME variables in 11.0.1xx; the 10.0 LTS retains them
+# (public feature-removal overlap; B96 candidate locked; H36 confirmed DOTNETHOME_X64 SYSTEM + 11 MSI residual).
+# No secrets, no repo write; fixtures under $RUNNER_TEMP.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Bundle variable census
+        shell: bash
+        run: |
+          set +e
+          set -uo pipefail
+          W="$RUNNER_TEMP/h12r18"
+          rm -rf "$W"; mkdir -p "$W"; cd "$W"
+          for v in 10.0.405 11.0.101; do
+            {
+              curl -fsSL --retry 2 -o "bundle-$v.exe" "https://dotnetcli.azureedge.net/dotnet/Sdk/$v/dotnet-sdk-$v-win-x64.exe" ||
+              curl -fsSL --retry 2 -o "bundle-$v.exe" "https://builds.dotnet.microsoft.com/dotnet/Sdk/$v/dotnet-sdk-$v-win-x64.exe" ||
+              curl -fsSL --retry 2 -o "bundle-$v.exe" "https://dotnetcli.blob.core.windows.net/dotnet/Sdk/$v/dotnet-sdk-$v-win-x64.exe"
+            }
+            echo "DOWNLOAD $v exit=$? size=$(stat -c%s "bundle-$v.exe" 2>/dev/null) sha256=$(sha256sum "bundle-$v.exe" 2>/dev/null | cut -d' ' -f1)"
+          done
+          for v in 10.0.405 11.0.101; do
+            f="bundle-$v.exe"
+            echo "=== $v strings (ASCII + UTF-16LE) ==="
+            if [ -f "$f" ]; then
+              { strings -a "$f"; strings -a -el "$f"; } 2>/dev/null | grep -E -i 'dotnethome|InstallPathx64x86|InstallPathARM64x86|InstallPathARM64x64|EXEFULLPATH|ALLOWMSIINSTALL|DOTNETHOMESIMILARITYCHECK' | sort -u | head -40
+              echo "--- $v counts ---"
+              echo "DOTNETHOME_ascii=$(grep -a -o 'DOTNETHOME' "$f" | wc -l) DOTNETHOME_utf16=$(strings -a -el "$f" | grep -c 'DOTNETHOME')"
+              echo "InstallPathx64x86=$(strings -a -el "$f" | grep -c 'InstallPathx64x86') EXEFULLPATH=$(strings -a -el "$f" | grep -c 'EXEFULLPATH') ALLOWMSIINSTALL=$(strings -a -el "$f" | grep -c 'ALLOWMSIINSTALL')"
+            else
+              echo "MISSING $f"
+            fi
+          done
+          echo '=== DONE ==='
