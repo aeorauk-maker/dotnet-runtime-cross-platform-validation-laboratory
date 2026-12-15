@@ -1,0 +1,52 @@
+name: h12-r19-pfx2
+run-name: "H12 R19 - B244 legacy-PFX consumer check (net472 vs net11.0/VS NuGet.Configuration; inert read-only)"
+
+# B244: first-party consumers of legacy X509Certificate2 PFX constructors on untrusted input.
+# NuGet FileClientCertItem.cs:170-174 — #if NET9_0_OR_GREATER safe X509CertificateLoader.LoadPkcs12FromFile,
+# #else legacy new X509Certificate2(filePath[,Password]); PFX path/password from the NuGet.Config clientCertificate
+# item. This probe inspects the served NuGet.Configuration.dll copies (VS NuGet + SDK net472 vs SDK net11.0) read-only
+# for the safe loader API vs the legacy constructor and the FileClientCertItem type/TFM. No restore, no config.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Install SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+      - name: NuGet.Configuration legacy-vs-safe branch check
+        shell: bash
+        run: |
+          set +e
+          echo '=== full-framework MSBuild.exe ==='
+          for m in "/c/Program Files/Microsoft Visual Studio/18/Enterprise/MSBuild/Current/Bin/amd64/MSBuild.exe" "/c/Program Files/Microsoft Visual Studio/18/Enterprise/MSBuild/Current/Bin/MSBuild.exe" "/c/Program Files/Microsoft Visual Studio/18/Enterprise/MSBuild/Current/Bin/MSBuild.exe"; do [ -f "$m" ] && echo "MSBUILD=$m"; done
+          echo '=== dotnet SDKs ==='
+          dotnet --list-sdks
+          echo '=== NuGet.Configuration.dll probes ==='
+          for f in \
+            "/c/Program Files/Microsoft Visual Studio/18/Enterprise/Common7/IDE/CommonExtensions/Microsoft/NuGet/NuGet.Configuration.dll" \
+            "/c/Program Files/Microsoft Visual Studio/18/Enterprise/Common7/IDE/CommonExtensions/Microsoft/NuGet/MCP/NuGet.Configuration.dll" \
+            "/c/Program Files/dotnet/sdk/11.0.101/NuGet.Configuration.dll" \
+            "/c/Program Files/dotnet/sdk/11.0.101/Sdks/Microsoft.NET.Sdk/tools/net472/NuGet.Configuration.dll" \
+            "/c/Program Files/dotnet/sdk/11.0.101/Containers/tasks/net472/NuGet.Configuration.dll" \
+            "/c/Program Files/dotnet/sdk/11.0.101/DotnetTools/dotnet-watch/11.0.101/tools/net11.0/any/NuGet.Configuration.dll" \
+            "/c/Program Files/dotnet/sdk/10.0.115/NuGet.Configuration.dll" \
+            "/c/Program Files/dotnet/sdk/10.0.115/Sdks/Microsoft.NET.Sdk/tools/net472/NuGet.Configuration.dll"; do
+            if [ -f "$f" ]; then
+              echo "--- $f"
+              ls -l "$f" 2>/dev/null | awk '{print "SIZE="$5}'
+              echo "TFM: $(strings -a "$f" 2>/dev/null | grep -E -o '\.NETFramework,Version=v[0-9.]+|\.NETCoreApp,Version=v[0-9.]+|\.NETStandard,Version=v[0-9.]+' | sort -u | tr '\n' ' ')"
+              strings -a "$f" 2>/dev/null | grep -E -o 'X509CertificateLoader|LoadPkcs12FromFile|X509Certificate2|FileClientCertItem|clientCertificate|Pkcs12LoaderLimits' | sort | uniq -c
+            else
+              echo "MISSING $f"
+            fi
+          done
+          echo '=== DONE ==='
