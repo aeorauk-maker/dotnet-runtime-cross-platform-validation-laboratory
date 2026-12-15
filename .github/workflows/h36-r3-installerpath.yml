@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: planted10-diag
+          - arm: planted10-diag2
             sdk: '10.0.405'
             url: 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.exe'
             sha512: 'ec357d38b3fdc215d7742902d40253b4927384c765abe0e3e066d42e0641b7bd7aa05f0b76bf1e8887e7fcb2d8796abea447c87d245c7b801262f4a354af8be3'
@@ -102,20 +102,24 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
+          Get-Process dotnet,MSBuild,VBCSCompiler -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
           foreach ($p in @('C:\Program Files\dotnet','C:\Program Files (x86)\dotnet')) {
             if (Test-Path $p) {
               $bak = $p + '.h36bak'
               if (Test-Path $bak) { Remove-Item -Recurse -Force $bak -ErrorAction SilentlyContinue }
-              Rename-Item -Path $p -NewName ((Split-Path $p -Leaf) + '.h36bak') -Force -ErrorAction SilentlyContinue
-              "H36R3 CLEAN renamed $p -> $bak"
+              try { Rename-Item -Path $p -NewName ((Split-Path $p -Leaf) + '.h36bak') -Force -ErrorAction Stop } catch { "H36R3 CLEAN rename-error $p : $($_.Exception.Message)" }
+              if (Test-Path $p) { try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop } catch { "H36R3 CLEAN remove-error $p : $($_.Exception.Message)" } }
+              "H36R3 CLEAN result $p exists=$([bool](Test-Path $p)) backup-exists=$([bool](Test-Path $bak))"
             } else { "H36R3 CLEAN absent $p" }
           }
           $keys = @('HKLM:\SOFTWARE\dotnet\Setup\InstalledVersions\x64','HKLM:\SOFTWARE\dotnet\Setup\InstalledVersions\x86','HKLM:\SOFTWARE\dotnet\Setup\InstalledVersions\arm64','HKLM:\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x64','HKLM:\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x86','HKLM:\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\arm64')
           foreach ($k in $keys) {
             if (Test-Path $k) {
               foreach ($n in @('InstallLocation','Path')) { Remove-ItemProperty -Path $k -Name $n -ErrorAction SilentlyContinue }
-              "H36R3 CLEAN registry cleared $k"
-            }
+              $v = (Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallLocation
+              "H36R3 CLEAN registry $k installLocation=[$v]"
+            } else { "H36R3 CLEAN registry-absent $k" }
           }
       - name: Plant marker in attacker-writable custom directory
         shell: pwsh
@@ -163,6 +167,6 @@ jobs:
           }
           if (Test-Path 'C:\h36\bundle.log') {
             "H36R3 BUNDLE_LOG_PRESENT size=$((Get-Item 'C:\h36\bundle.log').Length)"
-            Select-String -Path 'C:\h36\bundle.log' -Pattern 'DOTNETHOME|InstallPath|CommandLine|Variable|Burn engine|WixBundle' -SimpleMatch:$false | Select-Object -First 60 | ForEach-Object { $_.Line }
+            Select-String -Path 'C:\h36\bundle.log' -Pattern 'DOTNETHOME|DotnetExe|InstallLocation|Registry search|File search|Directory search|Setting string variable|Command Line|Condition ' | Select-Object -First 120 | ForEach-Object { $_.Line }
           } else { "H36R3 BUNDLE_LOG_ABSENT" }
           "H36R3 SDKS_AFTER:"; dotnet --list-sdks
