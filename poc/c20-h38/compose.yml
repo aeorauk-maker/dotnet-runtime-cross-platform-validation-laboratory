@@ -1,0 +1,76 @@
+services:
+  dc:
+    image: ghcr.io/microsoft/mssql-rs/kerberos/samba-dc:latest
+    container_name: c20-h38-dc
+    hostname: dc
+    domainname: example.local
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - NET_RAW
+    environment:
+      KERBEROS_ADMIN_PASSWORD: ${KERBEROS_ADMIN_PASSWORD:?ephemeral realm admin password missing}
+    volumes:
+      - c20-samba:/var/lib/samba
+      - ./scripts:/scripts:ro
+    networks:
+      c20-net:
+        ipv4_address: 172.20.0.10
+    ports:
+      - "127.0.0.1:8888:88/tcp"
+      - "127.0.0.1:8888:88/udp"
+    healthcheck:
+      test: ["CMD", "samba-tool", "domain", "info", "127.0.0.1"]
+      interval: 10s
+      timeout: 15s
+      retries: 18
+      start_period: 60s
+
+  mssql:
+    image: ghcr.io/microsoft/mssql-rs/kerberos/mssql-ad:latest
+    container_name: c20-h38-mssql
+    hostname: sql
+    domainname: example.local
+    cap_add:
+      - SYS_ADMIN
+      - SYS_PTRACE
+      - SETUID
+      - SETGID
+      - DAC_READ_SEARCH
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${KERBEROS_SA_PASSWORD:?ephemeral SQL SA password missing}
+      MSSQL_PID: Developer
+      KERBEROS_ADMIN_PASSWORD: ${KERBEROS_ADMIN_PASSWORD:?ephemeral realm admin password missing}
+    volumes:
+      - c20-mssql:/var/opt/mssql
+      - ./scripts:/scripts:ro
+    networks:
+      c20-net:
+        ipv4_address: 172.20.0.20
+    ports:
+      - "127.0.0.1:1433:1433"
+    dns:
+      - 172.20.0.10
+    extra_hosts:
+      - "dc.example.local:172.20.0.10"
+      - "example.local:172.20.0.10"
+    depends_on:
+      dc:
+        condition: service_healthy
+
+networks:
+  c20-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+
+volumes:
+  c20-samba:
+  c20-mssql:

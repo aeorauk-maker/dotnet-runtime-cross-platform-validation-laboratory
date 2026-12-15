@@ -1,0 +1,111 @@
+name: C20-H38 inert SqlClient Linux Kerberos pool identity probe
+run-name: C20 H38 inert Linux Kerberos pool identity probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  C20_RUN_ID: ${{ github.run_id }}_${{ github.run_attempt }}
+  C20_CANARY: C20-ALICE-SECRET-${{ github.run_id }}-${{ github.run_attempt }}
+  C20_DOTNET: /home/runner/c20/dotnet/dotnet
+  C20_APP: /home/runner/c20/app/C20KerberosPool.dll
+  KRB5_CONFIG: /tmp/c20/krb5.conf
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout inert fixture
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Kerberos client tools
+        run: |
+          set -euo pipefail
+          sudo debconf-set-selections <<'EOF'
+          krb5-config krb5-config/default_realm string EXAMPLE.LOCAL
+          krb5-config krb5-config/kerberos_servers string 127.0.0.1
+          krb5-config krb5-config/admin_server string 127.0.0.1
+          EOF
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq krb5-user libgssapi-krb5-2
+          kinit --version 2>&1 | sed -n '1,3p'
+
+      - name: Install supported .NET SDK 10.0.405
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version 10.0.405 --install-dir /home/runner/c20/dotnet
+          /home/runner/c20/dotnet/dotnet --version
+          /home/runner/c20/dotnet/dotnet --list-runtimes | sed -n '1,10p'
+
+      - name: Generate disposable realm credentials for the fixture
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/c20
+          chmod 700 /tmp/c20
+          cat > /tmp/c20/c20.env <<EOF
+          KERBEROS_ADMIN_PASSWORD=C20Admin_$(openssl rand -hex 8)Aa1
+          KERBEROS_SA_PASSWORD=C20Sa_$(openssl rand -hex 8)Aa1
+          ALICE_PASSWORD=C20Alice_$(openssl rand -hex 8)Aa1
+          BOB_PASSWORD=C20Bob_$(openssl rand -hex 8)Aa1
+          EOF
+          chmod 600 /tmp/c20/c20.env
+          echo "C20_CREDENTIAL_FILE_CREATED"
+
+      - name: Start disposable Samba AD DC and SQL Server containers
+        run: |
+          set -euo pipefail
+          docker compose --env-file /tmp/c20/c20.env -p c20-h38 \
+            -f poc/c20-h38/compose.yml up -d
+          docker compose --env-file /tmp/c20/c20.env -p c20-h38 \
+            -f poc/c20-h38/compose.yml ps
+
+      - name: Build stock Microsoft.Data.SqlClient 8.0.0 probe
+        run: |
+          set -euo pipefail
+          mkdir -p /home/runner/c20/app
+          /home/runner/c20/dotnet/dotnet publish poc/c20-h38/app/C20KerberosPool.csproj \
+            -c Release -o /home/runner/c20/app --nologo
+          sha256sum /home/runner/c20/app/Microsoft.Data.SqlClient.dll | sed 's/^/C20_DLL_SHA256 /'
+          ls -l /home/runner/c20/app/C20KerberosPool.dll /home/runner/c20/app/Microsoft.Data.SqlClient.dll
+
+      - name: Configure AD users, Kerberos keytabs, SQL logins and canary
+        run: bash poc/c20-h38/configure.sh
+
+      - name: Prepare host Kerberos configuration and per-principal caches
+        run: bash poc/c20-h38/client-krb.sh
+
+      - name: Run pooling and authentication arms
+        run: bash poc/c20-h38/run-arms.sh
+
+      - name: Diagnostics (always)
+        if: always()
+        run: |
+          set +e
+          echo "===== CONTAINERS ====="
+          docker ps -a --filter name=c20-h38 --format '{{.Names}} {{.Image}} {{.Status}}'
+          echo "===== DC LOG (tail) ====="
+          docker logs --tail 120 c20-h38-dc 2>&1
+          echo "===== SQL LOG (tail) ====="
+          docker logs --tail 220 c20-h38-mssql 2>&1
+          echo "===== C20 TEMP FILES ====="
+          ls -l /tmp/c20 2>/dev/null
+
+      - name: Teardown (always)
+        if: always()
+        run: |
+          set +e
+          docker compose --env-file /tmp/c20/c20.env -p c20-h38 \
+            -f poc/c20-h38/compose.yml down -v --remove-orphans
+          echo "C20_CONTAINERS_AFTER_TEARDOWN"
+          docker ps -a --filter name=c20-h38 --format '{{.Names}} {{.Status}}'
+          rm -rf /tmp/c20
+          echo "C20_TEMP_REMOVED=$([ ! -e /tmp/c20 ] && echo yes || echo no)"
