@@ -95,7 +95,7 @@ jobs:
           <configuration>
             <packageSources>
               <clear />
-              <add key="CorpFeed" value="http://127.0.0.1:8081/v3/index.json" />
+              <add key="CorpFeed" value="http://127.0.0.1:8081/v3/index.json" allowInsecureConnections="true" />
             </packageSources>
           </configuration>
           EOF
@@ -116,7 +116,7 @@ jobs:
           <configuration>
             <packageSources>
               <clear />
-              <add key="H48Feed" value="http://127.0.0.1:8080/v3/index.json" />
+              <add key="H48Feed" value="http://127.0.0.1:8080/v3/index.json" allowInsecureConnections="true" />
             </packageSources>
             <packageSourceCredentials>
               <H48Feed>
@@ -152,7 +152,7 @@ jobs:
           <configuration>
             <packageSources>
               <clear />
-              <add key="CorpFeed" value="http://127.0.0.1:8080/v3/index.json" />
+              <add key="CorpFeed" value="http://127.0.0.1:8080/v3/index.json" allowInsecureConnections="true" />
             </packageSources>
             <packageSourceCredentials>
               <CorpFeed>
