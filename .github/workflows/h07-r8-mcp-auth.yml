@@ -1,0 +1,125 @@
+name: H07 r8 MCP remote transport authorization repair census (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Generate MCP remote templates and inspect package/endpoint/tool
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r8"; mkdir -p "$WORK"; cd "$WORK"
+          for sdk in 11 10; do
+            T="$HOME/.dotnet$sdk/dotnet"
+            echo "===== H07R8 TEMPLATE SDK $sdk ====="
+            "$T" new mcpserver --transport remote --no-restore -n H07MCP$sdk -o mcp$sdk
+            echo "--- mcp$sdk/Program.cs"
+            cat "mcp$sdk/Program.cs"
+            echo "--- mcp$sdk Project csproj"
+            find "mcp$sdk" -maxdepth 2 -name '*.csproj' -exec sh -c 'echo "### $1"; cat "$1"' _ {} \;
+            echo "--- mcp$sdk http file"
+            find "mcp$sdk" -maxdepth 3 -name '*.http' -exec sh -c 'echo "### $1"; cat "$1"' _ {} \;
+            echo "--- mcp$sdk RandomNumberTools"
+            find "mcp$sdk" -maxdepth 3 -name 'RandomNumberTools.cs' -exec cat {} \;
+          done
+      - name: Build and run MCP remote stock, Origin and repaired-auth arms
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r8"; cd "$WORK"
+          call_mcp() {
+            local port="$1" label="$2" origin="$3" auth="$4"
+            echo "----- ${label} tools/call get_random_number -----"
+            local args=(-s -m 12 -D - -X POST "http://127.0.0.1:${port}/")
+            args+=(-H "Accept: application/json, text/event-stream" -H "Content-Type: application/json" -H "MCP-Protocol-Version: 2025-11-25")
+            if [ -n "$origin" ]; then args+=(-H "Origin: ${origin}"); fi
+            if [ -n "$auth" ]; then args+=(-H "X-H07-Auth: yes"); fi
+            args+=(--data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_random_number"}}')
+            curl "${args[@]}" | tr -d '\r' | tail -25 | cut -c1-400
+          }
+          start_app() {
+            local dir="$1" sdk="$2" name="$3" port="$4"
+            local T="$HOME/.dotnet$sdk/dotnet"
+            local dll
+            dll=$(find "$dir/bin/Release" -maxdepth 3 -name "${name}.dll" | head -1)
+            dll=$(realpath "$dll")
+            (cd "$dir" && ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="http://127.0.0.1:${port}" "$T" "$dll" > app.log 2>&1 & echo $! > app.pid)
+            for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:${port}/" ; then break; fi; sleep 1; done
+          }
+          stop_app() { local dir="$1"; kill "$(cat "$dir/app.pid")" 2>/dev/null || true; sleep 2; echo "----- $dir app.log tail -----"; tail -8 "$dir/app.log" || true; }
+          echo "===== H07R8 BUILD stock mcp11 ====="
+          (cd mcp11 && "$HOME/.dotnet11/dotnet" build -c Release --nologo -v:minimal >/dev/null)
+          start_app mcp11 11 H07MCP11 18311
+          call_mcp 18311 "stock-11-unauth" "" ""
+          call_mcp 18311 "stock-11-origin-evil" "https://evil.example" ""
+          call_mcp 18311 "stock-11-origin-none-again" "" ""
+          stop_app mcp11
+          echo "===== H07R8 PACKAGE METADATA ====="
+          find "$HOME/.nuget/packages" -maxdepth 2 -iname "modelcontextprotocol*" | head -10
+          find "$HOME/.nuget/packages" -maxdepth 5 -iname "ModelContextProtocol.AspNetCore.xml" -o -iname "ModelContextProtocol.Core.xml" | head -10
+          for f in $(find "$HOME/.nuget/packages" -maxdepth 6 -iname "*.xml" -path "*modelcontextprotocol*" | head -4); do
+            echo "### $f"
+            grep -i -E "AllowedOrigins|Origin|RequireAuthorization|Stateless|OAuth|HttpServerTransportOptions|Authorization" "$f" | head -40 || true
+          done
+          echo "===== H07R8 BUILD stock mcp10 ====="
+          (cd mcp10 && "$HOME/.dotnet10/dotnet" build -c Release --nologo -v:minimal >/dev/null)
+          start_app mcp10 10 H07MCP10 18310
+          call_mcp 18310 "stock-10-unauth" "" ""
+          stop_app mcp10
+          echo "===== H07R8 REPAIR ARM ====="
+          cp -r mcp11 mcpfix
+          sed -i '1i using Microsoft.AspNetCore.Authentication;' mcpfix/Program.cs
+          sed -i 's|var builder = WebApplication.CreateBuilder(args);|var builder = WebApplication.CreateBuilder(args);\nbuilder.Services.AddAuthentication("H07").AddScheme<AuthenticationSchemeOptions, H07AuthHandler>("H07", null);\nbuilder.Services.AddAuthorization();|' mcpfix/Program.cs
+          sed -i 's|app.MapMcp();|app.MapMcp().RequireAuthorization();|' mcpfix/Program.cs
+          cat > mcpfix/Auth.cs <<'CS'
+          using System.Security.Claims;
+          using System.Text.Encodings.Web;
+          using Microsoft.AspNetCore.Authentication;
+          using Microsoft.Extensions.Options;
+          using Microsoft.Extensions.Logging;
+          
+          public sealed class H07AuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
+          {
+              public H07AuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+                  : base(options, logger, encoder) { }
+          
+              protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+              {
+                  if (Request.Headers["X-H07-Auth"] != "yes")
+                  {
+            return Task.FromResult(AuthenticateResult.NoResult());
+                  }
+                  var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "h07") }, Scheme.Name);
+                  return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+              }
+          }
+          CS
+          echo "--- repaired Program.cs"; sed -n '1,25p' mcpfix/Program.cs
+          (cd mcpfix && "$HOME/.dotnet11/dotnet" build -c Release --nologo -v:minimal >/dev/null)
+          start_app mcpfix 11 H07MCP11 18312
+          call_mcp 18312 "repaired-11-unauth" "" ""
+          call_mcp 18312 "repaired-11-auth" "" "yes"
+          call_mcp 18312 "repaired-11-auth-origin-evil" "https://evil.example" "yes"
+          stop_app mcpfix
