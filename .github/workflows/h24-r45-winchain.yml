@@ -44,10 +44,10 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\dotnet-install.ps1 -Version 11.0.101 -InstallDir C:\h24r45\dotnet11
           Write-Host "H24R45_SDK10=$(& C:\h24r45\dotnet10\dotnet.exe --version 2>&1)"
           Write-Host "H24R45_SDK11=$(& C:\h24r45\dotnet11\dotnet.exe --version 2>&1)"
-      - name: Phase setup (admin: users, inert apps, base ACLs)
+      - name: Phase setup (admin - users, inert apps, base ACLs)
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase setup
-      - name: Phase1 positive control (admin: MSBuild extension-props import on served SDKs)
+      - name: Phase1 positive control (admin - MSBuild extension-props import on served SDKs)
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase phase1
       - name: Plant pre (standard local user h24atk)
