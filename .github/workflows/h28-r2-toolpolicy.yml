@@ -28,15 +28,16 @@ jobs:
           export DOTNET_NOLOGO=1
           export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
           uname -a
-          for spec in "10.0.405 net10.0 $RUNNER_TEMP/dotnet10" "11.0.101 net11.0 $RUNNER_TEMP/dotnet11"; do
+          for spec in "10.0.405 net10.0 $RUNNER_TEMP/dotnet10 1.0.0" "11.0.101 net11.0 $RUNNER_TEMP/dotnet11 2.0.0"; do
             set -- $spec
-            VER="$1"; TFM="$2"; ROOT="$3"
+            VER="$1"; TFM="$2"; ROOT="$3"; PKGVER="$4"
             export DOTNET_ROOT="$ROOT"
             export PATH="$ROOT:$PATH"
             echo "########## TRAIN $VER TFM $TFM ##########"
             "$ROOT/dotnet" --version
             W="$RUNNER_TEMP/h28r2-$VER"
             rm -rf "$W"; mkdir -p "$W/feed" "$W/toolproj" "$W/libproj" "$W/require/restorelib" "$W/require/restoretool" "$W/require/.config" "$W/accept/restorelib"
+            "$ROOT/dotnet" nuget locals global-packages --clear > "$W/clear.log" 2>&1; echo "clear_global_packages_rc=$?"
             FEED="$W/feed"
 
             cat > "$W/toolproj/h28tool.csproj" <<EOF
@@ -47,7 +48,7 @@ jobs:
               <PackAsTool>true</PackAsTool>
               <ToolCommandName>h28canary</ToolCommandName>
               <PackageId>H28.Canary.Tool</PackageId>
-              <Version>1.0.0</Version>
+              <Version>$PKGVER</Version>
               <Authors>h28</Authors>
               <Description>H28 inert canary tool</Description>
               <NuGetAudit>false</NuGetAudit>
@@ -62,7 +63,7 @@ jobs:
             <PropertyGroup>
               <TargetFramework>$TFM</TargetFramework>
               <PackageId>H28.Canary.Lib</PackageId>
-              <Version>1.0.0</Version>
+              <Version>$PKGVER</Version>
               <Authors>h28</Authors>
               <Description>H28 inert canary library</Description>
               <NuGetAudit>false</NuGetAudit>
@@ -90,13 +91,13 @@ jobs:
             cat > "$W/require/restorelib/restorelib.csproj" <<EOF
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup><TargetFramework>$TFM</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
-            <ItemGroup><PackageReference Include="H28.Canary.Lib" Version="1.0.0" /></ItemGroup>
+            <ItemGroup><PackageReference Include="H28.Canary.Lib" Version="$PKGVER" /></ItemGroup>
           </Project>
           EOF
             cat > "$W/require/restoretool/restoretool.csproj" <<EOF
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup><TargetFramework>$TFM</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
-            <ItemGroup><PackageReference Include="H28.Canary.Tool" Version="1.0.0" /></ItemGroup>
+            <ItemGroup><PackageReference Include="H28.Canary.Tool" Version="$PKGVER" /></ItemGroup>
           </Project>
           EOF
             cp -r "$W/require/restorelib/." "$W/accept/restorelib/"
@@ -109,12 +110,12 @@ jobs:
             ( cd "$W/accept/restorelib" && "$ROOT/dotnet" restore -v:m > "$W/restore_lib_accept.log" 2>&1 ); R3=$?; echo "restore_lib_accept_rc=$R3"; tail -3 "$W/restore_lib_accept.log" || true
 
             echo "---- ARM tool_install_require (test: does require reject an unsigned tool?) ----"
-            ( cd "$W/require" && "$ROOT/dotnet" tool install --tool-path "$W/require/tools" --add-source "$FEED" --version 1.0.0 H28.Canary.Tool -v diag > "$W/tool_install_require.log" 2>&1 ); R4=$?
+            ( cd "$W/require" && "$ROOT/dotnet" tool install --tool-path "$W/require/tools" --add-source "$FEED" --version "$PKGVER" H28.Canary.Tool -v diag > "$W/tool_install_require.log" 2>&1 ); R4=$?
             echo "tool_install_require_rc=$R4"; grep -m3 'Skipping signature verification\|NU3004\|not signed\|Tool .* was successfully installed\|error' "$W/tool_install_require.log" || true
             if [ -x "$W/require/tools/h28canary" ]; then echo "tool_installed_require=yes"; "$W/require/tools/h28canary" > "$W/tool_run_require.txt" 2>&1; echo "tool_run_require_rc=$? marker=$(cat "$W/tool_run_require.txt")"; else echo "tool_installed_require=no"; fi
 
             echo "---- ARM tool_install_accept (control: accept installs) ----"
-            ( cd "$W/accept" && "$ROOT/dotnet" tool install --tool-path "$W/accept/tools" --add-source "$FEED" --version 1.0.0 H28.Canary.Tool -v m > "$W/tool_install_accept.log" 2>&1 ); R5=$?
+            ( cd "$W/accept" && "$ROOT/dotnet" tool install --tool-path "$W/accept/tools" --add-source "$FEED" --version "$PKGVER" H28.Canary.Tool -v m > "$W/tool_install_accept.log" 2>&1 ); R5=$?
             echo "tool_install_accept_rc=$R5"; grep -m2 'Tool .* was successfully installed\|error' "$W/tool_install_accept.log" || true
             if [ -x "$W/accept/tools/h28canary" ]; then echo "tool_installed_accept=yes"; "$W/accept/tools/h28canary" > "$W/tool_run_accept.txt" 2>&1; echo "tool_run_accept_rc=$? marker=$(cat "$W/tool_run_accept.txt")"; else echo "tool_installed_accept=no"; fi
 
@@ -125,7 +126,7 @@ jobs:
             "isRoot": true,
             "tools": {
               "h28.canary.tool": {
-                "version": "1.0.0",
+                "version": "$PKGVER",
                 "commands": ["h28canary"]
               }
             }
@@ -134,5 +135,5 @@ jobs:
             ( cd "$W/require" && "$ROOT/dotnet" tool restore -v diag > "$W/tool_restore_require.log" 2>&1 ); R6=$?
             echo "tool_restore_require_rc=$R6"; grep -m3 'Skipping signature verification\|NU3004\|not signed\|Tool .* was successfully restored\|error' "$W/tool_restore_require.log" || true
 
-            echo "#### H28R2 TRAIN $VER SUMMARY: restore_lib_require_rc=$R1 restore_tool_require_rc=$R2 restore_lib_accept_rc=$R3 tool_install_require_rc=$R4 tool_install_accept_rc=$R5 tool_restore_require_rc=$R6 ####"
+            echo "#### H28R2 TRAIN $VER SUMMARY(v$PKGVER): restore_lib_require_rc=$R1 restore_tool_require_rc=$R2 restore_lib_accept_rc=$R3 tool_install_require_rc=$R4 tool_install_accept_rc=$R5 tool_restore_require_rc=$R6 ####"
           done
