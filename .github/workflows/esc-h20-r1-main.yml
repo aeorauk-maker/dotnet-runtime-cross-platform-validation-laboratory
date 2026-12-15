@@ -63,17 +63,31 @@ jobs:
           $wslIp = ($ipOut -split '\s+')[0]
           Write-Host "ESCH20|WSL|ip=$wslIp"
           if ([string]::IsNullOrWhiteSpace($wslIp)) { throw 'no WSL IP' }
+          $o = $wslIp.Split('.')
+          if ($o.Length -ne 4) { throw "unexpected WSL IP $wslIp" }
+          $alias = 200..205 | ForEach-Object { "$($o[0]).$($o[1]).$($o[2]).$_" }
+          $allHosts = @($wslIp) + $alias
+          Write-Host "ESCH20|WSL|aliases=$($alias -join ',')|hosts=$($allHosts -join ',')"
+          $addCmd = ($alias | ForEach-Object { "ip addr add $_/32 dev eth0 2>&1 || true;" }) -join ' '
+          & wsl.exe -d $distro -u root -- bash -lc $addCmd 2>&1 | ForEach-Object { Write-Host "ESCH20|WSL|aliasadd|$_" }
+          $addrOut = (& wsl.exe -d $distro -u root -- bash -lc "ip -4 addr show dev eth0" 2>&1 | Out-String)
+          Write-Host "ESCH20|WSL|eth0=$($addrOut -replace '\s+', ' ')"
 
           $ws = $env:GITHUB_WORKSPACE
           $wslWs = '/mnt/' + $ws.Substring(0, 1).ToLower() + $ws.Substring(2).Replace('\', '/')
           $logWin = Join-Path $PWD 'esc-h20/wsl-smb-listener.log'
+          $outWin = Join-Path $PWD 'esc-h20/wsl-listener-stdout.log'
+          $errWin = Join-Path $PWD 'esc-h20/wsl-listener-stderr.log'
           $logWsl = "$wslWs/esc-h20/wsl-smb-listener.log"
           $scriptWsl = "$wslWs/esc-h20/wsl-smblisten.py"
           Remove-Item $logWin -ErrorAction SilentlyContinue
+          Remove-Item $outWin -ErrorAction SilentlyContinue
+          Remove-Item $errWin -ErrorAction SilentlyContinue
           Write-Host "ESCH20|WSL|workspace=$wslWs"
+          $check = (& wsl.exe -d $distro -u root -- bash -lc "ls -l $scriptWsl; /usr/bin/python3 --version" 2>&1 | Out-String)
+          Write-Host "ESCH20|WSL|script_check=$($check -replace '\s+', ' ')"
 
-          $listenerArg = "python3 $scriptWsl $logWsl"
-          $proc = Start-Process -FilePath "wsl.exe" -ArgumentList @("-d", $distro, "-u", "root", "--", "bash", "-lc", $listenerArg) -NoNewWindow -PassThru
+          $proc = Start-Process -FilePath "wsl.exe" -ArgumentList @("-d", $distro, "-u", "root", "--", "/usr/bin/python3", $scriptWsl, $logWsl) -NoNewWindow -PassThru -RedirectStandardOutput $outWin -RedirectStandardError $errWin
           Write-Host "ESCH20|WSL|listener_winpid=$($proc.Id)"
           $ready = $false
           for ($i = 0; $i -lt 40; $i++) {
@@ -86,16 +100,34 @@ jobs:
           Write-Host "ESCH20|WSL|listener_ready=$ready"
           if (-not $ready) {
             Write-Host "ESCH20|WSL|listener_log=$(Get-Content $logWin -Raw -ErrorAction SilentlyContinue)"
+            Write-Host "ESCH20|WSL|listener_stdout=$(Get-Content $outWin -Raw -ErrorAction SilentlyContinue)"
+            Write-Host "ESCH20|WSL|listener_stderr=$(Get-Content $errWin -Raw -ErrorAction SilentlyContinue)"
           }
 
-          & .\esc-h20\out-10.0.13\EscH20Probe.exe uri $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          foreach ($a in $allHosts) {
+            $ok = $false
+            try {
+              $tc = New-Object System.Net.Sockets.TcpClient
+              $ar = $tc.BeginConnect($a, 445, $null, $null)
+              if ($ar.AsyncWaitHandle.WaitOne(2000)) {
+                $tc.EndConnect($ar)
+                $ok = $true
+              }
+              $tc.Close()
+            } catch {
+              $ok = $false
+            }
+            Write-Host "ESCH20|ALIAS_CHECK|host=$a|tcp445=$ok"
+          }
+
+          & .\esc-h20\out-10.0.13\EscH20Probe.exe uri $alias[0] 2>&1 | ForEach-Object { Write-Host $_ }
           Write-Host "ESCH20|PHASE|10.0.13|begin"
-          & .\esc-h20\out-10.0.13\EscH20Probe.exe matrix $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          & .\esc-h20\out-10.0.13\EscH20Probe.exe matrix @allHosts 2>&1 | ForEach-Object { Write-Host $_ }
           Write-Host "ESCH20|PHASE|10.0.13|end|exit=$LASTEXITCODE"
           Start-Sleep -Seconds 3
-          & .\esc-h20\out-10.0.12\EscH20Probe.exe uri $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          & .\esc-h20\out-10.0.12\EscH20Probe.exe uri $alias[0] 2>&1 | ForEach-Object { Write-Host $_ }
           Write-Host "ESCH20|PHASE|10.0.12|begin"
-          & .\esc-h20\out-10.0.12\EscH20Probe.exe matrix $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          & .\esc-h20\out-10.0.12\EscH20Probe.exe matrix @allHosts 2>&1 | ForEach-Object { Write-Host $_ }
           Write-Host "ESCH20|PHASE|10.0.12|end|exit=$LASTEXITCODE"
 
           Start-Sleep -Seconds 2
@@ -104,6 +136,7 @@ jobs:
           Write-Host "ESCH20|WLSLISTENER|END"
           & wsl.exe -d $distro -u root -- pkill -f wsl-smblisten.py 2>&1 | ForEach-Object { Write-Host "ESCH20|WSL|pkill|$_" }
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          exit 0
 
       - name: Summary
         if: always()
