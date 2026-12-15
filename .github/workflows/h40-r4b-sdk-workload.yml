@@ -1,0 +1,157 @@
+name: H40 r4b standard-user SDK workload self-elevation marker probe (inert)
+run-name: H40 r4b standard-user SDK workload marker probe with execution fallback (inert)
+
+# H40 round 4, 2026-12-15. Inert, sanitized probe. Public .NET SDK and an ephemeral
+# local standard user; no secrets, no real user data, no external systems beyond
+# dot.net/builds.dotnet.microsoft.com for the SDK archive.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - name: Context
+        shell: pwsh
+        run: |
+          "H40R4B-RUNNER: $env:RUNNER_OS $env:ImageOS $env:ImageVersion"
+          "H40R4B-USER: $(whoami)"
+          "H40R4B-SDKS:"; dotnet --list-sdks
+      - name: Create standard user; test execution; install SDK 11.0.101; add marker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pwPlain = 'H40r4!Passw0rd#2026'
+          "H40PW=$pwPlain" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if (Get-LocalUser -Name h40std -ErrorAction SilentlyContinue) { Remove-LocalUser -Name h40std }
+          New-LocalUser -Name h40std -Password (ConvertTo-SecureString $pwPlain -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword | Out-Null
+          try { Add-LocalGroupMember -Group 'Users' -Member 'h40std' -ErrorAction SilentlyContinue } catch {}
+          New-Item -ItemType Directory -Force -Path 'C:\h40work','C:\h40work\temp','C:\h40work\home','C:\h40sdk','C:\Users\h40std\AppData\Local\Temp' | Out-Null
+          icacls 'C:\h40work' /grant "h40std:(OI)(CI)F" /T /Q | Out-Null
+          icacls 'C:\Users\h40std' /grant "h40std:(OI)(CI)F" /T /Q | Out-Null
+          # execution test via credential
+          $cred = New-Object System.Management.Automation.PSCredential('h40std', (ConvertTo-SecureString $pwPlain -AsPlainText -Force))
+          try {
+            $cp = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c whoami > C:\h40work\who-cred.txt' -Credential $cred -WorkingDirectory 'C:\h40work' -WindowStyle Hidden -PassThru
+            $cp.WaitForExit(30000) | Out-Null
+            "H40R4B-CRED-EXIT=$($cp.ExitCode)"
+          } catch { "H40R4B-CRED-ERR=$($_.Exception.Message)" }
+          "H40R4B-WHO-CRED=[$(Get-Content 'C:\h40work\who-cred.txt' -Raw -ErrorAction SilentlyContinue)]"
+          # execution test via scheduled task
+          $ta = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c whoami > C:\h40work\who-task.txt' -WorkingDirectory 'C:\h40work'
+          $tt = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(1)
+          try {
+            Register-ScheduledTask -TaskName 'H40R4Who' -Action $ta -Trigger $tt -User 'h40std' -Password $pwPlain -RunLevel Limited -Force | Out-Null
+            Start-ScheduledTask -TaskName 'H40R4Who'
+            Start-Sleep -Seconds 15
+            "H40R4B-WHO-TASK=[$(Get-Content 'C:\h40work\who-task.txt' -Raw -ErrorAction SilentlyContinue)]"
+            "H40R4B-WHO-TASK-INFO=[$((Get-ScheduledTaskInfo -TaskName 'H40R4Who' -ErrorAction SilentlyContinue | Format-List * | Out-String) -replace "`r?`n",' ')]"
+          } catch { "H40R4B-TASK-ERR=$($_.Exception.Message)" }
+          # install SDK into C:\h40sdk
+          try {
+            Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile 'C:\h40work\dotnet-install.ps1' -UseBasicParsing
+            & 'C:\h40work\dotnet-install.ps1' -Version 11.0.101 -InstallDir 'C:\h40sdk' -NoPath
+            "H40R4B-INSTALL=dotnet-install-ok"
+          } catch { "H40R4B-INSTALL-ERR=$($_.Exception.Message)" }
+          if (-not (Test-Path 'C:\h40sdk\dotnet.exe')) {
+            "H40R4B-FALLBACK-ROBOCOPY"
+            robocopy 'C:\Program Files\dotnet' 'C:\h40sdk' /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 /MT:16 | Out-Null
+            "H40R4B-ROBOCOPY=$LASTEXITCODE"
+          }
+          $vers = Get-ChildItem 'C:\h40sdk\sdk' -Directory | Select-Object -ExpandProperty Name
+          "H40R4B-SDK-COPY=$($vers -join ',')"
+          $bands = @()
+          foreach ($v in $vers) { if ($v -match '^(\d+)\.(\d+)\.(\d+)') { $bands += ("{0}.{1}.{2}" -f $matches[1], $matches[2], ([math]::Floor([int]$matches[3] / 100) * 100)); $bands += $v } }
+          $bands = $bands | Sort-Object -Unique
+          "H40R4B-BANDS=$($bands -join ',')"
+          foreach ($b in $bands) { $d = "C:\h40sdk\metadata\workloads\$b\installertype"; New-Item -ItemType Directory -Force -Path $d | Out-Null; Set-Content -Path "$d\msi" -Value '' }
+          icacls 'C:\h40sdk' /grant "h40std:(OI)(CI)F" /T /Q | Out-Null
+          "H40R4B-VERSION=$((& 'C:\h40sdk\dotnet.exe' --version 2>&1) | Out-String)"
+          [IO.File]::WriteAllBytes('C:\h40work\run-dotnet.ps1', [Convert]::FromBase64String('JEVycm9yQWN0aW9uUHJlZmVyZW5jZSA9ICdDb250aW51ZScKJGVudjpET1RORVRfQ0xJX0hPTUUgPSAnQzpcaDQwd29ya1xob21lJwokZW52OkRPVE5FVF9DTElfVEVMRU1FVFJZX09QVE9VVCA9ICcxJwokZW52OkRPVE5FVF9OT0xPR08gPSAnMScKJGVudjpURU1QID0gJ0M6XGg0MHdvcmtcdGVtcCcKJGVudjpUTVAgPSAnQzpcaDQwd29ya1x0ZW1wJwokb3V0ID0gJ0M6XGg0MHdvcmtccmVzdWx0LnR4dCcKZnVuY3Rpb24gQWRkLUxvZyhbc3RyaW5nXSRzKSB7ICRzIHwgT3V0LUZpbGUgLUZpbGVQYXRoICRvdXQgLUFwcGVuZCAtRW5jb2RpbmcgdXRmOCB9CiJzdGFydD0kKEdldC1EYXRlIC1Gb3JtYXQgbykiIHwgT3V0LUZpbGUgJG91dCAtRW5jb2RpbmcgdXRmOApBZGQtTG9nICJ3aG9hbWk9JCh3aG9hbWkpIgokaWQgPSBbU2VjdXJpdHkuUHJpbmNpcGFsLldpbmRvd3NJZGVudGl0eV06OkdldEN1cnJlbnQoKQokcHIgPSBOZXctT2JqZWN0IFNlY3VyaXR5LlByaW5jaXBhbC5XaW5kb3dzUHJpbmNpcGFsKCRpZCkKQWRkLUxvZyAiaXNBZG1pbj0kKCRwci5Jc0luUm9sZShbU2VjdXJpdHkuUHJpbmNpcGFsLldpbmRvd3NCdWlsdEluUm9sZV06OkFkbWluaXN0cmF0b3IpKSIKQWRkLUxvZyAiaXNQcml2aWxlZ2VkPSQoW0Vudmlyb25tZW50XTo6SXNQcml2aWxlZ2VkUHJvY2VzcykiCnRyeSB7CiAgICBTZXQtQ29udGVudCAtUGF0aCAnQzpcaDQwc2RrXGg0MHN0ZC13cml0ZS10ZXN0LnR4dCcgLVZhbHVlICJoNDBzdGQgJChHZXQtRGF0ZSAtRm9ybWF0IG8pIgogICAgQWRkLUxvZyAnd3JpdGVfdGVzdD1ZRVMnCn0gY2F0Y2ggewogICAgQWRkLUxvZyAid3JpdGVfdGVzdD1OTyAkKCRfLkV4Y2VwdGlvbi5NZXNzYWdlKSIKfQp0cnkgewogICAgJHZlciA9ICYgJ0M6XGg0MHNka1xkb3RuZXQuZXhlJyAtLXZlcnNpb24gMj4mMQogICAgQWRkLUxvZyAiZG90bmV0VmVyc2lvbj0kKCR2ZXIgfCBPdXQtU3RyaW5nKSIKfSBjYXRjaCB7CiAgICBBZGQtTG9nICJkb3RuZXRWZXJzaW9uRXJyb3I9JCgkXy5FeGNlcHRpb24uTWVzc2FnZSkiCn0KJG1vZGUgPSAnd29ya2xvYWQtc2V0Jwokc3RhdGVzID0gR2V0LUNoaWxkSXRlbSAnQzpcUHJvZ3JhbURhdGFcZG90bmV0XHdvcmtsb2FkcycgLVJlY3Vyc2UgLUZpbHRlciBkZWZhdWx0Lmpzb24gLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUKZm9yZWFjaCAoJHNmIGluICRzdGF0ZXMpIHsKICAgICRjID0gR2V0LUNvbnRlbnQgJHNmLkZ1bGxOYW1lIC1SYXcgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUKICAgIEFkZC1Mb2cgIlNUQVRFICQoJHNmLkZ1bGxOYW1lKTogJGMiCiAgICBpZiAoJGMgLW1hdGNoICcoP2kpInVzZVdvcmtsb2FkU2V0cyJccyo6XHMqdHJ1ZScpIHsgJG1vZGUgPSAnbWFuaWZlc3RzJyB9Cn0KQWRkLUxvZyAibW9kZT0kbW9kZSIKJHAgPSBTdGFydC1Qcm9jZXNzIC1GaWxlUGF0aCAnQzpcaDQwc2RrXGRvdG5ldC5leGUnIC1Bcmd1bWVudExpc3QgQCgnd29ya2xvYWQnLCdjb25maWcnLCctLXVwZGF0ZS1tb2RlJywkbW9kZSkgLVBhc3NUaHJ1IC1Ob05ld1dpbmRvdyAtUmVkaXJlY3RTdGFuZGFyZE91dHB1dCAnQzpcaDQwd29ya1xzdGRvdXQudHh0JyAtUmVkaXJlY3RTdGFuZGFyZEVycm9yICdDOlxoNDB3b3JrXHN0ZGVyci50eHQnIC1Xb3JraW5nRGlyZWN0b3J5ICdDOlxoNDB3b3JrJwppZiAoLW5vdCAkcC5XYWl0Rm9yRXhpdCgxODAwMDApKSB7CiAgICBBZGQtTG9nICd0aW1lZF9vdXQ9WUVTJwogICAgdHJ5IHsgJHAuS2lsbCgpIH0gY2F0Y2gge30KfSBlbHNlIHsKICAgIEFkZC1Mb2cgImV4aXQ9JCgkcC5FeGl0Q29kZSkiCn0KQWRkLUxvZyAiZW5kPSQoR2V0LURhdGUgLUZvcm1hdCBvKSIK'))
+          icacls 'C:\h40work\run-dotnet.ps1' /grant "h40std:F" /Q | Out-Null
+          $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\h40work\run-dotnet.ps1' -WorkingDirectory 'C:\h40work'
+          $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(1)
+          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 6)
+          Register-ScheduledTask -TaskName 'H40R4Workload' -Action $action -Trigger $trigger -User 'h40std' -Password $pwPlain -RunLevel Limited -Settings $settings -Force | Out-Null
+          "H40R4B-SETUP-DONE"
+      - name: Marker arm - start standard-user workload command
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Remove-Item 'C:\h40work\result.txt','C:\h40work\stdout.txt','C:\h40work\stderr.txt' -ErrorAction SilentlyContinue
+          if (Test-Path 'C:\h40work\who-cred.txt') {
+            "H40R4B-MARKER-VIA=cred"
+            $cred = New-Object System.Management.Automation.PSCredential('h40std', (ConvertTo-SecureString $env:H40PW -AsPlainText -Force))
+            try {
+              $cp = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\h40work\run-dotnet.ps1' -Credential $cred -WorkingDirectory 'C:\h40work' -WindowStyle Hidden -PassThru
+              $cp.WaitForExit(300000) | Out-Null
+              "H40R4B-MARKER-VIA-EXIT=$($cp.ExitCode)"
+            } catch { "H40R4B-MARKER-VIA-ERR=$($_.Exception.Message)" }
+          } else {
+            "H40R4B-MARKER-VIA=task"
+            Start-ScheduledTask -TaskName 'H40R4Workload'
+          }
+          "H40R4B-MARKER-STARTED"
+          for ($i = 0; $i -lt 84; $i++) {
+            if (Test-Path 'C:\h40work\result.txt') {
+              $r = Get-Content 'C:\h40work\result.txt' -Raw
+              if ($r -match 'end=') { break }
+            }
+            Start-Sleep -Seconds 5
+          }
+          "H40R4B-MARKER-RESULT:"; Get-Content 'C:\h40work\result.txt' -ErrorAction SilentlyContinue
+          "H40R4B-MARKER-OUT:"; Get-Content 'C:\h40work\stdout.txt' -ErrorAction SilentlyContinue
+          "H40R4B-MARKER-ERR:"; Get-Content 'C:\h40work\stderr.txt' -ErrorAction SilentlyContinue
+          "H40R4B-MARKER-LOGS:"
+          Get-ChildItem 'C:\h40work\temp','C:\Users\h40std\AppData\Local\Temp' -Filter 'Microsoft.NET.Workload_*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            "LOG=$($_.FullName)"; Get-Content $_.FullName -Raw
+          }
+          "H40R4B-MARKER-TASKINFO=[$((Get-ScheduledTaskInfo -TaskName 'H40R4Workload' -ErrorAction SilentlyContinue | Format-List * | Out-String) -replace "`r?`n",' ')]"
+          'H40R4B-MARKER-END'
+      - name: Remove marker and rerun control
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-ChildItem 'C:\h40sdk\metadata\workloads' -Recurse -Filter msi -File | Where-Object { $_.Directory.Name -eq 'installertype' } | Remove-Item -Force -ErrorAction SilentlyContinue
+          "H40R4B-MARKERS-REMAINING=$(@(Get-ChildItem 'C:\h40sdk\metadata\workloads' -Recurse -Filter msi -File -ErrorAction SilentlyContinue).Count)"
+          Remove-Item 'C:\h40work\result.txt','C:\h40work\stdout.txt','C:\h40work\stderr.txt' -ErrorAction SilentlyContinue
+          Remove-Item 'C:\h40work\temp\Microsoft.NET.Workload_*.log' -ErrorAction SilentlyContinue
+          if (Test-Path 'C:\h40work\who-cred.txt') {
+            "H40R4B-NOMARKER-VIA=cred"
+            $cred = New-Object System.Management.Automation.PSCredential('h40std', (ConvertTo-SecureString $env:H40PW -AsPlainText -Force))
+            try {
+              $cp = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\h40work\run-dotnet.ps1' -Credential $cred -WorkingDirectory 'C:\h40work' -WindowStyle Hidden -PassThru
+              $cp.WaitForExit(300000) | Out-Null
+              "H40R4B-NOMARKER-VIA-EXIT=$($cp.ExitCode)"
+            } catch { "H40R4B-NOMARKER-VIA-ERR=$($_.Exception.Message)" }
+          } else {
+            "H40R4B-NOMARKER-VIA=task"
+            Start-ScheduledTask -TaskName 'H40R4Workload'
+          }
+          for ($i = 0; $i -lt 60; $i++) {
+            if (Test-Path 'C:\h40work\result.txt') {
+              $r = Get-Content 'C:\h40work\result.txt' -Raw
+              if ($r -match 'end=') { break }
+            }
+            Start-Sleep -Seconds 5
+          }
+          "H40R4B-NOMARKER-RESULT:"; Get-Content 'C:\h40work\result.txt' -ErrorAction SilentlyContinue
+          "H40R4B-NOMARKER-OUT:"; Get-Content 'C:\h40work\stdout.txt' -ErrorAction SilentlyContinue
+          "H40R4B-NOMARKER-ERR:"; Get-Content 'C:\h40work\stderr.txt' -ErrorAction SilentlyContinue
+          "H40R4B-NOMARKER-LOGS:"
+          Get-ChildItem 'C:\h40work\temp','C:\Users\h40std\AppData\Local\Temp' -Filter 'Microsoft.NET.Workload_*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            "LOG=$($_.FullName)"; Get-Content $_.FullName -Raw
+          }
+          "H40R4B-NOMARKER-END"
+      - name: Cleanup local test user/task
+        shell: pwsh
+        run: |
+          Get-ScheduledTask -TaskName 'H40R4Workload','H40R4Who' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+          Get-Process dotnet -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\h40sdk\*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Remove-LocalUser -Name h40std -ErrorAction SilentlyContinue
+          "H40R4B-CLEANUP-DONE"
