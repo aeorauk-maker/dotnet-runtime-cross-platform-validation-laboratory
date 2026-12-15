@@ -50,7 +50,7 @@ jobs:
             f=$(find "$D" -maxdepth 5 -iname "$pat" 2>/dev/null | head -1)
             echo "H48R7 KEY=$pat COUNT=$n FIRST=[$f]"
           done
-      - name: Windows: check the VS tree for the legacy/VS-only binaries
+      - name: "Windows: check the VS tree for the legacy/VS-only binaries"
         if: runner.os == 'Windows'
         shell: bash
         run: |
