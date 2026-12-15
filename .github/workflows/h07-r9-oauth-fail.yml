@@ -1,0 +1,127 @@
+name: H07 r9 OAuth OnCreatingTicket failure-result follow-up (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Build and run OAuth OnCreatingTicket fail/throw arms on 11.0.1 and 10.0.16
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r9"; mkdir -p "$WORK"; cd "$WORK"
+          cat > r9oauth.csproj <<'CSPROJ_EOF'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>h07-r9-oauth</AssemblyName>
+              <RootNamespace>H07.R9.OAuth</RootNamespace>
+            </PropertyGroup>
+          </Project>
+          CSPROJ_EOF
+          cat > Program.cs <<'PROGRAM_EOF'
+          using System.Diagnostics;
+          using System.Net;
+          using System.Security.Claims;
+          using System.Security.Cryptography;
+          using Microsoft.AspNetCore.Authentication;
+          using Microsoft.AspNetCore.Authentication.Cookies;
+          using Microsoft.AspNetCore.Authentication.OAuth;
+
+          var mode = Environment.GetEnvironmentVariable("H07_MODE") ?? "fail";
+          var builder = WebApplication.CreateBuilder(Array.Empty<string>());
+          builder.Logging.ClearProviders();
+          builder.WebHost.UseUrls("http://127.0.0.1:18400");
+          const string baseUrl = "http://127.0.0.1:18400";
+          builder.Services.AddAuthentication(o => { o.DefaultScheme = "Cookies"; o.DefaultChallengeScheme = "OAuth"; })
+              .AddCookie("Cookies")
+              .AddOAuth("OAuth", o =>
+              {
+                  o.ClientId = "h07";
+                  o.ClientSecret = "h07";
+                  o.AuthorizationEndpoint = baseUrl + "/authorize";
+                  o.TokenEndpoint = baseUrl + "/token";
+                  o.UserInformationEndpoint = baseUrl + "/userinfo";
+                  o.CallbackPath = "/signin-oauth";
+                  o.SignInScheme = "Cookies";
+                  o.Scope.Add("h07");
+                  o.ClaimActions.MapJsonKey("name", "name");
+                  o.Events.OnCreatingTicket = ctx =>
+                  {
+                      if (mode == "fail") { ctx.Fail("h07 OnCreatingTicket failure"); }
+                      else if (mode == "throw") { throw new InvalidOperationException("h07 OnCreatingTicket throw"); }
+                      return Task.CompletedTask;
+                  };
+              });
+          builder.Services.AddAuthorization();
+          var app = builder.Build();
+          app.UseAuthentication();
+
+          static string Sha(string path) { using var f = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant(); }
+          var oauthAsm = typeof(OAuthOptions).Assembly;
+          var fvi = FileVersionInfo.GetVersionInfo(oauthAsm.Location);
+          Console.WriteLine($"H07R9-ENV runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} mode={mode} oauthAsm={oauthAsm.GetName().Name} version={oauthAsm.GetName().Version} fileVersion={fvi.FileVersion} informational={fvi.ProductVersion} sha256={Sha(oauthAsm.Location)}");
+          Console.WriteLine($"H07R9-ENV handlerBase={typeof(OAuthHandler<OAuthOptions>).BaseType?.FullName} contextBase={typeof(OAuthCreatingTicketContext).BaseType?.FullName}");
+
+          app.MapGet("/authorize", (HttpContext ctx) =>
+          {
+              var q = ctx.Request.Query;
+              var redirect = q["redirect_uri"].ToString();
+              var state = q["state"].ToString();
+              return Results.Redirect($"{redirect}?code=h07code&state={Uri.EscapeDataString(state)}");
+          });
+          app.MapPost("/token", () => Results.Json(new { access_token = "h07token", token_type = "Bearer", expires_in = "3600" }));
+          app.MapGet("/userinfo", () => Results.Json(new { id = "1", name = "alice", email = "alice@h07.example" }));
+          app.MapGet("/challenge", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/whoami" }, new[] { "OAuth" }));
+          app.MapGet("/whoami", (ClaimsPrincipal u) => Results.Json(new { authenticated = u.Identity?.IsAuthenticated ?? false, name = u.Identity?.Name }));
+          app.MapGet("/selftest", async () =>
+          {
+              var handler = new HttpClientHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = true };
+              using var client = new HttpClient(handler) { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(30) };
+              string challengeStatus;
+              try { using var r = await client.GetAsync("/challenge"); challengeStatus = $"{(int)r.StatusCode} {r.StatusCode}"; }
+              catch (Exception ex) { challengeStatus = "EXCEPTION " + ex.GetType().Name; }
+              using var who = await client.GetAsync("/whoami");
+              var whoBody = await who.Content.ReadAsStringAsync();
+              Console.WriteLine($"H07R9-ARM mode={mode} challenge={challengeStatus} whoami={(int)who.StatusCode} body={whoBody}");
+              return Results.Json(new { mode, challenge = challengeStatus, whoami = whoBody });
+          });
+          app.Run();
+          PROGRAM_EOF
+          for sdk in 11 10; do
+            T="$HOME/.dotnet$sdk/dotnet"
+            tfm="net$sdk.0"
+            echo "===== H07R9 BUILD SDK $sdk ($tfm) ====="
+            "$T" build -c Release --nologo -v:minimal -p:TargetFrameworks="$tfm"
+            for m in fail throw; do
+              echo "===== H07R9 RUN SDK $sdk mode=$m ====="
+              H07_MODE="$m" ASPNETCORE_ENVIRONMENT=Production "$T" "bin/Release/$tfm/h07-r9-oauth.dll" > "app-$sdk-$m.log" 2>&1 &
+              pid=$!
+              for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:18400/whoami" ; then break; fi; sleep 1; done
+              curl -s -m 25 "http://127.0.0.1:18400/selftest" || true
+              echo
+              kill "$pid" 2>/dev/null || true
+              sleep 2
+              echo "----- app log SDK $sdk mode=$m -----"; grep -a "H07R9-" "app-$sdk-$m.log" || true; tail -5 "app-$sdk-$m.log" || true
+            done
+          done
