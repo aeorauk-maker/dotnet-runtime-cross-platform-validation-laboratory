@@ -1,0 +1,82 @@
+name: H31 R7 B177 OAuth/Google CreatingTicket failure-result served probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out H31 r7 branch
+        uses: actions/checkout@v4
+        with:
+          ref: h31-r7-oauth-20261215T0545Z
+          persist-credentials: false
+      - name: Install exact served SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/h31-di.sh
+          bash /tmp/h31-di.sh --version 10.0.405 --install-dir /opt/h31r7/sdk10 >/tmp/h31-di10.log 2>&1
+          bash /tmp/h31-di.sh --version 11.0.101 --install-dir /opt/h31r7/sdk11 >/tmp/h31-di11.log 2>&1
+          echo "===== SDK10 ====="; /opt/h31r7/sdk10/dotnet --version; /opt/h31r7/sdk10/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+          echo "===== SDK11 ====="; /opt/h31r7/sdk11/dotnet --version; /opt/h31r7/sdk11/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+      - name: Build OAuth probe with matching served SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for spec in "10 10.0.405 10.0.16 net10.0" "11 11.0.101 11.0.1 net11.0"; do
+            set -- $spec; train=$1; sdk=$2; pkg=$3; tfm=$4; dn=/opt/h31r7/sdk$train/dotnet
+            echo "===== building train $train sdk=$sdk tfm=$tfm googlepkg=$pkg ====="
+            $dn publish h31-r7/OAuthProbe/OAuthProbe.csproj -c Release -o /tmp/h31r7/oauth$train -p:ProbeTfm=$tfm -p:AuthPkgVersion=$pkg -v minimal
+            ls -l /tmp/h31r7/oauth$train/Microsoft.AspNetCore.Authentication.Google.dll
+          done
+      - name: Run OAuth/Google CreatingTicket probes (inert loopback only)
+        shell: bash
+        run: |
+          set +e
+          H31=/tmp/h31r7
+          wait_env() {
+            local port=$1 out=$2 i
+            for i in $(seq 1 80); do
+              curl -s --max-time 2 "http://127.0.0.1:$port/env" > "$out.env" 2>/dev/null
+              if grep -q '^APP=' "$out.env"; then return 0; fi
+              sleep 0.4
+            done
+            return 1
+          }
+          kill_app() { local p=$1; [ -f "$p" ] || return 0; kill "$(cat "$p")" 2>/dev/null; sleep 0.3; kill -9 "$(cat "$p")" 2>/dev/null; rm -f "$p"; }
+          run_oauth() {
+            local train=$1 port=$2 mode=$3 tag=$4 out=$H31/oauth-${train}-${tag}
+            rm -f "$out".*
+            ( H31_PORT=$port H31_OAUTH_MODE=$mode \
+              nohup /opt/h31r7/sdk$train/dotnet /tmp/h31r7/oauth$train/OAuthProbe.dll > "$out.server.log" 2>&1 & echo $! > "$out.pid" )
+            if ! wait_env "$port" "$out"; then echo "RESULT OAUTH train=$train tag=$tag STARTUP_FAIL"; tail -30 "$out.server.log"; kill_app "$out.pid"; return; fi
+            echo "ENV train=$train tag=$tag $(tr '\n' '|' < "$out.env" | cut -c1-1400)"
+            local base="http://127.0.0.1:$port"
+            for scheme in oauth google; do
+              curl -sS --max-time 30 -L --max-redirs 12 -c "$out.$scheme.jar" -b "$out.$scheme.jar" -o "$out.$scheme.body" -w '%{http_code}' "$base/login-$scheme" > "$out.$scheme.code" 2> "$out.$scheme.curlerr"
+              echo "RESULT OAUTH train=$train tag=$tag mode=$mode scheme=$scheme http=$(cat "$out.$scheme.code" 2>/dev/null) jar_cookie_lines=$(grep -c 'AspNetCore.Cookies' "$out.$scheme.jar" 2>/dev/null) body=$(tr '\n' ' ' < "$out.$scheme.body" 2>/dev/null | cut -c1-700)"
+            done
+            kill_app "$out.pid"
+          }
+          echo "########## TRAIN 10.0.16 / 10.0.405 ##########"
+          run_oauth 10 5710 normal normal
+          run_oauth 10 5711 fail fail
+          run_oauth 10 5712 throw throw
+          echo "########## TRAIN 11.0.1 / 11.0.101 ##########"
+          run_oauth 11 5720 normal normal
+          run_oauth 11 5721 fail fail
+          run_oauth 11 5722 throw throw
+          echo "RESULT: B177-HARNESS-COMPLETE"
+      - name: Write summary
+        if: always()
+        shell: bash
+        run: |
+          echo '### H31 R7 B177 OAuth/Google CreatingTicket failure-result served probe' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Inert loopback mock OAuth provider; both served trains; public prior #28023/#70052; no real credentials.' >> "$GITHUB_STEP_SUMMARY"
