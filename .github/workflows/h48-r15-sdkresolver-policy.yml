@@ -1,0 +1,136 @@
+name: H48 R15 MSBuild SDK resolver acquisition-policy end-to-end probe (inert)
+run-name: "H48 R15 SDK resolver acquisition policy - unsigned SDK package under signatureValidationMode=require ${{ github.ref_name }}"
+
+# H48 round 15 (B179), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# A local folder feed holds an unsigned MSBuild SDK package (H48.MsbuildSdk 1.0.0 with Sdk/Sdk.props+targets).
+# Runs on the served SDKs: (A) resolver download with default config; (B) resolver download with
+# signatureValidationMode=require; (C) control: normal PackageReference restore with require; (D) dotnet build with require.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            tfm: net10.0
+          - sdk: 11.0.101
+            tfm: net11.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Pin SDK and build the inert unsigned SDK package
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r15"
+          rm -rf "$W"; mkdir -p "$W/feed" "$W/pkg/Sdk"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"},"msbuild-sdks":{"H48.MsbuildSdk":"1.0.0"}}\n' "${{ matrix.sdk }}" > "$W/global.json"
+          cd "$W"
+          echo "H48R15 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
+          cat > "$W/pkg/H48.MsbuildSdk.nuspec" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+            <metadata>
+              <id>H48.MsbuildSdk</id>
+              <version>1.0.0</version>
+              <authors>h48</authors>
+              <description>inert unsigned MSBuild SDK acquisition probe</description>
+            </metadata>
+          </package>
+          EOF
+          cat > "$W/pkg/Sdk/Sdk.props" <<'EOF'
+          <Project>
+            <PropertyGroup>
+              <H48SdkImported>1</H48SdkImported>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > "$W/pkg/Sdk/Sdk.targets" <<'EOF'
+          <Project>
+            <Target Name="Print">
+              <Message Importance="high" Text="H48R15 MARKER H48SdkImported=$(H48SdkImported) H48Target=from-sdk" />
+            </Target>
+          </Project>
+          EOF
+          (cd "$W/pkg" && zip -q -r "$W/feed/H48.MsbuildSdk.1.0.0.nupkg" .)
+          mkdir -p "$W/arms"
+          for arm in a b; do
+            mkdir -p "$W/arms/$arm"
+            cat > "$W/arms/$arm/app.proj" <<'EOF'
+            <Project Sdk="H48.MsbuildSdk">
+            </Project>
+            EOF
+            cp "$W/global.json" "$W/arms/$arm/global.json"
+          done
+          cat > "$W/arms/a/NuGet.Config" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="../../feed" />
+            </packageSources>
+          </configuration>
+          EOF
+          cat > "$W/arms/b/NuGet.Config" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <config>
+              <add key="signatureValidationMode" value="require" />
+            </config>
+            <packageSources>
+              <clear />
+              <add key="local" value="../../feed" />
+            </packageSources>
+          </configuration>
+          EOF
+          mkdir -p "$W/arms/c"
+          cat > "$W/arms/c/app.proj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>disable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="H48.MsbuildSdk" Version="1.0.0" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cp "$W/arms/b/NuGet.Config" "$W/arms/c/NuGet.Config"
+          cp "$W/global.json" "$W/arms/c/global.json"
+          echo "H48R15 package and arms written feed=$(ls -1 "$W/feed")"
+      - name: Run the four arms
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r15"
+          cd "$W"
+          runarm() {
+            name="$1"; shift
+            arm="$1"; shift
+            set +e
+            NUGET_PACKAGES="$W/gp-$name" "$@" > "$W/$name.log" 2>&1
+            rc=$?
+            set -e
+            echo "H48R15 ARM=$name RC=$rc"
+            grep -E "H48R15 MARKER|error +[A-Z]+[0-9]+|error MSB[0-9]+|NU[0-9]{4}" "$W/$name.log" | sed -n '1,4p' | sed "s/^/H48R15 [$name] /" || true
+          }
+          runarm A_msbuildexe_default a dotnet msbuild "$W/arms/a/app.proj" -t:Print -nologo -v:m
+          runarm B_msbuildexe_require b dotnet msbuild "$W/arms/b/app.proj" -t:Print -nologo -v:m
+          runarm C_packageref_require c dotnet restore "$W/arms/c/app.proj" -nologo -v:m
+          runarm D_build_require b dotnet build "$W/arms/b/app.proj" -nologo -v:m
+          echo "H48R15 DONE"
