@@ -1,0 +1,191 @@
+name: H26 R4 B102 AllowRefresh behavioral measure and repair (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  h26-r4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install served SDK trains 10.0.405 and 11.0.101
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/dotnet10" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$RUNNER_TEMP/dotnet11" --no-path
+      - name: Behavioral differential (default vs repair validator; allowRefresh false/true; sliding/no-slide)
+        shell: bash
+        run: |
+          set -uo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1
+          export DOTNET_NOLOGO=1
+          cat > "$RUNNER_TEMP/Program.cs" <<'CS'
+                    using System.Security.Claims;
+                    using Microsoft.AspNetCore.Authentication;
+                    using Microsoft.AspNetCore.Authentication.Cookies;
+                    using Microsoft.AspNetCore.Identity;
+                    using Microsoft.Extensions.Options;
+
+                    var builder = WebApplication.CreateBuilder(args);
+
+                    builder.Services.AddIdentityCore<TestUser>(o => { }).AddSignInManager();
+                    builder.Services.AddScoped<IUserStore<TestUser>, InMemoryUserStore>();
+                    builder.Services.AddScoped<RepairValidator>();
+                    builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromSeconds(2));
+                    builder.Services.AddAuthentication()
+                        .AddCookie("default", o => {
+                            o.Cookie.Name = "h26-default";
+                            o.ExpireTimeSpan = TimeSpan.FromSeconds(14);
+                            o.SlidingExpiration = true;
+                            o.Events.OnValidatePrincipal = SecurityStampValidator.ValidatePrincipalAsync;
+                        })
+                        .AddCookie("repair", o => {
+                            o.Cookie.Name = "h26-repair";
+                            o.ExpireTimeSpan = TimeSpan.FromSeconds(14);
+                            o.SlidingExpiration = true;
+                            o.Events.OnValidatePrincipal = async ctx => {
+                                var v = ctx.HttpContext.RequestServices.GetRequiredService<RepairValidator>();
+                                await v.ValidateAsync(ctx);
+                            };
+                        })
+                        .AddCookie("noslide", o => {
+                            o.Cookie.Name = "h26-noslide";
+                            o.ExpireTimeSpan = TimeSpan.FromSeconds(14);
+                            o.SlidingExpiration = false;
+                            o.Events.OnValidatePrincipal = SecurityStampValidator.ValidatePrincipalAsync;
+                        });
+
+                    var app = builder.Build();
+
+                    app.MapGet("/login", async (HttpContext ctx, string scheme, bool allowRefresh) => {
+                        var um = ctx.RequestServices.GetRequiredService<UserManager<TestUser>>();
+                        var sm = ctx.RequestServices.GetRequiredService<SignInManager<TestUser>>();
+                        var user = await um.FindByIdAsync("u1");
+                        var principal = await sm.CreateUserPrincipalAsync(user!);
+                        var props = new AuthenticationProperties { AllowRefresh = allowRefresh, IsPersistent = true };
+                        await ctx.SignInAsync(scheme, principal, props);
+                        return Results.Text("LOGIN scheme=" + scheme + " allowRefresh=" + allowRefresh + " now=" + DateTimeOffset.UtcNow.ToString("O"));
+                    });
+                    app.MapGet("/check", async (HttpContext ctx, string scheme) => {
+                        var res = await ctx.AuthenticateAsync(scheme);
+                        var now = DateTimeOffset.UtcNow.ToString("O");
+                        if (res.Succeeded)
+                            return Results.Text("AUTH scheme=" + scheme + " now=" + now + " user=" + res.Principal?.Identity?.Name);
+                        return Results.Text("UNAUTH scheme=" + scheme + " now=" + now, statusCode: 401);
+                    });
+                    app.Run();
+
+                    public class TestUser
+                    {
+                        public string Id { get; set; } = "u1";
+                        public string UserName { get; set; } = "alice";
+                        public string SecurityStamp { get; set; } = "stamp-1";
+                    }
+
+                    public class RepairValidator : SecurityStampValidator<TestUser>
+                    {
+                        public RepairValidator(IOptions<SecurityStampValidatorOptions> options, SignInManager<TestUser> sm, ILoggerFactory lf) : base(options, sm, lf) { }
+                        protected override async Task SecurityStampVerified(TestUser user, CookieValidatePrincipalContext context)
+                        {
+                            await base.SecurityStampVerified(user, context);
+                            context.ShouldRenew = context.Properties.AllowRefresh ?? true;
+                        }
+                    }
+
+                    public class InMemoryUserStore : IUserStore<TestUser>, IUserPasswordStore<TestUser>, IUserSecurityStampStore<TestUser>, IUserClaimStore<TestUser>, IUserRoleStore<TestUser>
+                    {
+                        private readonly TestUser _user = new();
+                        public Task<IdentityResult> CreateAsync(TestUser user, CancellationToken ct) => Task.FromResult(IdentityResult.Success);
+                        public Task<IdentityResult> DeleteAsync(TestUser user, CancellationToken ct) => Task.FromResult(IdentityResult.Success);
+                        public void Dispose() { }
+                        public Task<TestUser?> FindByIdAsync(string userId, CancellationToken ct) => Task.FromResult<TestUser?>(userId == _user.Id ? _user : null);
+                        public Task<TestUser?> FindByNameAsync(string normalizedUserName, CancellationToken ct) => Task.FromResult<TestUser?>((normalizedUserName ?? "").Equals(_user.UserName, StringComparison.OrdinalIgnoreCase) ? _user : null);
+                        public Task<string?> GetNormalizedUserNameAsync(TestUser user, CancellationToken ct) => Task.FromResult<string?>(user.UserName.ToUpperInvariant());
+                        public Task<string> GetUserIdAsync(TestUser user, CancellationToken ct) => Task.FromResult(user.Id);
+                        public Task<string?> GetUserNameAsync(TestUser user, CancellationToken ct) => Task.FromResult<string?>(user.UserName);
+                        public Task SetNormalizedUserNameAsync(TestUser user, string? normalizedName, CancellationToken ct) => Task.CompletedTask;
+                        public Task SetUserNameAsync(TestUser user, string? userName, CancellationToken ct) { user.UserName = userName ?? ""; return Task.CompletedTask; }
+                        public Task<IdentityResult> UpdateAsync(TestUser user, CancellationToken ct) => Task.FromResult(IdentityResult.Success);
+                        public Task SetPasswordHashAsync(TestUser user, string? passwordHash, CancellationToken ct) => Task.CompletedTask;
+                        public Task<string?> GetPasswordHashAsync(TestUser user, CancellationToken ct) => Task.FromResult<string?>(null);
+                        public Task<bool> HasPasswordAsync(TestUser user, CancellationToken ct) => Task.FromResult(false);
+                        public Task SetSecurityStampAsync(TestUser user, string stamp, CancellationToken ct) { user.SecurityStamp = stamp; return Task.CompletedTask; }
+                        public Task<string> GetSecurityStampAsync(TestUser user, CancellationToken ct) => Task.FromResult(user.SecurityStamp);
+                        public Task<IList<Claim>> GetClaimsAsync(TestUser user, CancellationToken ct) => Task.FromResult<IList<Claim>>(new List<Claim>());
+                        public Task AddClaimsAsync(TestUser user, IEnumerable<Claim> claims, CancellationToken ct) => Task.CompletedTask;
+                        public Task ReplaceClaimAsync(TestUser user, Claim claim, Claim newClaim, CancellationToken ct) => Task.CompletedTask;
+                        public Task RemoveClaimsAsync(TestUser user, IEnumerable<Claim> claims, CancellationToken ct) => Task.CompletedTask;
+                        public Task<IList<TestUser>> GetUsersForClaimAsync(Claim claim, CancellationToken ct) => Task.FromResult<IList<TestUser>>(new List<TestUser>());
+                        public Task AddToRoleAsync(TestUser user, string roleName, CancellationToken ct) => Task.CompletedTask;
+                        public Task RemoveFromRoleAsync(TestUser user, string roleName, CancellationToken ct) => Task.CompletedTask;
+                        public Task<IList<string>> GetRolesAsync(TestUser user, CancellationToken ct) => Task.FromResult<IList<string>>(new List<string>());
+                        public Task<bool> IsInRoleAsync(TestUser user, string roleName, CancellationToken ct) => Task.FromResult(false);
+                        public Task<IList<TestUser>> GetUsersInRoleAsync(string roleName, CancellationToken ct) => Task.FromResult<IList<TestUser>>(new List<TestUser>());
+                    }
+          CS
+          cat > "$RUNNER_TEMP/TestApp.csproj.template" <<'PROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>TFM_PLACEHOLDER</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          PROJ
+          run_train() {
+            local root="$1" ver="$2" tfm="$3" port="$4"
+            export DOTNET_ROOT="$root"
+            export PATH="$root:$PATH"
+            local work="$RUNNER_TEMP/app-$ver"
+            rm -rf "$work"; mkdir -p "$work"; cd "$work"
+            sed "s/TFM_PLACEHOLDER/$tfm/" "$RUNNER_TEMP/TestApp.csproj.template" > TestApp.csproj
+            cp "$RUNNER_TEMP/Program.cs" Program.cs
+            echo "===== TRAIN $ver ($tfm) ====="
+            "$root/dotnet" --list-sdks
+            "$root/dotnet" --list-runtimes | sed 's/^/RUNTIME /'
+            local aspdir; aspdir=$(find "$root/shared/Microsoft.AspNetCore.App" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
+            echo "aspnetcore_shared=$(basename "$aspdir")"
+            sha256sum "$aspdir/Microsoft.AspNetCore.Identity.dll" "$aspdir/Microsoft.AspNetCore.Authentication.Cookies.dll"
+            local st; st=$(stat -c '%s %n' "$aspdir/Microsoft.AspNetCore.Identity.dll" "$aspdir/Microsoft.AspNetCore.Authentication.Cookies.dll"); echo "$st"
+            "$root/dotnet" build -c Release -v:q > build.log 2>&1; echo "build_rc=$?"
+            local dll="$work/bin/Release/$tfm/TestApp.dll"
+            ASPNETCORE_URLS="http://127.0.0.1:$port" "$root/dotnet" "$dll" > server.log 2>&1 &
+            local pid=$!
+            for i in $(seq 1 40); do
+              curl -s -o /dev/null "http://127.0.0.1:$port/check?scheme=default" && break
+              sleep 0.5
+            done
+            local BASE="http://127.0.0.1:$port"
+            run_case() {
+              local scheme="$1" allow="$2" tag="$1-$2" jar="$RUNNER_TEMP/jar-$ver-$1-$2"
+              rm -f "$jar"
+              curl -s -D "$RUNNER_TEMP/login-$ver-$tag.hdr" -c "$jar" -o /dev/null "$BASE/login?scheme=$scheme&allowRefresh=$allow"
+              echo "CASE train=$ver scheme=$scheme allowRefresh=$allow login_expires=$(grep -oiE 'expires=[^;]*' "$RUNNER_TEMP/login-$ver-$tag.hdr" | head -1)"
+              sleep 3
+              local c; c=$(curl -s -b "$jar" -c "$jar" -D "$RUNNER_TEMP/c1-$ver-$tag.hdr" -o /dev/null -w '%{http_code}' "$BASE/check?scheme=$scheme")
+              local sc; grep -qi '^set-cookie' "$RUNNER_TEMP/c1-$ver-$tag.hdr" && sc=YES || sc=NO
+              echo "  check1_t3 status=$c set_cookie=$sc expires=$(grep -oiE 'expires=[^;]*' "$RUNNER_TEMP/c1-$ver-$tag.hdr" | head -1)"
+              sleep 7
+              c=$(curl -s -b "$jar" -c "$jar" -D "$RUNNER_TEMP/c2-$ver-$tag.hdr" -o /dev/null -w '%{http_code}' "$BASE/check?scheme=$scheme")
+              grep -qi '^set-cookie' "$RUNNER_TEMP/c2-$ver-$tag.hdr" && sc=YES || sc=NO
+              echo "  check2_t10 status=$c set_cookie=$sc expires=$(grep -oiE 'expires=[^;]*' "$RUNNER_TEMP/c2-$ver-$tag.hdr" | head -1)"
+              sleep 7
+              c=$(curl -s -b "$jar" -c "$jar" -D "$RUNNER_TEMP/c3-$ver-$tag.hdr" -o /dev/null -w '%{http_code}' "$BASE/check?scheme=$scheme")
+              grep -qi '^set-cookie' "$RUNNER_TEMP/c3-$ver-$tag.hdr" && sc=YES || sc=NO
+              echo "  check3_t17 status=$c set_cookie=$sc expires=$(grep -oiE 'expires=[^;]*' "$RUNNER_TEMP/c3-$ver-$tag.hdr" | head -1)"
+            }
+            run_case default false
+            run_case repair false
+            run_case default true
+            run_case noslide true
+            kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+            echo "===== END TRAIN $ver ====="
+          }
+          run_train "$RUNNER_TEMP/dotnet10" 10.0.405 net10.0 5199
+          run_train "$RUNNER_TEMP/dotnet11" 11.0.101 net11.0 5198
+          echo "H26_R4_DONE"
