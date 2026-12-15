@@ -1,0 +1,188 @@
+name: H28 r9 B01 NuGet client-certificate UNC path pair (inert)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clientcert:
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [10.0.405, 11.0.101]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      H28_SDK: ${{ matrix.sdk }}
+    steps:
+      - name: Install SDK (isolated root)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\dotnet-install.ps1" -Version $env:H28_SDK -InstallDir "C:\h28sdk" -NoPath
+          $env:DOTNET_ROOT = "C:\h28sdk"
+          $env:PATH = "C:\h28sdk;$env:PATH"
+          dotnet --version
+      - name: NuGet client-certificate UNC path pair census
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:DOTNET_ROOT = "C:\h28sdk"
+          $env:PATH = "C:\h28sdk;$env:PATH"
+          $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+          $env:DOTNET_NOLOGO = '1'
+          $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          Write-Host "##### H28 R9 OS=$([Environment]::OSVersion.VersionString) SDK=$env:H28_SDK DOTNET=$(dotnet --version) ADMIN=$isAdmin #####"
+
+          New-Item -ItemType Directory -Force -Path C:\h28\share, C:\h28\local | Out-Null
+          # client PFX for local control and SMB share (synthetic test cert; no real secrets)
+          & dotnet dev-certs https --quiet 2>&1 | Out-Null
+          & dotnet dev-certs https --export --path "C:\h28\share\client.pfx" --password "h28pass" 2>&1 | Out-Null
+          if (-not (Test-Path "C:\h28\share\client.pfx")) {
+            Set-Content -Path "C:\h28\share\client.pfx" -Value "H28-DUMMY-NOT-A-PFX" -NoNewline
+            Write-Host "pfx=DUMMY"
+          } else {
+            Write-Host "pfx=EXPORTED"
+          }
+          Copy-Item "C:\h28\share\client.pfx" "C:\h28\local\client.pfx" -Force
+
+          $src = 'https://127.0.0.1:9/v3/index.json'
+          $tfm = "net" + ($env:H28_SDK.Split('.')[0]) + ".0"
+          function Write-H28Arm {
+            param([string]$name, [string]$certXml)
+            $dir = "C:\h28\$name"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $xml = @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="h28feed" value="$src" />
+            </packageSources>
+          $certXml
+          </configuration>
+          "@
+            Set-Content -Path (Join-Path $dir 'NuGet.config') -Value $xml -Encoding UTF8
+            $proj = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>' + $tfm + '</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup><ItemGroup><PackageReference Include="H28.Nonexistent" Version="1.0.0" /></ItemGroup></Project>'
+            Set-Content -Path (Join-Path $dir 'h28.csproj') -Value $proj -Encoding UTF8
+          }
+          $baseline = ''
+          $local = @"
+            <clientCertificates>
+              <fileCert packageSource="h28feed" path="C:\h28\local\client.pfx" clearTextPassword="h28pass" />
+            </clientCertificates>
+          "@
+          $unc = @"
+            <clientCertificates>
+              <fileCert packageSource="h28feed" path="\\127.0.0.1\H28SHARE\client.pfx" clearTextPassword="h28pass" />
+            </clientCertificates>
+          "@
+          Write-H28Arm 'baseline' $baseline
+          Write-H28Arm 'local' $local
+          Write-H28Arm 'unc' $unc
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^127\.' -and $_.IPAddress -notmatch '^169\.254\.' -and $_.PrefixOrigin -ne 'WellKnown' } | Select-Object -First 1 -ExpandProperty IPAddress)
+          if ($ip) {
+            $uncip = @"
+            <clientCertificates>
+              <fileCert packageSource="h28feed" path="\\$ip\H28SHARE\client.pfx" clearTextPassword="h28pass" />
+            </clientCertificates>
+          "@
+            Write-H28Arm 'uncip' $uncip
+            Write-Host "runner_ip=$ip"
+          } else {
+            Write-Host "runner_ip=none"
+          }
+
+          # SMB listener on 445 (impacket); fall back to a raw connection logger if impacket is unavailable.
+          Stop-Service -Name LanmanServer -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+          New-NetFirewallRule -DisplayName H28-SMB-445 -Direction Inbound -Protocol TCP -LocalPort 445 -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          python -c "import sys; print('python', sys.version.split()[0])"
+          python -m pip install --disable-pip-version-check --no-input impacket 2>&1 | Select-Object -Last 3
+          $impacketOk = $false
+          python -c "from impacket import smbserver; print('impacket-ok')" 2>$null
+          if ($LASTEXITCODE -eq 0) { $impacketOk = $true }
+          Write-Host "impacket_ok=$impacketOk"
+          $smbScript = @'
+          from impacket import smbserver
+          s = smbserver.SimpleSMBServer(listenAddress='0.0.0.0', listenPort=445)
+          s.setSMB2Support(True)
+          s.addShare('H28SHARE', r'C:\h28\share', 'H28 share')
+          s.setLogFile(r'C:\h28\smb.log')
+          s.start()
+          '@
+          Set-Content -Path "C:\h28\smbserver.py" -Value $smbScript -Encoding ASCII
+          $rawScript = @'
+          import socket
+          s = socket.socket()
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(('0.0.0.0', 445))
+          s.listen(5)
+          with open(r'C:\h28\raw445.log', 'a') as f:
+              f.write('listening\n')
+              f.flush()
+          while True:
+              c, a = s.accept()
+              with open(r'C:\h28\raw445.log', 'a') as f:
+                  f.write('conn ' + str(a) + '\n')
+                  f.flush()
+              c.close()
+          '@
+          Set-Content -Path "C:\h28\raw445.py" -Value $rawScript -Encoding ASCII
+
+          function Start-H28Smb {
+            Remove-Item C:\h28\smb.log, C:\h28\smb.out, C:\h28\smb.err, C:\h28\raw445.log -ErrorAction SilentlyContinue
+            if ($impacketOk) {
+              $p = Start-Process -FilePath "python" -ArgumentList "C:\h28\smbserver.py" -PassThru -RedirectStandardOutput "C:\h28\smb.out" -RedirectStandardError "C:\h28\smb.err"
+            } elseif ($isAdmin) {
+              $p = Start-Process -FilePath "python" -ArgumentList "C:\h28\raw445.py" -PassThru -RedirectStandardOutput "C:\h28\smb.out" -RedirectStandardError "C:\h28\smb.err"
+            } else {
+              $p = $null
+            }
+            Start-Sleep -Seconds 2
+            $listen = Get-NetTCPConnection -LocalPort 445 -State Listen -ErrorAction SilentlyContinue
+            Write-Host "smb_listen=$([bool]$listen) server_pid=$($p.Id)"
+            return $p
+          }
+          function Show-Filtered([string]$path) {
+            if (Test-Path $path) {
+              Get-Content $path -ErrorAction SilentlyContinue | Select-String -Pattern 'authenticated|Config file parsed|Callback added|ERROR|Traceback|Listening' | ForEach-Object { ($_.Line -replace '[0-9a-fA-F]{16,}', '<redacted>') } | Select-Object -First 20
+            }
+          }
+
+          $arms = @('baseline', 'local', 'unc')
+          if ($ip) { $arms += 'uncip' }
+          foreach ($arm in $arms) {
+            Write-Host "===== ARM $arm ====="
+            $p = Start-H28Smb
+            Push-Location "C:\h28\$arm"
+            $out1 = & dotnet nuget list source --format detailed 2>&1 | Out-String
+            Write-Host "list_source_rc=$LASTEXITCODE"
+            ($out1 -split "`n" | Select-Object -First 20) -join "`n" | Write-Host
+            $out2 = & dotnet restore --verbosity minimal 2>&1 | Out-String
+            Write-Host "restore_rc=$LASTEXITCODE"
+            ($out2 -split "`n" | Select-Object -First 30) -join "`n" | Write-Host
+            $out3 = & dotnet nuget list source --format detailed --configfile "C:\h28\$arm\NuGet.config" 2>&1 | Out-String
+            Write-Host "list_configfile_rc=$LASTEXITCODE"
+            ($out3 -split "`n" | Select-Object -First 20) -join "`n" | Write-Host
+            Pop-Location
+            Start-Sleep -Seconds 2
+            Write-Host "--- SMB auth filter (redacted) ---"
+            Show-Filtered "C:\h28\smb.log"
+            Show-Filtered "C:\h28\smb.out"
+            Show-Filtered "C:\h28\smb.err"
+            if (Test-Path "C:\h28\raw445.log") {
+              Write-Host "raw445_lines=$((Get-Content C:\h28\raw445.log | Measure-Object).Count)"
+              Get-Content C:\h28\raw445.log | Select-Object -First 5 | ForEach-Object { ($_ -replace '[0-9a-fA-F]{16,}', '<redacted>') }
+            }
+            Write-Host "smb_log_bytes=$(if (Test-Path C:\h28\smb.log) { (Get-Item C:\h28\smb.log).Length } else { 0 })"
+            Copy-Item C:\h28\smb.log "C:\h28\raw-$arm.smb.log" -ErrorAction SilentlyContinue
+            Copy-Item C:\h28\smb.out "C:\h28\raw-$arm.smb.out" -ErrorAction SilentlyContinue
+            Copy-Item C:\h28\smb.err "C:\h28\raw-$arm.smb.err" -ErrorAction SilentlyContinue
+            if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Start-Sleep -Seconds 1
+          }
+          Write-Host "##### H28 R9 DONE SDK=$env:H28_SDK impacket=$impacketOk #####"
+          Remove-Item -Recurse -Force C:\h28 -ErrorAction SilentlyContinue
