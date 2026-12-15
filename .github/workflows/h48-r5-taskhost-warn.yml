@@ -113,7 +113,7 @@ jobs:
               set -e
               sev=$(grep -oE "(warning|error) H48R5" "$W/$mode.$arm.log" | head -1 || true)
               echo "H48R5 ARM=$mode/$arm RC=$rc SEV=[$sev]"
-              if [ -z "$sev" ]; then grep -E "H48R5|Build succeeded|Build FAILED|error " "$W/$mode.$arm.log" | head -4 | sed "s/^/H48R5 [$mode/$arm] /"; fi
+              if [ -z "$sev" ]; then grep -E "H48R5|Build succeeded|Build FAILED|error " "$W/$mode.$arm.log" | sed "s/^/H48R5 [$mode\/$arm] /" | sed -n "1,4p" || true; fi
             done
           done
           echo "H48R5 DONE"
