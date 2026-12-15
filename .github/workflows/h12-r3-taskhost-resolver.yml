@@ -31,6 +31,7 @@ jobs:
           "$HOME/h12sdk/dotnet" --version
       - name: TaskHost resolver reuse probe
         run: |
+          set +e
           set -uo pipefail
           export DOTNET_ROOT="$HOME/h12sdk"
           export PATH="$HOME/h12sdk:$PATH"
@@ -91,7 +92,9 @@ jobs:
             local salt="$1"; local proj="$2"; local log="$3"
             MSBUILDUSESERVER=1 MSBUILDNODEHANDSHAKESALT="$salt" \
               dotnet msbuild "$proj" -t:Build -multithreaded -v:minimal -nr:true >"$log" 2>&1
-            echo "build_exit=$? salt=$salt log=$(basename "$log")"
+            local rc=$?
+            echo "build_exit=$rc salt=$salt log=$(basename "$log")"
+            echo "--- $log (tail)"; tail -25 "$log"
           }
           echo '=== ARM 0: B alone on a fresh salt (expect H12B_VALUE=B) ==='
           runbuild "h12ctl$RANDOM" "$W/proj/B.proj" "$W/b_ctl.log"
