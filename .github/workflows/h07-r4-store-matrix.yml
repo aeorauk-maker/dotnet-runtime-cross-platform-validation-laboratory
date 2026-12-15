@@ -1,0 +1,49 @@
+name: H07 r4 sign-out/renewal race store matrix (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Print SDK and runtime identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== SDK/RUNTIME 11 ====="; "$HOME/.dotnet11/dotnet" --list-sdks; "$HOME/.dotnet11/dotnet" --list-runtimes
+          echo "===== SDK/RUNTIME 10 ====="; "$HOME/.dotnet10/dotnet" --list-sdks; "$HOME/.dotnet10/dotnet" --list-runtimes
+      - name: Build and run store/arm matrix (11.0.1 and 10.0.16)
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/poc/h07-r4/store"
+          run_train() {
+            local sdkdir="$1" tfm="$2" label="$3"
+            echo "===== H07R4 BUILD ${label} (${tfm}) ====="
+            "$sdkdir/dotnet" build -c Release --nologo -v:minimal -p:TargetFrameworks="$tfm"
+            for store in memory updateonly throw none; do
+              for arm in race no-signout signout-after; do
+                echo "===== H07R4 ${label} store=${store} arm=${arm} ====="
+                H07_STORE="$store" H07_ARM="$arm" "$sdkdir/dotnet" "bin/Release/$tfm/h07-r4-store.dll"
+              done
+            done
+          }
+          run_train "$HOME/.dotnet11" net11.0 11.0.1
+          run_train "$HOME/.dotnet10" net10.0 10.0.16
