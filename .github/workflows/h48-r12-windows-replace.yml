@@ -1,0 +1,130 @@
+name: H48 R12 Windows ReplaceFileW symlink semantics + ProjectData reachability probe (inert)
+run-name: H48 R12 Windows File.Replace symlink + ProjectDataBuild probe ${{ github.ref_name }}
+
+# H48 round 12 (B229), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# (1) Windows semantics of File.Replace / File.Move when the destination is a symlink (existing victim or dangling).
+# (2) Whether the served Windows SDK ships the ProjectData targets and whether the ProjectDataBuild target runs.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            tfm: net10.0
+          - sdk: 11.0.101
+            tfm: net11.0
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Pin SDK, build and run the symlink semantics probe
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r12"
+          rm -rf "$W"; mkdir -p "$W/p"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > "$W/global.json"
+          cd "$W"
+          echo "H48R12 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
+          cat > "$W/p/p.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>disable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > "$W/p/Program.cs" <<'EOF'
+          using System;
+          using System.IO;
+          class P
+          {
+              static string SafeRead(string p)
+              {
+                  try { return File.ReadAllText(p); } catch (Exception e) { return "<" + e.GetType().Name + ">"; }
+              }
+              static void Main()
+              {
+                  string root = Path.Combine(Path.GetTempPath(), "h48r12-" + Guid.NewGuid().ToString("N"));
+                  Directory.CreateDirectory(root);
+                  string victim = Path.Combine(root, "victim.txt");
+                  File.WriteAllText(victim, "VICTIM-ORIGINAL");
+                  string dest = Path.Combine(root, "dest.txt");
+                  try { File.CreateSymbolicLink(dest, victim); Console.WriteLine("H48R12 SYMLINK created=yes"); }
+                  catch (Exception e) { Console.WriteLine("H48R12 SYMLINK created=no:" + e.GetType().Name); }
+                  string tmp = Path.Combine(root, "incoming.tmp");
+                  File.WriteAllText(tmp, "REPLACED-BY-TEMP");
+                  try { File.Replace(tmp, dest, null); Console.WriteLine("H48R12 REPLACE result=ok"); }
+                  catch (Exception e) { Console.WriteLine("H48R12 REPLACE result=exc:" + e.GetType().Name + ":" + e.Message.Replace("\n", " ")); }
+                  Console.WriteLine("H48R12 DEST_LINK=[" + (new FileInfo(dest).LinkTarget == null ? "none" : new FileInfo(dest).LinkTarget) + "] DEST_CONTENT=[" + SafeRead(dest) + "]");
+                  Console.WriteLine("H48R12 VICTIM_AFTER=[" + SafeRead(victim) + "]");
+                  string missing = Path.Combine(root, "no-such-target.txt");
+                  string dangling = Path.Combine(root, "dangling.txt");
+                  bool danglingMade = false;
+                  try { File.CreateSymbolicLink(dangling, missing); danglingMade = true; } catch (Exception e) { Console.WriteLine("H48R12 DANGLING_SYMLINK failed=" + e.GetType().Name); }
+                  if (danglingMade)
+                  {
+                      Console.WriteLine("H48R12 DANGLING_EXISTS=" + File.Exists(dangling));
+                      string tmp2 = Path.Combine(root, "incoming2.tmp");
+                      File.WriteAllText(tmp2, "MOVED-INTO-DANGLING");
+                      try { File.Move(tmp2, dangling); Console.WriteLine("H48R12 MOVE result=ok"); }
+                      catch (Exception e) { Console.WriteLine("H48R12 MOVE result=exc:" + e.GetType().Name + ":" + e.Message.Replace("\n", " ")); }
+                      Console.WriteLine("H48R12 DANGLING_LINK_AFTER=[" + (new FileInfo(dangling).LinkTarget == null ? "none" : new FileInfo(dangling).LinkTarget) + "] DANGLING_CONTENT=[" + SafeRead(dangling) + "] MISSING_CONTENT=[" + SafeRead(missing) + "]");
+                  }
+                  try { Directory.Delete(root, true); } catch { }
+              }
+          }
+          EOF
+          dotnet build "$W/p/p.csproj" -nologo -v:q > "$W/build.log" 2>&1 || { echo "H48R12 BUILD_FAILED"; tail -20 "$W/build.log"; exit 1; }
+          set +e
+          dotnet "$W/p/bin/Debug/${{ matrix.tfm }}/p.dll" > "$W/run.log" 2>&1
+          rc=$?
+          set -e
+          echo "H48R12 RC=$rc"
+          grep -E "H48R12 " "$W/run.log" | sed 's/^/H48R12 /' | head -12 || true
+      - name: ProjectData presence and ProjectDataBuild reachability
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r12"
+          D=$(dirname "$(command -v dotnet)")
+          PD="$D/sdk/${{ matrix.sdk }}/ProjectData/Microsoft.NET.ProjectData.targets"
+          echo "H48R12 PROJECTDATA targets_exists=$([ -f "$PD" ] && echo yes || echo no) path=$PD"
+          cd "$W"
+          mkdir -p "$W/app"
+          cat > "$W/app/app.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>disable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          EOF
+          printf 'public class C {}\n' > "$W/app/C.cs"
+          dotnet restore "$W/app/app.csproj" -nologo -v:q > "$W/restore.log" 2>&1 || { echo "H48R12 RESTORE_FAILED"; tail -5 "$W/restore.log"; exit 1; }
+          set +e
+          dotnet build "$W/app/app.csproj" -t:ProjectDataBuild -nologo -v:q > "$W/pdbuild.log" 2>&1
+          rc=$?
+          set -e
+          echo "H48R12 PROJECTDATA_BUILD RC=$rc"
+          grep -E "error |warning MSB" "$W/pdbuild.log" | sed -n '1,5p' || true
+          echo "H48R12 PROJECTDATA_FILES:"
+          find "$W/app/obj" -iname "*slice*" -o -iname "*.lscache" 2>/dev/null | sed "s|$W/app/||" | sed -n '1,8p' || true
+          echo "H48R12 DONE"
