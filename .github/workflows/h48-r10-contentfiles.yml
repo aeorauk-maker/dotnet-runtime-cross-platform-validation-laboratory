@@ -117,6 +117,7 @@ jobs:
               echo "H48R10 $arm appsettings.Production.json ABSENT"
             fi
             grep -E "error |warning NU" "$W/$arm.publish.log" | sed -n '1,4p' || true
+            if [ "$rc" != "0" ]; then tail -4 "$W/$arm.publish.log" | sed "s|^|H48R10 [$arm] |"; fi
           done
           echo "H48R10 DONE-PUBLISH"
       - name: Run the published apps with the deployment env and print resolved config
@@ -132,7 +133,7 @@ jobs:
               rc=$?
               set -e
               echo "H48R10 RUN arm=$arm env=$envname RC=$rc"
-              grep -E "H48R10 CONFIG|H48R10 CONTENTROOT|error " "$W/$arm.$envname.log" | sed -n '1,3p' | sed "s/^/H48R10 [$arm/$envname] /" || true
+              grep -E "H48R10 CONFIG|H48R10 CONTENTROOT|error " "$W/$arm.$envname.log" | sed -n '1,3p' | sed "s|^|H48R10 [$arm/$envname] |" || true
             done
           done
           echo "H48R10 DONE"
