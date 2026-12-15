@@ -1,0 +1,84 @@
+name: H48 R7 MSBuild legacy/VS-only component reachability census (inert)
+run-name: H48 R7 served-SDK vs VS component census ${{ github.ref_name }}
+
+# H48 round 7 (B113), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# Lists presence/absence of MSBuild legacy / VS-only binaries under the served dotnet SDK root and (Windows arms)
+# checks whether MSBuild.exe / MSBuildTaskHost.exe live in the Visual Studio tree instead. Read-only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            sdk: 10.0.405
+          - os: windows-2025
+            sdk: 11.0.101
+          - os: ubuntu-latest
+            sdk: 11.0.101
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Pin SDK and census the dotnet root
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r7"
+          rm -rf "$W"; mkdir -p "$W"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > "$W/global.json"
+          cd "$W"
+          echo "H48R7 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
+          echo "H48R7 msbuild_version=$(dotnet msbuild -version | tr '\n' ' ')"
+          D=$(dirname "$(command -v dotnet)")
+          echo "H48R7 dotnet_dir=$D"
+          for pat in 'MSBuildTaskHost*' 'MSBuild.exe' 'MSBuild.dll' 'MSBuild.runtimeconfig.json' 'MSBuild.VSSetup*' 'DevDivPackage*' 'Microsoft.Build.UnGAC*' 'MSBuild.Coordinator*' 'TaskAnalyzer*' 'Microsoft.Build.TaskAuthoring*' 'Microsoft.Build.BuildCheck*' 'Microsoft.Build*.dll' 'Microsoft.NET.StringTools.dll' 'MSBuild.ico' 'csi*' 'VBCSCompiler*' 'NuGet.exe' 'Microsoft.Build.NuGetSdkResolver.dll'; do
+            n=$(find "$D" -maxdepth 5 -iname "$pat" 2>/dev/null | wc -l)
+            f=$(find "$D" -maxdepth 5 -iname "$pat" 2>/dev/null | head -1)
+            echo "H48R7 KEY=$pat COUNT=$n FIRST=[$f]"
+          done
+      - name: Windows: check the VS tree for the legacy/VS-only binaries
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -u
+          echo "H48R7 VS_SCAN start"
+          for pat in MSBuild.exe MSBuildTaskHost.exe MSBuild.VSSetup.Bootstrap.exe vswhere.exe; do
+            found=$(find "/c/Program Files/Microsoft Visual Studio" -maxdepth 9 -iname "$pat" 2>/dev/null | head -3)
+            echo "H48R7 VS_KEY=$pat VS_FOUND=[$(echo $found | tr '\n' ';')]"
+          done
+          echo "H48R7 VS_SCAN done"
+      - name: Confirm the served toolchain runs from MSBuild.dll
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r7"
+          cd "$W"
+          printf 'x\n' > "$W/dummy.txt"
+          cat > "$W/probe.proj" <<'EOF'
+          <Project DefaultTargets="Run">
+            <Target Name="Run">
+              <Message Importance="high" Text="H48R7 MSBUILD_RAN version=$(MSBuildVersion) bin=$(MSBuildBinPath)" />
+            </Target>
+          </Project>
+          EOF
+          set +e
+          dotnet msbuild "$W/probe.proj" -nologo -v:m > "$W/probe.log" 2>&1
+          rc=$?
+          set -e
+          echo "H48R7 ARM=msbuild-dll RC=$rc"
+          grep -E "H48R7 MSBUILD_RAN|error " "$W/probe.log" | sed -n '1,3p' || true
+          echo "H48R7 DONE"
