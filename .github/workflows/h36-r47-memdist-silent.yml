@@ -1,0 +1,152 @@
+name: H36 R47 MemoryDistributedCache 200MB silent-rejection chain probe (inert)
+run-name: H36 R47 inert served probe - ${{ matrix.arch }} ${{ matrix.train }} MemoryCache retry budget + MemoryDistributedCache 200MB silent chain
+on:
+  push:
+    branches: [ cell-h36-r47-* ]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+            train: net10
+            sdk: "10.0.405"
+            tfm: net10.0
+            fw: "10.0.16"
+          - arch: x64
+            runner: ubuntu-latest
+            train: net11
+            sdk: "11.0.101"
+            tfm: net11.0
+            fw: "11.0.1"
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            train: net10
+            sdk: "10.0.405"
+            tfm: net10.0
+            fw: "10.0.16"
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            train: net11
+            sdk: "11.0.101"
+            tfm: net11.0
+            fw: "11.0.1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: env + shared-framework identity
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "R47_JOB arch=${{ matrix.arch }} runner=${{ matrix.runner }} train=${{ matrix.train }} sdk=${{ matrix.sdk }} tfm=${{ matrix.tfm }} fw=${{ matrix.fw }}"
+          echo "R47_GIT $(git rev-parse HEAD) branch=$(git rev-parse --abbrev-ref HEAD)"
+          dotnet --list-sdks | sed 's/^/R47_SDKS /'
+          dotnet --list-runtimes | sed 's/^/R47_RUNTIMES /'
+          uname -a | sed 's/^/R47_UNAME /'
+          echo "R47_NPROC $(nproc)"
+          free -m | sed 's/^/R47_FREE /'
+          DOTNET_ROOT="$(dirname "$(command -v dotnet)")"
+          echo "R47_DOTNET_ROOT $DOTNET_ROOT"
+          echo "R47_ASPNET_VERSIONS $(ls -1 "$DOTNET_ROOT/shared/Microsoft.AspNetCore.App" | tr '\n' ' ')"
+          echo "R47_NETCORE_VERSIONS $(ls -1 "$DOTNET_ROOT/shared/Microsoft.NETCore.App" | tr '\n' ' ')"
+          FW="${{ matrix.fw }}"
+          for f in "$DOTNET_ROOT/shared/Microsoft.AspNetCore.App/$FW"/Microsoft.Extensions.Caching*.dll "$DOTNET_ROOT/shared/Microsoft.NETCore.App/$FW"/Microsoft.Extensions.Caching*.dll; do
+            [ -f "$f" ] || continue
+            echo "R47_FWASM $FW sha256=$(sha256sum "$f" | cut -d' ' -f1) bytes=$(stat -c%s "$f") path=$f"
+          done
+
+      - name: build inert probe (Web SDK; framework-dependent on served shared framework)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf probe && mkdir -p probe
+          sed "s/__TFM__/${{ matrix.tfm }}/" h36-r47/Probe.csproj.template > probe/probe.csproj
+          cp h36-r47/Program.cs probe/Program.cs
+          ( cd probe && dotnet build -c Release -v m 2>&1 | tail -14 )
+          test -f "probe/bin/Release/${{ matrix.tfm }}/probe.dll"
+          echo "R47_BUILD_OK tfm=${{ matrix.tfm }}"
+          ls -l "probe/bin/Release/${{ matrix.tfm }}"/Microsoft.Extensions.Caching*.dll 2>/dev/null | sed 's/^/R47_OUT_DLL /' || true
+
+      - name: served IL identity - shared framework + standalone nupkg (ilspycmd 11.3.0.10298)
+        shell: bash
+        run: |
+          set -uo pipefail
+          export DOTNET_ROOT="$(dirname "$(command -v dotnet)")"
+          export PATH="$DOTNET_ROOT:$PATH"
+          OUT="$RUNNER_TEMP/r47"; mkdir -p "$OUT"
+          dotnet tool install -g ilspycmd --version 11.3.0.10298 > "$OUT/ilspy-install.log" 2>&1 || true
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          echo "R47_ILSPY $(ilspycmd --version 2>&1 | head -1)"
+          FW="${{ matrix.fw }}"
+          DLL="$DOTNET_ROOT/shared/Microsoft.AspNetCore.App/$FW/Microsoft.Extensions.Caching.Memory.dll"
+          echo "R47_SHARED_DLL path=$DLL sha256=$(sha256sum "$DLL" | cut -d' ' -f1) bytes=$(stat -c%s "$DLL")"
+          ilspycmd -il "$DLL" > "$OUT/shared-$FW.il" 2> "$OUT/shared-$FW.il.err" || echo "R47_ILSPY_SHARED_IL_RC=$?"
+          ilspycmd "$DLL" > "$OUT/shared-$FW.cs" 2> "$OUT/shared-$FW.cs.err" || echo "R47_ILSPY_SHARED_CS_RC=$?"
+          python3 h36-r47/analyze_il.py "$OUT/shared-$FW.il" "shared-$FW"
+          python3 h36-r47/analyze_cs.py "$OUT/shared-$FW.cs" "shared-$FW"
+          P=microsoft.extensions.caching.memory
+          mkdir -p pkgs
+          curl -sf --retry 3 --max-time 180 "https://api.nuget.org/v3-flatcontainer/$P/$FW/$P.$FW.nupkg" -o "pkgs/$P.$FW.nupkg" || echo "R47_NUPKG_DOWNLOAD_FAILED $FW"
+          if [ -f "pkgs/$P.$FW.nupkg" ]; then
+            echo "R47_NUPKG $FW sha256=$(sha256sum "pkgs/$P.$FW.nupkg" | cut -d' ' -f1) bytes=$(stat -c%s "pkgs/$P.$FW.nupkg")"
+            rm -rf pkgs/extract && mkdir -p pkgs/extract
+            unzip -qo "pkgs/$P.$FW.nupkg" -d pkgs/extract
+            DLLP="$(find pkgs/extract/lib -name 'Microsoft.Extensions.Caching.Memory.dll' | sort | tail -1)"
+            echo "R47_NUPKG_DLL $FW path=$DLLP sha256=$(sha256sum "$DLLP" | cut -d' ' -f1) bytes=$(stat -c%s "$DLLP")"
+            ilspycmd -il "$DLLP" > "$OUT/nupkg-$FW.il" 2> "$OUT/nupkg-$FW.il.err" || echo "R47_ILSPY_NUPKG_IL_RC=$?"
+            ilspycmd "$DLLP" > "$OUT/nupkg-$FW.cs" 2> "$OUT/nupkg-$FW.cs.err" || echo "R47_ILSPY_NUPKG_CS_RC=$?"
+            python3 h36-r47/analyze_il.py "$OUT/nupkg-$FW.il" "nupkg-$FW"
+            python3 h36-r47/analyze_cs.py "$OUT/nupkg-$FW.cs" "nupkg-$FW"
+          fi
+
+      - name: behavior - identity + 200MB boundary silent-rejection chain with controls
+        shell: bash
+        run: |
+          set -uo pipefail
+          P="dotnet probe/bin/Release/${{ matrix.tfm }}/probe.dll"
+          $P identity 2>&1 | tee identity.txt
+          echo "R47_STEP identity_rc=$?"
+          MEM_SHA="$(sed -n 's/^R47_ASM Memory .* sha256=\([0-9a-f]*\).*/\1/p' identity.txt | head -1)"
+          MEM_LOC="$(sed -n 's/^R47_ASM Memory .* location=\(.*\)/\1/p' identity.txt | head -1)"
+          echo "R47_IDENTITY_LOADED_SHA256=$MEM_SHA"
+          echo "R47_IDENTITY_LOADED_LOCATION=$MEM_LOC"
+          if [ -n "$MEM_LOC" ] && [ -f "$MEM_LOC" ]; then
+            echo "R47_IDENTITY_LOADED_FILE_SHA256=$(sha256sum "$MEM_LOC" | cut -d' ' -f1)"
+          fi
+          $P overlimit 2>&1 | tee overlimit.txt
+          echo "R47_STEP overlimit_rc=$?"
+
+      - name: behavior - contention arms (distributed silent drops; direct Capacity reasons; controls)
+        shell: bash
+        run: |
+          set -uo pipefail
+          P="dotnet probe/bin/Release/${{ matrix.tfm }}/probe.dll"
+          run_arm() { echo "R47_ARM_START $*"; $P contend "$@" 2>&1; echo "R47_ARM_RC $? $*"; }
+          run_arm dist-s1 64 50000 default
+          run_arm dist-s2 128 30000 default
+          run_arm dist-s3 256 20000 default
+          run_arm dist-ctl-low 4 50000 default
+          run_arm dist-ctl-unlimited 64 50000 unlimited
+          run_arm direct-s1 64 50000 direct
+          run_arm direct-s3 256 20000 direct
+          run_arm direct-ctl-unlimited 64 50000 direct-unlimited
+          echo "R47_ALL_ARMS_DONE"
+
+      - name: summary
+        if: always()
+        run: echo "H36 R47 job done arch=${{ matrix.arch }} train=${{ matrix.train }}; R47_ marker lines are the machine-readable spine"
