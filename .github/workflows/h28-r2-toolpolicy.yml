@@ -23,6 +23,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          set +e
           export DOTNET_CLI_TELEMETRY_OPTOUT=1
           export DOTNET_NOLOGO=1
           export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
