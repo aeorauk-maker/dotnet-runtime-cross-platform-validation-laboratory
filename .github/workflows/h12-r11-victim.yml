@@ -1,0 +1,162 @@
+name: h12-r11-victim
+run-name: "H12 R11 - B201 natural victim rebuild and Linux worker cross-salt (inert)"
+
+# Inert B201 probe. B75/#14289 root; no new root.
+#  victim mode: A's task project builds P (H12CacheTask.dll, value A) and runs it in the default server;
+#    then the SAME task project source changes to B and is rebuilt to the SAME output path P; B's using project
+#    runs the task at P. On Linux the rebuild should succeed (P hash = B) and the cache may still return A;
+#    on Windows the server-held lock may block the rebuild or the result may differ. Hashes + build results logged.
+#  worker mode (Linux): worker forced (MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1 -m:2); P5 same-salt A->B,
+#    P6 cross-salt A(S2)->B(S3); copies verified by hash; B-only control.
+# No secrets, no repo write, no network service; fixtures under $RUNNER_TEMP.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            mode: victim
+            tag: linux-victim
+          - os: windows-2025
+            mode: victim
+            tag: win-victim
+          - os: ubuntu-latest
+            mode: worker
+            tag: linux-worker
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Install SDK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/h12sdk"
+          echo "$HOME/h12sdk" >> "$GITHUB_PATH"
+      - name: Install SDK (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+      - name: Probe
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+          TAG: ${{ matrix.tag }}
+        run: |
+          set +e
+          set -uo pipefail
+          if command -v cygpath >/dev/null 2>&1; then
+            W="$(cygpath -m "$RUNNER_TEMP")/h12r11-$TAG"
+            DB="$(cygpath -m "$(command -v dotnet)")"
+          else
+            W="$RUNNER_TEMP/h12r11-$TAG"
+            DB="$(command -v dotnet)"
+          fi
+          rm -rf "$W"
+          mkdir -p "$W"
+          echo "TAG=$TAG MODE=$MODE W=$W DB=$DB"
+          "$DB" --version
+          SDKB="$(dirname "$DB")/sdk/11.0.101"
+          refs="<Reference Include=\"Microsoft.Build.Framework\"><HintPath>$SDKB/Microsoft.Build.Framework.dll</HintPath></Reference><Reference Include=\"Microsoft.Build.Utilities.Core\"><HintPath>$SDKB/Microsoft.Build.Utilities.Core.dll</HintPath></Reference>"
+          mktaskproj() { # $1 dir $2 value
+            local dir="$1"; local val="$2"
+            mkdir -p "$dir"
+            cat > "$dir/H12CacheTask.csproj" <<X
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net11.0</TargetFramework><AssemblyName>H12CacheTask</AssemblyName><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+            <ItemGroup>$refs</ItemGroup>
+          </Project>
+          X
+            cat > "$dir/H12CacheTask.cs" <<X
+          using Microsoft.Build.Framework;
+          using Microsoft.Build.Utilities;
+          namespace H12Cache { public class H12CacheTask : Task { public override bool Execute() { Log.LogMessage(MessageImportance.High, "H12VALUE=$val PID=" + System.Diagnostics.Process.GetCurrentProcess().Id); return true; } } }
+          X
+          }
+          mkproj() { # $1 tag $2 taskpath
+            local tag="$1"; local tp="$2"
+            for n in A B; do
+              cat > "$W/proj_${tag}_${n}.proj" <<X
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <UsingTask TaskName="H12Cache.H12CacheTask" AssemblyFile="$tp" />
+            <Target Name="Build"><H12Cache.H12CacheTask /></Target>
+          </Project>
+          X
+            done
+          }
+          runbuild() { # $1 salt(empty) $2 proj $3 log $4 args $5 envp
+            local salt="$1"; local proj="$2"; local log="$3"; local args="${4:-}"; local envp="${5:-}"
+            local -a ec=(env)
+            if [ -n "$salt" ]; then ec+=("MSBUILDNODEHANDSHAKESALT=$salt"); else ec+=("-u" "MSBUILDNODEHANDSHAKESALT"); fi
+            if [ -n "$envp" ]; then for kv in $envp; do ec+=("$kv"); done; else ec+=("-u" "MSBUILDUSESERVER"); fi
+            "${ec[@]}" "$DB" msbuild "$proj" -t:Build $args -v:minimal -nr:true >"$log" 2>&1 &
+            local cpid=$!
+            wait $cpid
+            local rc=$?
+            echo "CLIENT_PID=$cpid EXIT=$rc log=$(basename "$log")"
+            grep -E 'H12VALUE|: error |MSB[0-9]+' "$log" | head -8
+          }
+          if [ "$MODE" = "victim" ]; then
+            mkdir -p "$W/out" "$W/out0"
+            mkproj C0 "$W/out0/H12CacheTask.dll"
+            echo '=== C0 control: B task built to out0, B-alone default env ==='
+            mktaskproj "$W/taskB" B
+            "$DB" build "$W/taskB" -c Release -o "$W/out0" -v:q >"$W/c0_build.log" 2>&1
+            echo "C0_TASK_BUILD=$?"
+            runbuild "" "$W/proj_C0_B.proj" "$W/c0.log" "-m:1" ""
+            mkproj T "$W/out/H12CacheTask.dll"
+            echo '=== A: task project A -> out, A using project (default server) ==='
+            mktaskproj "$W/taskA" A
+            "$DB" build "$W/taskA" -c Release -o "$W/out" -v:q >"$W/a_task_build.log" 2>&1
+            echo "A_TASK_BUILD=$?"
+            echo "P_BEFORE=$(sha256sum "$W/out/H12CacheTask.dll" | cut -d' ' -f1)"
+            runbuild "" "$W/proj_T_A.proj" "$W/t_a.log" "-m:1" ""
+            echo '=== B: same task project source -> B, rebuilt to the SAME out path, B using project ==='
+            mktaskproj "$W/taskB" B
+            "$DB" build "$W/taskB" -c Release -o "$W/out" -v:q >"$W/b_task_build.log" 2>&1
+            echo "B_TASK_BUILD=$?"
+            tail -8 "$W/b_task_build.log"
+            echo "P_AFTER=$(sha256sum "$W/out/H12CacheTask.dll" | cut -d' ' -f1)"
+            runbuild "" "$W/proj_T_B.proj" "$W/t_b.log" "-m:1" ""
+            echo '=== RESULTS ==='
+            for f in c0 t_a t_b; do echo "--- $f"; grep -E 'CLIENT_PID|H12VALUE' "$W/$f.log" | head -4; done
+            grep -q 'H12VALUE=B' "$W/c0.log" && echo C0_CONTROL=B || echo C0_CONTROL=NOT_B
+            grep -q 'H12VALUE=A' "$W/t_b.log" && echo T_VICTIM_B=A || echo T_VICTIM_B=NOT_A
+          else
+            mkdir -p "$W/libA" "$W/libB" "$W/task"
+            for d in A B; do
+              mktaskproj "$W/lib$d" "$d"
+              "$DB" build "$W/lib$d" -c Release -v:q >"$W/build_lib$d.log" 2>&1
+              echo "lib$d build exit=$?"
+            done
+            TA=$(find "$W/libA/bin" -name H12CacheTask.dll | head -1)
+            TB=$(find "$W/libB/bin" -name H12CacheTask.dll | head -1)
+            P0="$W/task/P0.dll"; cp "$TB" "$P0"; mkproj C0 "$P0"
+            echo '=== C0 control: worker-forced B-only fresh salt ==='
+            runbuild "wctl$RANDOM" "$W/proj_C0_B.proj" "$W/c0.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+            P5="$W/task/P5.dll"; cp "$TA" "$P5"; mkproj W5 "$P5"
+            echo '=== W5 worker same-salt (S1 then S1) ==='
+            S1="w1$RANDOM"; runbuild "$S1" "$W/proj_W5_A.proj" "$W/w5_a.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"; cp "$TB" "$P5"; echo "P5_HASH=$(sha256sum "$P5" | cut -d' ' -f1)"; runbuild "$S1" "$W/proj_W5_B.proj" "$W/w5_b.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+            P6="$W/task/P6.dll"; cp "$TA" "$P6"; mkproj W6 "$P6"
+            echo '=== W6 worker cross-salt (S2 then S3) ==='
+            S2="w2$RANDOM"; S3="w3$RANDOM"; runbuild "$S2" "$W/proj_W6_A.proj" "$W/w6_a.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"; cp "$TB" "$P6"; echo "P6_HASH=$(sha256sum "$P6" | cut -d' ' -f1)"; runbuild "$S3" "$W/proj_W6_B.proj" "$W/w6_b.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+            echo '=== RESULTS ==='
+            for f in c0 w5_a w5_b w6_a w6_b; do echo "--- $f"; grep -E 'CLIENT_PID|H12VALUE' "$W/$f.log" | head -4; done
+            grep -q 'H12VALUE=B' "$W/c0.log" && echo C0_CONTROL=B || echo C0_CONTROL=NOT_B
+            grep -q 'H12VALUE=A' "$W/w5_b.log" && echo W5_SAME_SALT_B=A || echo W5_SAME_SALT_B=NOT_A
+            grep -q 'H12VALUE=A' "$W/w6_b.log" && echo W6_CROSS_SALT_B=A || echo W6_CROSS_SALT_B=NOT_A
+          fi
+          echo "=== DONE ==="
