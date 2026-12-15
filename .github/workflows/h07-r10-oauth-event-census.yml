@@ -1,0 +1,135 @@
+name: H07 r10 external-auth event-result checks census (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Build and run JwtBearer OnTokenValidated pass/fail/throw arms on 11.0.1 and 10.0.16
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r10"; mkdir -p "$WORK"; cd "$WORK"
+          cat > r10jwt.csproj <<'CSPROJ_EOF'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>h07-r10-jwt</AssemblyName>
+              <RootNamespace>H07.R10.Jwt</RootNamespace>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
+              <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
+            </ItemGroup>
+          </Project>
+          CSPROJ_EOF
+          cat > Program.cs <<'PROGRAM_EOF'
+          using System.Diagnostics;
+          using System.IdentityModel.Tokens.Jwt;
+          using System.Security.Claims;
+          using System.Security.Cryptography;
+          using System.Text;
+          using Microsoft.AspNetCore.Authentication.JwtBearer;
+          using Microsoft.IdentityModel.Tokens;
+
+          var mode = Environment.GetEnvironmentVariable("H07_MODE") ?? "fail";
+          var builder = WebApplication.CreateBuilder(Array.Empty<string>());
+          builder.WebHost.UseUrls("http://127.0.0.1:18410");
+          const string baseUrl = "http://127.0.0.1:18410";
+          var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("h07-h07-h07-h07-h07-h07-h07-h07"));
+          builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
+          {
+              o.TokenValidationParameters = new TokenValidationParameters
+              {
+                  ValidateIssuer = false,
+                  ValidateAudience = false,
+                  ValidateLifetime = false,
+                  ValidateIssuerSigningKey = true,
+                  IssuerSigningKey = key,
+              };
+              o.Events = new JwtBearerEvents
+              {
+                  OnTokenValidated = ctx =>
+                  {
+                      if (mode == "fail") { ctx.Fail("h07 OnTokenValidated failure"); }
+                      else if (mode == "throw") { throw new InvalidOperationException("h07 OnTokenValidated throw"); }
+                      return Task.CompletedTask;
+                  },
+              };
+          });
+          builder.Services.AddAuthorization();
+          var app = builder.Build();
+          app.UseAuthentication();
+
+          static string Sha(string path) { using var f = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant(); }
+          var jwtAsm = typeof(JwtBearerOptions).Assembly;
+          var fvi = FileVersionInfo.GetVersionInfo(jwtAsm.Location);
+          Console.WriteLine($"H07R10-ENV runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} mode={mode} jwtAsm={jwtAsm.GetName().Name} version={jwtAsm.GetName().Version} fileVersion={fvi.FileVersion} informational={fvi.ProductVersion} sha256={Sha(jwtAsm.Location)}");
+
+          app.MapGet("/token", () =>
+          {
+              var handler = new JwtSecurityTokenHandler();
+              var token = handler.CreateEncodedJwt(new SecurityTokenDescriptor
+              {
+                  Subject = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "alice") }),
+                  SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
+                  Issuer = "h07",
+                  Audience = "h07",
+                  Expires = DateTime.UtcNow.AddMinutes(10),
+                  NotBefore = DateTime.UtcNow.AddMinutes(-1),
+              });
+              return Results.Json(new { token });
+          });
+          app.MapGet("/whoami", (ClaimsPrincipal u) => Results.Json(new { authenticated = u.Identity?.IsAuthenticated ?? false, name = u.Identity?.Name }));
+          app.MapGet("/selftest", async () =>
+          {
+              using var client = new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(30) };
+              using var tokResp = await client.GetAsync("/token");
+              var tokenJson = await tokResp.Content.ReadAsStringAsync();
+              var token = System.Text.Json.JsonDocument.Parse(tokenJson).RootElement.GetProperty("token").GetString()!;
+              using var req = new HttpRequestMessage(HttpMethod.Get, "/whoami");
+              req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+              using var who = await client.SendAsync(req);
+              var whoBody = await who.Content.ReadAsStringAsync();
+              Console.WriteLine($"H07R10-ARM mode={mode} whoami={(int)who.StatusCode} body={whoBody}");
+              return Results.Json(new { mode, status = (int)who.StatusCode, whoami = whoBody });
+          });
+          app.Run();
+          PROGRAM_EOF
+          for sdk in 11 10; do
+            T="$HOME/.dotnet$sdk/dotnet"
+            tfm="net$sdk.0"
+            echo "===== H07R10 BUILD SDK $sdk ($tfm) ====="
+            "$T" build -c Release --nologo -v:minimal -p:TargetFrameworks="$tfm"
+            for m in pass fail throw; do
+              echo "===== H07R10 RUN SDK $sdk mode=$m ====="
+              H07_MODE="$m" ASPNETCORE_ENVIRONMENT=Production "$T" "bin/Release/$tfm/h07-r10-jwt.dll" > "app-$sdk-$m.log" 2>&1 &
+              pid=$!
+              for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:18410/whoami" ; then break; fi; sleep 1; done
+              curl -s -m 25 "http://127.0.0.1:18410/selftest" || true
+              echo
+              kill "$pid" 2>/dev/null || true
+              sleep 2
+              echo "----- app log SDK $sdk mode=$m -----"; grep -a "H07R10-" "app-$sdk-$m.log" || true; tail -5 "app-$sdk-$m.log" || true
+            done
+          done
