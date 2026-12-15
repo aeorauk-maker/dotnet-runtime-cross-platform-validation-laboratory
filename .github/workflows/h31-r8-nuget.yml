@@ -74,6 +74,19 @@ jobs:
             own_exit=$?
             echo "RESULT B183_OWN train=$train publish_exit=$own_exit"
             grep -m1 -a "NETSDK1152\|appsettings.Production.json" "$H31/publish-own$train.log" | sed "s/^/RESULT B183_OWN train=$train /"
+            echo "--- DEFAULT content-root discriminator arm $train ---"
+            keygen_dll=$(find h31-r8/KeyGen/bin/Release/$tfm -name KeyGen.dll | head -1)
+            rm -rf "$H31/consumerdefault$train" "$H31/pkgdefault$train"
+            mkdir -p "$H31/consumerdefault$train" "$H31/pkgdefault$train"
+            $dn "$keygen_dll" "$H31/pkgdefault$train/keys" "$H31/pkgdefault$train/h31-payload.txt" "$H31/consumerdefault$train/"
+            python3 h31-r8/create-package.py "$H31/pkgdefault$train" h31-r8/feed/H31.DataOnly.1.0.0.nupkg
+            export NUGET_PACKAGES=$H31/nugetdefault$train
+            $dn restore h31-r8/H31.ConsumerDefault/H31.ConsumerDefault.csproj -p:ProbeTfm=$tfm --source "$PWD/h31-r8/feed" --force > "$H31/restore-default$train.log" 2>&1
+            echo "RESTORE_DEFAULT train=$train exit=$?"
+            $dn publish h31-r8/H31.ConsumerDefault/H31.ConsumerDefault.csproj -c Release -p:ProbeTfm=$tfm --no-restore -o "$H31/consumerdefault$train" -v minimal > "$H31/publish-default$train.log" 2>&1
+            echo "PUBLISH_DEFAULT train=$train exit=$?"
+            ( cd "$H31/consumerdefault$train" && $dn H31.ConsumerDefault.dll ) > "$H31/run-default$train.out" 2>&1
+            grep -aE "H31_RESULT|H31_UNPROTECT|Enabling read-only" "$H31/run-default$train.out" | sed "s/^/RESULT B183_DEFAULT train=$train /"
             dp=/opt/h31r8/sdk$train/shared/Microsoft.AspNetCore.App/$runtime/Microsoft.AspNetCore.DataProtection.dll
             echo "SERVED_BITS train=$train runtime=$runtime dp=$dp sha256=$(sha256sum "$dp" | awk '{print $1}')"
           done
