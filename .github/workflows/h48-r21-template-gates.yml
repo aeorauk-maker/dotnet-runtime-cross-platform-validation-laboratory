@@ -31,22 +31,29 @@ jobs:
           set -u
           D=$(dirname "$(command -v dotnet)")
           echo "H48R21 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
-          ls -1 "$D/sdk/${{ matrix.sdk }}/templates" 2>/dev/null | sed 's/^/H48R21 PKG /' || echo "H48R21 NO_TEMPLATES_DIR"
-          python3 - "$D/sdk/${{ matrix.sdk }}/templates" <<'PY'
+          echo "H48R21 ROOTLIST: $(ls -1 "$D" | tr '\n' ' ')"
+          echo "H48R21 TPLFIND: $(find "$D" -maxdepth 4 -iname "*template*" 2>/dev/null | head -20 | tr '\n' ' ')"
+          python3 - "$D" <<'PY'
           import os, re, sys, zipfile
-          root = sys.argv[1]
+          droot = sys.argv[1]
           tokens = ["UseAntiforgery", "UseAuthentication", "UseAuthorization", "UseExceptionHandler", "UseHsts",
                     "UseHttpsRedirection", "UseSession", "UseStaticFiles", "MapRazorComponents", "AddInteractiveServerComponents",
                     "AddAuthentication", "AddAuthorization"]
-          if not os.path.isdir(root):
-              print("H48R21 templates dir absent"); sys.exit(0)
-          pkgs = [f for f in os.listdir(root) if f.endswith(".nupkg")]
-          web = [f for f in pkgs if "web" in f.lower() or "razor" in f.lower() or "blazor" in f.lower()]
-          print("H48R21 ALLPKGS=" + ",".join(sorted(pkgs)))
-          print("H48R21 WEBPKGS=" + ",".join(sorted(web)))
+          found = []
+          for dp, dn, fn in os.walk(droot):
+              depth = dp[len(droot):].count(os.sep)
+              if depth > 3:
+                  dn[:] = []
+                  continue
+              for f in fn:
+                  if f.endswith(".nupkg") and ("template" in f.lower() or "projecttemplates" in f.lower()):
+                      found.append(os.path.join(dp, f))
+          print("H48R21 TPLNUPKGS=" + ",".join(sorted(os.path.relpath(f, droot) for f in found)))
+          web = [f for f in found if "web" in os.path.basename(f).lower() or "razor" in os.path.basename(f).lower() or "blazor" in os.path.basename(f).lower()]
+          print("H48R21 WEBPKGS=" + ",".join(sorted(os.path.basename(f) for f in web)))
           total = {t: 0 for t in tokens}
-          for p in sorted(web):
-              path = os.path.join(root, p)
+          for path in sorted(web):
+              p = os.path.basename(path)
               try:
                   z = zipfile.ZipFile(path)
               except Exception as e:
