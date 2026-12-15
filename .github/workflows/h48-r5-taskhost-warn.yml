@@ -1,0 +1,118 @@
+name: H48 R5 in-proc vs task host warning-as-error probe (inert)
+run-name: H48 R5 task-host warning semantics probe ${{ github.ref_name }}
+
+# H48 round 5 (B67), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# Question: does the same task's warning with code H48R5 reach the same decision (warning vs error) in-proc and
+# through TaskHostFactory (out-of-proc) under three warning configurations on the served trains?
+# Oracle: build exit code and the "warning H48R5" / "error H48R5" line.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            tfm: net10.0
+          - sdk: 11.0.101
+            tfm: net11.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Pin SDK and build the inert warning task
+        shell: bash
+        run: |
+          set -eu
+          W="$RUNNER_TEMP/h48r5"
+          rm -rf "$W"; mkdir -p "$W/task"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > "$W/global.json"
+          cd "$W"
+          echo "H48R5 dotnet_version=$(dotnet --version)"
+          echo "H48R5 msbuild_version=$(dotnet msbuild -version | tr '\n' ' ')"
+          cat > "$W/task/task.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <AssemblyName>task</AssemblyName>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>disable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="Microsoft.Build.Framework">
+                <HintPath>\$(MSBuildBinPath)/Microsoft.Build.Framework.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
+              <Reference Include="Microsoft.Build.Utilities.Core">
+                <HintPath>\$(MSBuildBinPath)/Microsoft.Build.Utilities.Core.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > "$W/task/WarnProbe.cs" <<'EOF'
+          using Microsoft.Build.Framework;
+          public class WarnProbe : Microsoft.Build.Utilities.Task
+          {
+              public override bool Execute()
+              {
+                  Log.LogMessage(MessageImportance.High, "H48R5 BEFORE-WARNING");
+                  Log.LogWarning(null, "H48R5", null, null, 0, 0, 0, 0, "probe warning {0}", new object[] { "H48R5" });
+                  Log.LogMessage(MessageImportance.High, "H48R5 AFTER-WARNING");
+                  return true;
+              }
+          }
+          EOF
+          dotnet build "$W/task/task.csproj" -c Release -nologo -v:q > "$W/task.build.log" 2>&1 || { echo "H48R5 TASK_BUILD_FAILED"; tail -20 "$W/task.build.log"; exit 1; }
+          echo "H48R5 task_built"
+      - name: Write the in-proc and out-of-proc projects
+        shell: bash
+        run: |
+          set -eu
+          W="$RUNNER_TEMP/h48r5"
+          for mode in inproc oop; do
+            if [ "$mode" = "inproc" ]; then ATTR=''; else ATTR=' TaskFactory="TaskHostFactory"'; fi
+            cat > "$W/$mode.proj" <<EOF
+          <Project DefaultTargets="Run">
+            <UsingTask TaskName="WarnProbe" AssemblyFile="$W/task/bin/Release/${{ matrix.tfm }}/task.dll"$ATTR />
+            <Target Name="Run">
+              <WarnProbe />
+            </Target>
+          </Project>
+          EOF
+          done
+          echo "H48R5 projects written"
+      - name: Run three warning configurations in both modes
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r5"
+          cd "$W"
+          for mode in inproc oop; do
+            for arm in default warnaserror warnasmessage; do
+              case "$arm" in
+                default) EXTRA="" ;;
+                warnaserror) EXTRA="-p:MSBuildWarningsAsErrors=H48R5" ;;
+                warnasmessage) EXTRA="-p:MSBuildTreatWarningsAsErrors=true -p:MSBuildWarningsAsMessages=H48R5" ;;
+              esac
+              set +e
+              dotnet msbuild "$W/$mode.proj" -nologo -v:m $EXTRA > "$W/$mode.$arm.log" 2>&1
+              rc=$?
+              set -e
+              sev=$(grep -oE "(warning|error) H48R5" "$W/$mode.$arm.log" | head -1)
+              echo "H48R5 ARM=$mode/$arm RC=$rc SEV=[$sev]"
+            done
+          done
+          echo "H48R5 DONE"
