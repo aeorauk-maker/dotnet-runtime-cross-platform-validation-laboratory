@@ -1,0 +1,78 @@
+name: H19 R4 Java client JSON depth repair and end-to-end HubConnection control (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  java-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download served Java client 11.0.1 and dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p lib11
+          base=https://maven-central.storage-download.googleapis.com/maven2
+          fb=https://repo1.maven.org/maven2
+          for u in \
+            com/microsoft/signalr/signalr/11.0.1/signalr-11.0.1.jar \
+            com/microsoft/signalr/messagepack/signalr-messagepack/11.0.1/signalr-messagepack-11.0.1.jar \
+            org/msgpack/msgpack-core/0.9.11/msgpack-core-0.9.11.jar \
+            org/msgpack/jackson-dataformat-msgpack/0.9.11/jackson-dataformat-msgpack-0.9.11.jar \
+            com/fasterxml/jackson/core/jackson-databind/2.18.4/jackson-databind-2.18.4.jar \
+            com/fasterxml/jackson/core/jackson-core/2.18.4/jackson-core-2.18.4.jar \
+            com/fasterxml/jackson/core/jackson-annotations/2.18.4/jackson-annotations-2.18.4.jar \
+            io/reactivex/rxjava3/rxjava/3.0.11/rxjava-3.0.11.jar \
+            org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar \
+            com/google/code/gson/gson/2.8.9/gson-2.8.9.jar \
+            com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar \
+            com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar \
+            org/jetbrains/kotlin/kotlin-stdlib/1.8.21/kotlin-stdlib-1.8.21.jar \
+            org/slf4j/slf4j-api/1.7.25/slf4j-api-1.7.25.jar; do
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --max-time 60 "$base/$u" -o "lib11/$(basename $u)" || \
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --max-time 60 "$fb/$u" -o "lib11/$(basename $u)"
+          done
+          java -version
+          sha256sum lib11/signalr-11.0.1.jar
+          test "$(sha256sum lib11/signalr-11.0.1.jar | cut -d' ' -f1)" = "bb6d07fa0b88276d315fa73ae95462555a10635a24683e8205b4b6c7aee0fd3a"
+      - name: Compile probes and repair wrapper
+        run: |
+          set -euo pipefail
+          javac -cp "lib11/*" -d classes h19r4/H19R4Probe.java h19r4/H19R4E2E.java h19r4/H19R4RepairProtocol.java
+      - name: Run direct JSON arms
+        run: |
+          set -euo pipefail
+          : > results.txt
+          run_arm() {
+            local name="$1" mode="$2" depth="$3"
+            echo "== ARM $name mode=$mode" | tee -a results.txt
+            java -cp "lib11/*:classes" H19R4Probe "$mode" "$depth" 2>&1 | tee -a results.txt
+            echo | tee -a results.txt
+          }
+          run_arm d-benign json-benign 1
+          run_arm d-deep json-deep 30000
+          run_arm r-benign repair-json-benign 1
+          run_arm r-deep repair-json-deep 30000
+      - name: Run end-to-end HubConnection arms
+        run: |
+          set -euo pipefail
+          run_e2e() {
+            local name="$1" mode="$2"
+            echo "== ARM $name mode=$mode" | tee -a results.txt
+            java -cp "lib11/*:classes" H19R4E2E "$mode" 2>&1 | tee -a results.txt
+            echo | tee -a results.txt
+          }
+          run_e2e e-benign e2e-benign
+          run_e2e e-mixed e2e-mixed
+          run_e2e r-e2e-benign repair-e2e-benign
+          run_e2e r-e2e-mixed repair-e2e-mixed
+          python3 h19r4/assert_results.py
+          cat results.txt >> "$GITHUB_STEP_SUMMARY" || true
