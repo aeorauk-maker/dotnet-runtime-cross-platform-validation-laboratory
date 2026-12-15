@@ -1,0 +1,64 @@
+name: H48 R16 Aspire served-bits remote-apphost token/auth check (inert)
+run-name: "H48 R16 Aspire CLI 13.6.5 served-bits native RPC auth strings ${{ github.ref_name }}"
+
+# H48 round 16 (B209), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# Downloads the served Aspire CLI 13.6.5 nupkg from nuget.org and searches the shipped assemblies for the
+# native RPC token/env/auth strings (ASPIRE_REMOTE_APPHOST_TOKEN, ASPIRE_NATIVE_RPC_TOKEN, FixedTimeEquals auth messages).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download and inspect the served Aspire CLI 13.6.5 package
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r16"
+          rm -rf "$W"; mkdir -p "$W/cli" "$W/hosting"
+          cd "$W"
+          echo "H48R16 RUNNER_OS=$RUNNER_OS"
+          get() {
+            name="$1"; out="$2"
+            code=$(curl -sL --max-time 60 -o "$out" -w '%{http_code}' "https://api.nuget.org/v3-flatcontainer/$name/13.6.5/$name.13.6.5.nupkg" || echo ERR)
+            echo "H48R16 DOWNLOAD $name code=$code bytes=$([ -f "$out" ] && stat -c %s "$out" || echo 0)"
+          }
+          get aspire.cli "$W/cli.nupkg"
+          get aspire.hosting "$W/hosting.nupkg"
+          python3 - <<'PY'
+          import zipfile, os, re, sys
+          for tag, path in (("cli", "cli.nupkg"), ("hosting", "hosting.nupkg")):
+              if not os.path.exists(path):
+                  print(f"H48R16 {tag}: missing"); continue
+              try:
+                  z = zipfile.ZipFile(path)
+              except Exception as e:
+                  print(f"H48R16 {tag}: not a zip ({e})"); continue
+              names = z.namelist()
+              print(f"H48R16 {tag}: entries={len(names)}")
+              hits = [n for n in names if "Native" in n or "Rpc" in n or "Aspire.Hosting" in n and n.endswith(".dll")]
+              for n in hits[:20]:
+                  print(f"H48R16 {tag} entry: {n}")
+              needles = ["ASPIRE_REMOTE_APPHOST_TOKEN", "ASPIRE_NATIVE_RPC_TOKEN", "Authenticate before using capabilities",
+                         "RPC authentication tokens must contain", "ASPIRE_NATIVE_RPC"]
+              found = {n: [] for n in needles}
+              for n in names:
+                  if not n.lower().endswith((".dll", ".json", ".deps.json")):
+                      continue
+                  try:
+                      data = z.read(n)
+                  except Exception:
+                      continue
+                  for needle in needles:
+                      if needle.encode("utf-8") in data or needle.encode("utf-16-le") in data:
+                          found[needle].append(n)
+              for needle, where in found.items():
+                  print(f"H48R16 {tag} STRING {needle}: {len(where)} files {where[:4]}")
+          PY
+          echo "H48R16 DONE"
