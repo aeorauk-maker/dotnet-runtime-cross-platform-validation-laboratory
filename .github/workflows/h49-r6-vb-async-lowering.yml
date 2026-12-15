@@ -1,0 +1,56 @@
+name: H49 r6 VB async lowering census (inert)
+run-name: H49 r6 inert VB async conversion-ByRef differential
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  census:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            tfm: net10.0
+          - sdk: 11.0.101
+            tfm: net11.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      WORK: ${{ github.workspace }}/h49r6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: build and run VB configs
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$WORK"
+          cd "$WORK"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > global.json
+          echo "H49R6 sdk=${{ matrix.sdk }}"
+          dotnet --version
+          sha256sum "/usr/share/dotnet/sdk/${{ matrix.sdk }}/Roslyn/bincore/vbc.dll" || true
+          sha256sum "/usr/share/dotnet/sdk/${{ matrix.sdk }}/Roslyn/bincore/Microsoft.CodeAnalysis.VisualBasic.dll" || true
+          mkdir -p app
+          cd app
+          sed "s/__TFM__/${{ matrix.tfm }}/" "$GITHUB_WORKSPACE/h49r6/h49-r6.vbproj" > App.vbproj
+          cp "$GITHUB_WORKSPACE/h49r6/Program.vb" Program.vb
+          for CFG in Debug Release; do
+            echo "=== H49R6 cfg=$CFG ==="
+            if ! H49R6_CFG="$CFG" dotnet run -c "$CFG"; then
+              echo "H49R6 cfg=$CFG RUN_FAILED"
+            fi
+          done
+      - name: write summary
+        if: always()
+        shell: bash
+        run: |
+          echo "H49 r6 VB async lowering census completed" >> "$GITHUB_STEP_SUMMARY"
