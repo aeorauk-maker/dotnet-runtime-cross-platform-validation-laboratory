@@ -39,47 +39,75 @@ jobs:
           Write-Host "ESCH20|PUBLISH|12_pf_sha=$((Get-FileHash esc-h20/out-10.0.12/PresentationFramework.dll -Algorithm SHA256).Hash)"
           Write-Host "ESCH20|PUBLISH|12_pf_fv=$((Get-Item esc-h20/out-10.0.12/PresentationFramework.dll).VersionInfo.FileVersion)"
 
-      - name: Stop SMB server service and free ports 445/139
+      - name: Install WSL2 Ubuntu
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $s = Get-Service LanmanServer -ErrorAction SilentlyContinue
-          if ($s) {
-            Write-Host "ESCH20|SERVICE|LanmanServer|before=$($s.Status)"
-            Stop-Service LanmanServer -Force -ErrorAction Continue
-            Start-Sleep -Seconds 2
-            $s2 = Get-Service LanmanServer -ErrorAction SilentlyContinue
-            Write-Host "ESCH20|SERVICE|LanmanServer|after=$($s2.Status)"
-          } else {
-            Write-Host "ESCH20|SERVICE|LanmanServer|absent"
+          $distro = 'Ubuntu-24.04'
+          $raw = (& wsl.exe --list --quiet 2>&1 | Out-String).Replace([char]0, '')
+          Write-Host "ESCH20|WSL|existing=$($raw -replace '\s+', ' ')"
+          if ($raw -notmatch [regex]::Escape($distro)) {
+            Write-Host "ESCH20|WSL|install_begin"
+            & wsl.exe --install -d $distro --no-launch 2>&1 | ForEach-Object { Write-Host "ESCH20|WSL|$_" }
+            Write-Host "ESCH20|WSL|install_rc=$LASTEXITCODE"
           }
-          $conns = Get-NetTCPConnection -LocalPort 445,139 -State Listen -ErrorAction SilentlyContinue
-          if ($conns) {
-            Write-Host "ESCH20|SERVICE|listeners=$($conns | Out-String)"
-          } else {
-            Write-Host "ESCH20|SERVICE|listeners=none"
-          }
+          $out = (& wsl.exe -d $distro -u root -- bash -lc "id; hostname -I" 2>&1 | Out-String)
+          Write-Host "ESCH20|WSL|root_info=$($out -replace '\s+', ' ')"
 
       - name: Run SMB-observed restrictive XAML matrix
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
-            Select-Object -First 1).IPAddress
-          if ([string]::IsNullOrWhiteSpace($ip)) { $ip = '127.0.0.1' }
-          Write-Host "ESCH20|HOSTIP|$ip"
-          & .\esc-h20\out-10.0.13\EscH20Probe.exe uri $ip 2>&1 | ForEach-Object { Write-Host $_ }
-          & .\esc-h20\out-10.0.13\EscH20Probe.exe matrix $ip 2>&1 | ForEach-Object { Write-Host $_ }
-          Write-Host "ESCH20|PHASE|10.0.13|exit=$LASTEXITCODE"
-          Start-Sleep -Seconds 4
-          & .\esc-h20\out-10.0.12\EscH20Probe.exe uri $ip 2>&1 | ForEach-Object { Write-Host $_ }
-          & .\esc-h20\out-10.0.12\EscH20Probe.exe matrix $ip 2>&1 | ForEach-Object { Write-Host $_ }
-          Write-Host "ESCH20|PHASE|10.0.12|exit=$LASTEXITCODE"
+          $distro = 'Ubuntu-24.04'
+          $ipOut = (& wsl.exe -d $distro -u root -- bash -lc "hostname -I" 2>&1 | Out-String).Trim()
+          $wslIp = ($ipOut -split '\s+')[0]
+          Write-Host "ESCH20|WSL|ip=$wslIp"
+          if ([string]::IsNullOrWhiteSpace($wslIp)) { throw 'no WSL IP' }
+
+          $ws = $env:GITHUB_WORKSPACE
+          $wslWs = '/mnt/' + $ws.Substring(0, 1).ToLower() + $ws.Substring(2).Replace('\', '/')
+          $logWin = Join-Path $PWD 'esc-h20/wsl-smb-listener.log'
+          $logWsl = "$wslWs/esc-h20/wsl-smb-listener.log"
+          $scriptWsl = "$wslWs/esc-h20/wsl-smblisten.py"
+          Remove-Item $logWin -ErrorAction SilentlyContinue
+          Write-Host "ESCH20|WSL|workspace=$wslWs"
+
+          $listenerArg = "python3 $scriptWsl $logWsl"
+          $proc = Start-Process -FilePath "wsl.exe" -ArgumentList @("-d", $distro, "-u", "root", "--", "bash", "-lc", $listenerArg) -NoNewWindow -PassThru
+          Write-Host "ESCH20|WSL|listener_winpid=$($proc.Id)"
+          $ready = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 500
+            if (Test-Path $logWin) {
+              $c = Get-Content $logWin -Raw -ErrorAction SilentlyContinue
+              if ($c -match 'READY') { $ready = $true; break }
+            }
+          }
+          Write-Host "ESCH20|WSL|listener_ready=$ready"
+          if (-not $ready) {
+            Write-Host "ESCH20|WSL|listener_log=$(Get-Content $logWin -Raw -ErrorAction SilentlyContinue)"
+          }
+
+          & .\esc-h20\out-10.0.13\EscH20Probe.exe uri $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          Write-Host "ESCH20|PHASE|10.0.13|begin"
+          & .\esc-h20\out-10.0.13\EscH20Probe.exe matrix $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          Write-Host "ESCH20|PHASE|10.0.13|end|exit=$LASTEXITCODE"
+          Start-Sleep -Seconds 3
+          & .\esc-h20\out-10.0.12\EscH20Probe.exe uri $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          Write-Host "ESCH20|PHASE|10.0.12|begin"
+          & .\esc-h20\out-10.0.12\EscH20Probe.exe matrix $wslIp 2>&1 | ForEach-Object { Write-Host $_ }
+          Write-Host "ESCH20|PHASE|10.0.12|end|exit=$LASTEXITCODE"
+
+          Start-Sleep -Seconds 2
+          Write-Host "ESCH20|WLSLISTENER|BEGIN"
+          Get-Content $logWin -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+          Write-Host "ESCH20|WLSLISTENER|END"
+          & wsl.exe -d $distro -u root -- pkill -f wsl-smblisten.py 2>&1 | ForEach-Object { Write-Host "ESCH20|WSL|pkill|$_" }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 
       - name: Summary
         if: always()
         shell: pwsh
         run: |
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### ESC-H20 R1 - restrictive XAML FontFamily UNC probe (inert)'
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'SMB listener is bound only to local addresses; target URIs are loopback or the runner own IP; no third-party host is contacted.'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'The SMB canary listener runs in a WSL2 VM inside the same Aeora runner; no third-party host is contacted.'
