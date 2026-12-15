@@ -1,0 +1,125 @@
+name: H07 r11 DataProtection failed-refresh cache extension (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Build and run DataProtection failed-refresh extension on 11.0.1 and 10.0.16
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r11"; mkdir -p "$WORK"; cd "$WORK"
+          cat > r11dp.csproj <<'CSPROJ_EOF'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>h07-r11-dp</AssemblyName>
+              <RootNamespace>H07.R11.DP</RootNamespace>
+            </PropertyGroup>
+          </Project>
+          CSPROJ_EOF
+          cat > Program.cs <<'PROGRAM_EOF'
+          using System.Diagnostics;
+          using System.Reflection;
+          using System.Security.Cryptography;
+          using System.Xml.Linq;
+          using Microsoft.AspNetCore.DataProtection;
+          using Microsoft.AspNetCore.DataProtection.KeyManagement;
+          using Microsoft.AspNetCore.DataProtection.Repositories;
+
+          var builder = WebApplication.CreateBuilder(Array.Empty<string>());
+          builder.WebHost.UseUrls("http://127.0.0.1:18420");
+          var repo = new FlakyRepo();
+          builder.Services.AddDataProtection().SetApplicationName("h07-r11").PersistKeysToRepository(repo);
+          var refreshField = typeof(KeyManagementOptions).GetField("_keyRingRefreshPeriod", BindingFlags.NonPublic | BindingFlags.Static);
+          refreshField?.SetValue(null, TimeSpan.FromSeconds(2));
+          var app = builder.Build();
+
+          static string Sha(string path) { using var f = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant(); }
+          var asm = typeof(KeyManagementOptions).Assembly;
+          var fvi = FileVersionInfo.GetVersionInfo(asm.Location);
+          Console.WriteLine($"H07R11-ENV runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} dpAsm={asm.GetName().Name} version={asm.GetName().Version} fileVersion={fvi.FileVersion} informational={fvi.ProductVersion} sha256={Sha(asm.Location)} refreshPeriodDefaultField={refreshField?.GetValue(null)}");
+
+          app.MapGet("/protect", (IDataProtectionProvider dp) => Results.Text(dp.CreateProtector("h07").Protect("hello")));
+          app.MapGet("/arm", async (IDataProtectionProvider dp, IServiceProvider sp) =>
+          {
+              var p = dp.CreateProtector("h07");
+              var c1 = p.Protect("a");
+              var kp = sp.GetRequiredService<IKeyRingProvider>();
+              var e0 = Expiration(kp);
+              repo.Fail = true;
+              await Task.Delay(3500);
+              var c2 = p.Protect("b");
+              var e1 = Expiration(kp);
+              await Task.Delay(123000);
+              var c3 = p.Protect("c");
+              var e2 = Expiration(kp);
+              var ok = p.Unprotect(c2) == "b" && p.Unprotect(c3) == "c";
+              Console.WriteLine($"H07R11-ARM e0={e0} e1={e1} e2={e2} ok={ok}");
+              return Results.Json(new { e0, e1, e2, ok });
+          });
+          app.Run();
+
+          static string Expiration(IKeyRingProvider kp)
+          {
+              var type = typeof(KeyManagementOptions).Assembly.GetType("Microsoft.AspNetCore.DataProtection.KeyManagement.KeyRingProvider");
+              var field = type?.GetField("_cacheableKeyRing", BindingFlags.NonPublic | BindingFlags.Instance);
+              var cache = field?.GetValue(kp);
+              if (cache is null) return "none";
+              var prop = cache.GetType().GetProperty("ExpirationTime", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+              var value = prop?.GetValue(cache);
+              return value is DateTime dt ? dt.ToString("o") : (value?.ToString() ?? "unknown");
+          }
+
+          sealed class FlakyRepo : IXmlRepository
+          {
+              private readonly List<XElement> _stored = new();
+              public volatile bool Fail;
+              public IReadOnlyCollection<XElement> GetAllElements()
+              {
+                  if (Fail) throw new InvalidOperationException("h07 repo failure");
+                  return _stored.ToArray();
+              }
+              public void StoreElement(XElement element, string friendlyName)
+              {
+                  Console.WriteLine($"[repo] StoreElement {friendlyName}");
+                  _stored.Add(element);
+              }
+          }
+          PROGRAM_EOF
+          for sdk in 11 10; do
+            T="$HOME/.dotnet$sdk/dotnet"
+            tfm="net$sdk.0"
+            echo "===== H07R11 BUILD SDK $sdk ($tfm) ====="
+            "$T" build -c Release --nologo -v:minimal -p:TargetFrameworks="$tfm"
+            echo "===== H07R11 RUN SDK $sdk ====="
+            ASPNETCORE_ENVIRONMENT=Production "$T" "bin/Release/$tfm/h07-r11-dp.dll" > "app-$sdk.log" 2>&1 &
+            pid=$!
+            for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:18420/protect" ; then break; fi; sleep 1; done
+            curl -s -m 300 "http://127.0.0.1:18420/arm" || true
+            echo
+            kill "$pid" 2>/dev/null || true
+            sleep 2
+            echo "----- app log SDK $sdk -----"; grep -a "H07R11-" "app-$sdk.log" || true; tail -5 "app-$sdk.log" || true
+          done
