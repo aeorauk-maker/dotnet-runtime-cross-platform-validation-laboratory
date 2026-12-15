@@ -1,0 +1,133 @@
+name: h12-r9-server-salt
+run-name: "H12 R9 - B176 default Windows 11 server enablement and worker-node cross-salt TypeLoader cache (inert)"
+
+# Inert B176 probe on a fresh Windows 2025 runner, SDK 11.0.101.
+#  C0/C1: clean B-only controls on the fresh VM (worker-forced / default-server).
+#  T1: default server enablement (no salt, no env, -m:1): A then B, client PIDs captured.
+#  T2: cross-salt server (salt S1 then S2, -m:1, default env) at a distinct path P2.
+#  T5: same-salt server (S6 then S6, -m:1) at P5 (positive control).
+#  T3: cross-salt worker (MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1 -m:2, S3 then S4) at P3.
+#  T4: same-salt worker (S5 then S5) at P4 (positive control).
+# Distinct task path P per test so a stale type at P can only come from that test's A build.
+# No secrets, no repo write, no network service; fixtures under $RUNNER_TEMP.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Install SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+      - name: Probe
+        shell: bash
+        run: |
+          set +e
+          set -uo pipefail
+          W="$(cygpath -m "$RUNNER_TEMP")/h12r9"
+          DB="$(cygpath -m "$(command -v dotnet)")"
+          rm -rf "$W"
+          mkdir -p "$W/libA" "$W/libB" "$W/proj" "$W/task"
+          echo "DOTNET=$DB"
+          "$DB" --version
+          echo "ENV_DEFAULT MSBUILDUSESERVER=${MSBUILDUSESERVER:-unset} MSBUILDNODEHANDSHAKESALT=${MSBUILDNODEHANDSHAKESALT:-unset}"
+          SDKB="$(dirname "$DB")/sdk/11.0.101"
+          refs="<Reference Include=\"Microsoft.Build.Framework\"><HintPath>$SDKB/Microsoft.Build.Framework.dll</HintPath></Reference><Reference Include=\"Microsoft.Build.Utilities.Core\"><HintPath>$SDKB/Microsoft.Build.Utilities.Core.dll</HintPath></Reference>"
+          for d in A B; do
+            mkdir -p "$W/lib$d"
+            cat > "$W/lib$d/H12CacheTask.csproj" <<X
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net11.0</TargetFramework><AssemblyName>H12CacheTask</AssemblyName><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+            <ItemGroup>$refs</ItemGroup>
+          </Project>
+          X
+            if [ "$d" = A ]; then VAL=A; else VAL=B; fi
+            cat > "$W/lib$d/H12CacheTask.cs" <<X
+          using Microsoft.Build.Framework;
+          using Microsoft.Build.Utilities;
+          namespace H12Cache { public class H12CacheTask : Task { public override bool Execute() { Log.LogMessage(MessageImportance.High, "H12VALUE=$VAL PID=" + System.Diagnostics.Process.GetCurrentProcess().Id); return true; } } }
+          X
+            "$DB" build "$W/lib$d" -c Release -v:q >"$W/build_lib$d.log" 2>&1
+            echo "lib$d build exit=$?"
+            tail -3 "$W/build_lib$d.log"
+          done
+          TA=$(find "$W/libA/bin" -name H12CacheTask.dll | head -1)
+          TB=$(find "$W/libB/bin" -name H12CacheTask.dll | head -1)
+          DIS="$(dirname "$TA")"
+          mkproj() { # $1 tag $2 taskpath
+            local tag="$1"; local tp="$2"
+            for n in A B; do
+              cat > "$W/proj/${tag}_${n}.proj" <<X
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <UsingTask TaskName="H12Cache.H12CacheTask" AssemblyFile="$tp" />
+            <Target Name="Build"><H12Cache.H12CacheTask /></Target>
+          </Project>
+          X
+            done
+          }
+          runbuild() { # $1 salt(empty=unset) $2 proj $3 log $4 args $5 envp
+            local salt="$1"; local proj="$2"; local log="$3"; local args="${4:-}"; local envp="${5:-}"
+            local -a ec=(env)
+            if [ -n "$salt" ]; then ec+=("MSBUILDNODEHANDSHAKESALT=$salt"); else ec+=("-u" "MSBUILDNODEHANDSHAKESALT"); fi
+            for kv in $envp; do ec+=("$kv"); done
+            "${ec[@]}" "$DB" msbuild "$proj" -t:Build $args -v:minimal -nr:true >"$log" 2>&1 &
+            local cpid=$!
+            wait $cpid
+            local rc=$?
+            echo "CLIENT_PID=$cpid EXIT=$rc log=$(basename "$log")"
+            grep -E 'H12VALUE|: error |MSB[0-9]+' "$log" | head -8
+          }
+          P0="$DIS/P0.dll"; cp "$TB" "$P0"; mkproj C0 "$P0"
+          echo '=== C0 fresh VM: B alone, worker forced (server+no-inproc, -m:2), P0 ==='
+          runbuild "ctl0$RANDOM" "$W/proj/C0_B.proj" "$W/c0.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          P0b="$DIS/P0b.dll"; cp "$TB" "$P0b"; mkproj C1 "$P0b"
+          echo '=== C1 fresh VM: B alone, default server, -m:1, P0b ==='
+          runbuild "ctl1$RANDOM" "$W/proj/C1_B.proj" "$W/c1.log" "-m:1" ""
+          P1="$DIS/P1.dll"; cp "$TA" "$P1"; mkproj T1 "$P1"
+          echo '=== T1 default server enablement: no salt, no env, -m:1, A then B, P1 ==='
+          runbuild "" "$W/proj/T1_A.proj" "$W/t1_a.log" "-m:1" ""
+          cp "$TB" "$P1"; runbuild "" "$W/proj/T1_B.proj" "$W/t1_b.log" "-m:1" ""
+          P2="$DIS/P2.dll"; cp "$TA" "$P2"; mkproj T2 "$P2"
+          echo '=== T2 server cross-salt: S1 then S2, -m:1, default env, P2 ==='
+          S1="h12s1$RANDOM"; S2="h12s2$RANDOM"
+          runbuild "$S1" "$W/proj/T2_A.proj" "$W/t2_a.log" "-m:1" ""
+          cp "$TB" "$P2"; runbuild "$S2" "$W/proj/T2_B.proj" "$W/t2_b.log" "-m:1" ""
+          P5="$DIS/P5.dll"; cp "$TA" "$P5"; mkproj T5 "$P5"
+          echo '=== T5 server same-salt: S6 then S6, -m:1, default env, P5 ==='
+          S6="h12s6$RANDOM"
+          runbuild "$S6" "$W/proj/T5_A.proj" "$W/t5_a.log" "-m:1" ""
+          cp "$TB" "$P5"; runbuild "$S6" "$W/proj/T5_B.proj" "$W/t5_b.log" "-m:1" ""
+          P3="$DIS/P3.dll"; cp "$TA" "$P3"; mkproj T3 "$P3"
+          echo '=== T3 worker cross-salt: S3 then S4, server+no-inproc, -m:2, P3 ==='
+          S3="h12s3$RANDOM"; S4="h12s4$RANDOM"
+          runbuild "$S3" "$W/proj/T3_A.proj" "$W/t3_a.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          cp "$TB" "$P3"; runbuild "$S4" "$W/proj/T3_B.proj" "$W/t3_b.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          P4="$DIS/P4.dll"; cp "$TA" "$P4"; mkproj T4 "$P4"
+          echo '=== T4 worker same-salt: S5 then S5, server+no-inproc, -m:2, P4 ==='
+          S5="h12s5$RANDOM"
+          runbuild "$S5" "$W/proj/T4_A.proj" "$W/t4_a.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          cp "$TB" "$P4"; runbuild "$S5" "$W/proj/T4_B.proj" "$W/t4_b.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          echo '=== RESULTS ==='
+          for f in c0 c1 t1_a t1_b t2_a t2_b t5_a t5_b t3_a t3_b t4_a t4_b; do
+            echo "--- $f"; grep -E 'CLIENT_PID|H12VALUE' "$W/$f.log" | head -4
+          done
+          echo '=== SUMMARY LINES ==='
+          grep -q 'H12VALUE=B' "$W/c0.log" && echo C0_WORKER_CONTROL=B || echo C0_WORKER_CONTROL=NOT_B
+          grep -q 'H12VALUE=B' "$W/c1.log" && echo C1_SERVER_CONTROL=B || echo C1_SERVER_CONTROL=NOT_B
+          grep -q 'H12VALUE=A' "$W/t1_b.log" && echo T1_DEFAULT_SERVER_B=A || echo T1_DEFAULT_SERVER_B=NOT_A
+          grep -q 'H12VALUE=A' "$W/t2_b.log" && echo T2_CROSS_SALT_SERVER_B=A || echo T2_CROSS_SALT_SERVER_B=NOT_A
+          grep -q 'H12VALUE=A' "$W/t5_b.log" && echo T5_SAME_SALT_SERVER_B=A || echo T5_SAME_SALT_SERVER_B=NOT_A
+          grep -q 'H12VALUE=A' "$W/t3_b.log" && echo T3_CROSS_SALT_WORKER_B=A || echo T3_CROSS_SALT_WORKER_B=NOT_A
+          grep -q 'H12VALUE=A' "$W/t4_b.log" && echo T4_SAME_SALT_WORKER_B=A || echo T4_SAME_SALT_WORKER_B=NOT_A
+          echo "=== DONE ==="
