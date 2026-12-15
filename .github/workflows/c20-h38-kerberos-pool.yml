@@ -39,7 +39,7 @@ jobs:
           EOF
           sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq krb5-user libgssapi-krb5-2
-          kinit --version 2>&1 | sed -n '1,3p'
+          dpkg-query -W -f='${Package} ${Version}\n' krb5-user libgssapi-krb5-2 | sed -n '1,5p'
 
       - name: Install supported .NET SDK 10.0.405
         run: |
