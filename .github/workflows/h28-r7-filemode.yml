@@ -41,7 +41,7 @@ jobs:
           <Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>$TFM</TargetFramework><UserSecretsId>h28r7-jwts</UserSecretsId><NuGetAudit>false</NuGetAudit></PropertyGroup></Project>
           EOF
           echo "--- NuGet user config: add source with credentials ---"
-          ( cd "$W" && HOME="$H" DOTNET_CLI_HOME="$H" dotnet nuget add source http://127.0.0.1:9/v3/index.json --name h28feed --username h28user --password h28-secret-TOKEN --store-password-in-clear-text ) > "$W/nuget-add.log" 2>&1
+          ( cd "$W" && HOME="$H" DOTNET_CLI_HOME="$H" dotnet nuget add source https://127.0.0.1:9/v3/index.json --name h28feed --username h28user --password h28-secret-TOKEN --store-password-in-clear-text ) > "$W/nuget-add.log" 2>&1
           echo "nuget_add_rc=$?"
           grep -iE "added|already|error|password|clear" "$W/nuget-add.log" | head -5
           echo "--- user-secrets store ---"
@@ -49,7 +49,7 @@ jobs:
           echo "user_secrets_rc=$?"
           grep -iE "error|exception|Set" "$W/user-secrets.log" | head -3
           echo "--- user-jwts signing-key store ---"
-          ( cd "$W/web" && HOME="$H" DOTNET_CLI_HOME="$H" dotnet user-jwts create --project "$W/web/h28r7web.csproj" --name h28dev ) > "$W/user-jwts.log" 2>&1
+          ( cd "$W/web" && HOME="$H" DOTNET_CLI_HOME="$H" dotnet user-jwts key --project "$W/web/h28r7web.csproj" --reset --force ) > "$W/user-jwts.log" 2>&1
           echo "user_jwts_rc=$?"
           grep -iE "error|exception|not found|unrecognized" "$W/user-jwts.log" | head -3
           echo "--- dev-certs create/export ---"
@@ -61,8 +61,10 @@ jobs:
           echo "control-readable" > "$H/control-readable.txt"; chmod 644 "$H/control-readable.txt"
           echo "--- candidate secret files (ls -l) ---"
           find "$H" -type f \( -name 'NuGet.Config' -o -name 'secrets.json' -o -name '*.pfx' \) -exec ls -l {} \; 2>/dev/null | head -20
+          if [ -f "$H/.microsoft/usersecrets/h28r7-jwts/secrets.json" ]; then echo "jwts_secrets_exists=yes"; ls -l "$H/.microsoft/usersecrets/h28r7-jwts/secrets.json"; else echo "jwts_secrets_exists=no"; fi
           echo "--- files containing synthetic NuGet password marker (mode owner path) ---"
           grep -RIl "h28-secret-TOKEN" "$H" 2>/dev/null | while read -r f; do ls -l "$f"; done | head -10
+          echo "nuget_config_contains_marker=$(grep -c 'h28-secret-TOKEN' "$H/.nuget/NuGet/NuGet.Config" 2>/dev/null || true)"
           echo "--- files containing synthetic user-secret marker (mode owner path) ---"
           grep -RIl "H28Secret" "$H" 2>/dev/null | while read -r f; do ls -l "$f"; done | head -10
           echo "--- credential/cache-named files (ls -l) ---"
