@@ -1,0 +1,86 @@
+name: H07 r7 template variant ordering follow-up (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Generate variants and inspect middleware/auth metadata
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          "$HOME/.dotnet11/dotnet" dev-certs https >/dev/null 2>&1 || true
+          "$HOME/.dotnet10/dotnet" dev-certs https >/dev/null 2>&1 || true
+          WORK="$RUNNER_TEMP/h07r7"; mkdir -p "$WORK"; cd "$WORK"
+          for sdk in 11 10; do
+            T="$HOME/.dotnet$sdk/dotnet"
+            echo "===== H07R7 TEMPLATES SDK $sdk ====="
+            "$T" new blazor --auth Individual --interactivity WebAssembly --no-restore -n H07W$sdk -o bw$sdk
+            "$T" new grpc --no-restore -n H07G$sdk -o grpc$sdk
+            "$T" new mcpserver --transport remote --no-restore -n H07MCP$sdk -o mcp$sdk
+            for d in bw$sdk grpc$sdk mcp$sdk; do
+              echo "----- $d Program.cs auth/ordering lines -----"
+              find "$d" -maxdepth 3 -name Program.cs | while IFS= read -r f; do
+                echo "--- $f"
+                grep -n -E "AddAuthorization|AddAuthentication|AddIdentityCookies|AddGrpc|MapGrpcService|MapGet\(|AddMcpServer|WithHttpTransport|MapMcp|UseRouting|UseAuthentication|UseAuthorization|UseHttpsRedirection|UseHsts|UseExceptionHandler|RequireAuthorization" "$f" || true
+              done
+            done
+          done
+      - name: Build and run WebAssembly auth host (stock and fixed)
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r7"; cd "$WORK"
+          test_wasm() {
+            local dir="$1" sdk="$2" name="$3" http_port="$4" https_port="$5" label="$6"
+            local T="$HOME/.dotnet$sdk/dotnet"
+            echo "===== H07R7 BUILD ${label} ====="
+            (cd "$dir" && "$T" build -c Release --nologo -v:minimal >/dev/null)
+            local dll
+            dll=$(find "$dir/bin/Release" -maxdepth 4 -name "${name}.dll" | head -1)
+            dll=$(realpath "$dll")
+            echo "H07R7 DLL ${label}: $dll"
+            (cd "$dir" && ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="http://127.0.0.1:${http_port};https://127.0.0.1:${https_port}" "$T" "$dll" > app.log 2>&1 & echo $! > app.pid)
+            for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:${http_port}/" ; then break; fi; sleep 1; done
+            echo "----- ${label} HTTP GET / -----"
+            curl -s -m 10 -o /dev/null -w "status=%{http_code}\n" "http://127.0.0.1:${http_port}/" || true
+            echo "----- ${label} HTTP POST /Account/Manage/DownloadPersonalData -----"
+            curl -s -m 10 -D - -o /dev/null -X POST "http://127.0.0.1:${http_port}/Account/Manage/DownloadPersonalData" | tr -d '\r' | grep -i -E "^HTTP/|^Location:|^Strict-Transport-Security:" || true
+            echo "----- ${label} HTTPS POST /Account/Manage/DownloadPersonalData (Host h07.example) -----"
+            curl -sk -m 10 -D - -o /dev/null -X POST "https://127.0.0.1:${https_port}/Account/Manage/DownloadPersonalData" -H "Host: h07.example" | tr -d '\r' | grep -i -E "^HTTP/|^Location:|^Strict-Transport-Security:" || true
+            kill "$(cat "$dir/app.pid")" 2>/dev/null || true
+            sleep 2
+            echo "----- ${label} app.log tail -----"; tail -10 "$dir/app.log" || true
+          }
+          test_wasm bw11/H07W11 11 H07W11 18211 18511 "wasm-stock-11"
+          cp -r bw11 bw11fix
+          python3 - <<'PY'
+          p = 'bw11fix/H07W11/Program.cs'
+          s = open(p).read()
+          s = s.replace('app.UseHttpsRedirection();', 'app.UseHttpsRedirection();\napp.UseRouting();', 1)
+          open(p, 'w').write(s)
+          print('H07R7 FIX wasm routing=', 'app.UseRouting();' in s)
+          PY
+          test_wasm bw11fix/H07W11 11 H07W11 18212 18512 "wasm-fixed-11"
+          test_wasm bw10/H07W10 10 H07W10 18213 18513 "wasm-stock-10"
