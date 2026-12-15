@@ -62,9 +62,9 @@ jobs:
             local name="$1" cpdir="$2" mode="$3" depth="$4" xmx="$5"
             echo "== ARM $name mode=$mode depth=$depth" | tee -a results.txt
             if [ -n "$xmx" ]; then
-              java "$xmx" -cp "$cpdir:classes" H19R3Probe "$mode" "$depth" 2>&1 | tee -a results.txt
+              java "$xmx" -cp "$cpdir/*:classes" H19R3Probe "$mode" "$depth" 2>&1 | tee -a results.txt
             else
-              java -cp "$cpdir:classes" H19R3Probe "$mode" "$depth" 2>&1 | tee -a results.txt
+              java -cp "$cpdir/*:classes" H19R3Probe "$mode" "$depth" 2>&1 | tee -a results.txt
             fi
             echo | tee -a results.txt
           }
