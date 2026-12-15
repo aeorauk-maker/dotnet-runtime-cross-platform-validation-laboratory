@@ -1,0 +1,93 @@
+name: h12-r17-watch-path
+run-name: "H12 R17 - fresh area: dotnet-watch watch-list race window/path diagnostic (inert)"
+
+# Inert fresh-area probe on Windows 2025, served SDK 11.0.101.
+#  The test project has an H12Probe target (BeforeTargets=GenerateWatchList and CustomCollectWatchItems) that
+#  writes $(_DotNetWatchListFile) to path.txt and sleeps 10s. A racer reads path.txt, deletes the watch-list temp
+#  file and replaces it with a symlink to a canary while the target sleeps. Then GenerateWatchList's
+#  FileSetSerializer writes via File.Create(OutputPath) (follows the symlink). Path logging and the project
+#  delay are harness aids (the project is the untrusted PR project); the trusted-victim natural-window question
+#  remains separate. B166/H48 sibling census not re-hunted; B251 ESC-H30B not touched.
+#  No secrets, no repo write; inert canary/test project; fixtures under $RUNNER_TEMP.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Install SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+      - name: Path diagnostic
+        shell: bash
+        run: |
+          set +e
+          set -uo pipefail
+          W="$(cygpath -m "$RUNNER_TEMP")/h12r17"
+          DB="$(cygpath -m "$(command -v dotnet)")"
+          rm -rf "$W"; mkdir -p "$W/proj" "$W/tmpwatch"
+          CANARY="$W/canary.txt"; echo 'CANARY' > "$CANARY"
+          echo "DOTNET=$DB"
+          "$DB" --version
+          cat > "$W/proj/Demo.csproj" <<X
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+              <CustomCollectWatchItems>H12Probe</CustomCollectWatchItems>
+            </PropertyGroup>
+            <Target Name="H12Probe" BeforeTargets="GenerateWatchList">
+              <WriteLinesToFile File="$W/path.txt" Lines="\$(_DotNetWatchListFile)" Overwrite="true" />
+              <Exec Command="powershell -NoProfile -Command &quot;Start-Sleep -Seconds 10&quot;" />
+            </Target>
+          </Project>
+          X
+          cat > "$W/proj/Program.cs" <<'X'
+          Console.WriteLine("H12WATCH_RUN");
+          X
+          echo '=== racer start ==='
+          (
+            end=$((SECONDS+50))
+            while [ ! -f "$W/path.txt" ] && [ $SECONDS -lt $end ]; do sleep 0.05; done
+            if [ -f "$W/path.txt" ]; then
+              TP="$(tr -d '\r\n' < "$W/path.txt")"
+              echo "PATH=$TP" >> "$W/racer.log"
+              n=0
+              while [ $n -lt 600 ]; do
+                if [ -n "$TP" ] && [ -f "$TP" ] && [ ! -L "$TP" ]; then
+                  if rm -f "$TP" 2>/dev/null; then
+                    wf="$(cygpath -w "$TP")"; wc="$(cygpath -w "$CANARY")"
+                    powershell.exe -NoProfile -Command "New-Item -ItemType SymbolicLink -Path '$wf' -Target '$wc' | Out-Null" >>"$W/racer.log" 2>&1
+                    echo "RACER_SWAPPED $TP" >>"$W/racer.log"
+                    break
+                  fi
+                fi
+                n=$((n+1)); sleep 0.02
+              done
+            fi
+          ) &
+          RPID=$!
+          echo '=== dotnet watch start ==='
+          ( cd "$W/proj" && env TEMP="$W/tmpwatch" TMP="$W/tmpwatch" TMPDIR="$W/tmpwatch" "$DB" watch --project "$W/proj/Demo.csproj" run ) >"$W/watch.log" 2>&1 &
+          WPID=$!
+          sleep 40
+          taskkill.exe //F //T //PID "$WPID" >"$W/kill.log" 2>&1
+          kill "$RPID" 2>/dev/null
+          echo '=== path.txt ==='; cat "$W/path.txt" 2>/dev/null; echo
+          echo '=== canary ==='; cat "$CANARY"; echo; echo "CANARY_SIZE=$(wc -c < "$CANARY")"
+          echo '=== racer.log ==='; cat "$W/racer.log" 2>/dev/null
+          echo '=== watch.log tail ==='; tail -25 "$W/watch.log"
+          echo '=== DONE ==='
