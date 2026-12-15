@@ -1,0 +1,19 @@
+name: r3 workload broker CachePayload ManifestPath field probe (inert)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workload-field-probe:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the probe branch
+        uses: actions/checkout@v4
+        with:
+          ref: h33-r3-b151-20261215T0418Z
+      - name: Run inert Windows workload broker field probe
+        shell: pwsh
+        run: pwsh -NoProfile -File poc/h33-r3/run.ps1
