@@ -1,0 +1,393 @@
+name: ESC-H28 tool signature policy adjudication (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  adjudicate:
+    name: ESC-H28 ${{ matrix.ver }} (${{ matrix.tfm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ver: 10.0.405
+            tfm: net10.0
+            pkgver: 1.0.0
+            marker: ESC-H28-CANARY-TOOL-RAN-10
+          - ver: 11.0.101
+            tfm: net11.0
+            pkgver: 2.0.0
+            marker: ESC-H28-CANARY-TOOL-RAN-11
+    steps:
+      - name: Install served SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version "${{ matrix.ver }}" --install-dir "$RUNNER_TEMP/dotnet-${{ matrix.ver }}" --no-path
+          "$RUNNER_TEMP/dotnet-${{ matrix.ver }}/dotnet" --version
+
+      - name: Run inert signature-policy arms and repair prototype
+        shell: bash
+        env:
+          VER: ${{ matrix.ver }}
+          TFM: ${{ matrix.tfm }}
+          PKGVER: ${{ matrix.pkgver }}
+          MARKER: ${{ matrix.marker }}
+        run: |
+          set -uo pipefail
+          set +e
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1
+          export DOTNET_NOLOGO=1
+          export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+          export DOTNET_CLI_USE_MSBUILD_SERVER=0
+          export MSBUILDDISABLENODEREUSE=1
+          ROOT="$RUNNER_TEMP/dotnet-$VER"
+          export DOTNET_ROOT="$ROOT"
+          export PATH="$ROOT:$PATH"
+          W="$RUNNER_TEMP/esc28-$VER"
+          rm -rf "$W"
+          mkdir -p "$W/feed" "$W/build/toolproj" "$W/build/libproj" "$W/probe" "$W/http-nosign" "$W/http-signed" "$W/sign"
+          echo "ARM_START_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "TRAIN=$VER TFM=$TFM PKGVER=$PKGVER"
+          uname -a
+          echo "SDK_VERSION=$("$ROOT/dotnet" --version)"
+          "$ROOT/dotnet" --info
+          echo "--- served bits ---"
+          for f in "$ROOT/dotnet" "$ROOT/sdk/$VER/dotnet.dll" "$ROOT/sdk/$VER/NuGet.Configuration.dll" "$ROOT/sdk/$VER/NuGet.Packaging.dll" "$ROOT/sdk/$VER/NuGet.Protocol.dll" "$ROOT/sdk/$VER/NuGet.Common.dll" "$ROOT/sdk/$VER/NuGet.Commands.dll"; do
+            sha256sum "$f"
+          done
+          echo "--- build sources clear ---"
+          cat > "$W/build/NuGet.config" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+            </packageSources>
+          </configuration>
+          XML
+          cat > "$W/build/toolproj/esc28tool.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+              <PackAsTool>true</PackAsTool>
+              <ToolCommandName>esch28canary</ToolCommandName>
+              <PackageId>EscH28.Canary.Tool</PackageId>
+              <Version>$PKGVER</Version>
+              <Authors>esc-h28</Authors>
+              <Description>ESC-H28 inert canary tool</Description>
+              <NuGetAudit>false</NuGetAudit>
+            </PropertyGroup>
+          </Project>
+          EOF
+          printf 'System.Console.WriteLine("%s");\n' "$MARKER" > "$W/build/toolproj/Program.cs"
+          cat > "$W/build/libproj/esc28lib.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+              <PackageId>EscH28.Canary.Lib</PackageId>
+              <Version>$PKGVER</Version>
+              <Authors>esc-h28</Authors>
+              <Description>ESC-H28 inert canary library</Description>
+              <NuGetAudit>false</NuGetAudit>
+            </PropertyGroup>
+          </Project>
+          EOF
+          printf 'public static class Marker { public static string Value() => "ESC-H28-LIB"; }\n' > "$W/build/libproj/Marker.cs"
+          ( cd "$W/build/toolproj" && "$ROOT/dotnet" pack -c Release -o "$W/feed" -v:q ) > "$W/pack_tool.log" 2>&1
+          PACK_TOOL_RC=$?
+          ( cd "$W/build/libproj" && "$ROOT/dotnet" pack -c Release -o "$W/feed" -v:q ) > "$W/pack_lib.log" 2>&1
+          PACK_LIB_RC=$?
+          echo "PACK_TOOL_RC=$PACK_TOOL_RC PACK_LIB_RC=$PACK_LIB_RC"
+          if [ "$PACK_TOOL_RC" -ne 0 ] || [ "$PACK_LIB_RC" -ne 0 ]; then
+            echo "PACK_FAILURE"
+            tail -40 "$W/pack_tool.log" "$W/pack_lib.log" 2>/dev/null
+            exit 1
+          fi
+          ls -l "$W/feed"
+          sha256sum "$W/feed"/*.nupkg
+          echo "--- package signature entries ---"
+          for f in "$W/feed"/*.nupkg; do
+            echo "NUPKG=$f SIGNATURE_P7S_COUNT=$(unzip -Z1 "$f" | grep -c 'signature.p7s')"
+          done
+
+          # Build loopback V3 feeds: one without RepositorySignatures and one declaring allRepositorySigned=true.
+          python3 - "$W/feed" "$W" "$PKGVER" <<'PYGEN'
+          import sys, json, zipfile, shutil, pathlib
+          feed, W, ver = sys.argv[1], sys.argv[2], sys.argv[3]
+          for name, port, reposigned in [("http-nosign", 48828, False), ("http-signed", 48829, True)]:
+              base = f"http://127.0.0.1:{port}"
+              root = pathlib.Path(W) / name
+              pkgs = {"EscH28.Canary.Lib": "esch28.canary.lib", "EscH28.Canary.Tool": "esch28.canary.tool"}
+              for pid, low in pkgs.items():
+                  src = pathlib.Path(feed) / f"{pid}.{ver}.nupkg"
+                  nupkg = root / "flatcontainer" / low / ver / f"{low}.{ver}.nupkg"
+                  nupkg.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(src, nupkg)
+                  with zipfile.ZipFile(src) as z:
+                      nuspecs = [n for n in z.namelist() if n.lower().endswith(".nuspec")]
+                      if nuspecs:
+                          (nupkg.parent / f"{low}.nuspec").write_bytes(z.read(nuspecs[0]))
+                  (nupkg.parent.parent / "index.json").write_text(json.dumps({"versions": [ver]}))
+                  content = f"{base}/flatcontainer/{low}/{ver}/{low}.{ver}.nupkg"
+                  leaf = {"@id": f"{base}/registration/{low}/{ver}.json", "packageContent": content,
+                          "catalogEntry": {"@id": f"{base}/registration/{low}/{ver}.json", "id": pid, "version": ver,
+                              "authors": "esc-h28", "description": "ESC-H28 inert canary", "listed": True,
+                              "published": "2026-12-15T00:00:00Z", "packageContent": content, "dependencyGroups": []}}
+                  page = {"@id": f"{base}/registration/{low}/index.json#page", "count": 1, "lower": ver, "upper": ver, "items": [leaf]}
+                  rdir = root / "registration" / low
+                  rdir.mkdir(parents=True, exist_ok=True)
+                  (rdir / "index.json").write_text(json.dumps({"count": 1, "items": [page]}))
+                  (rdir / f"{ver}.json").write_text(json.dumps(leaf))
+              resources = [
+                  {"@id": f"{base}/flatcontainer/", "@type": "PackageBaseAddress/3.0.0"},
+                  {"@id": f"{base}/registration/", "@type": "RegistrationsBaseUrl"},
+                  {"@id": f"{base}/registration/", "@type": "RegistrationsBaseUrl/3.4.0"},
+              ]
+              if reposigned:
+                  resources.append({"@id": f"{base}/reposign.json", "@type": "RepositorySignatures/5.0.0"})
+                  (root / "reposign.json").write_text(json.dumps({"allRepositorySigned": True, "signingCertificates": []}))
+              (root / "index.json").write_text(json.dumps({"version": "3.0.0", "resources": resources}))
+              print(f"HTTPFEED_{name} root={root} reposigned={reposigned}")
+          PYGEN
+          python3 -m http.server 48828 --bind 127.0.0.1 --directory "$W/http-nosign" > "$W/http-nosign-server.log" 2>&1 &
+          HTTPD_NOSIGN=$!
+          python3 -m http.server 48829 --bind 127.0.0.1 --directory "$W/http-signed" > "$W/http-signed-server.log" 2>&1 &
+          HTTPD_SIGNED=$!
+          trap 'kill $HTTPD_NOSIGN $HTTPD_SIGNED 2>/dev/null' EXIT
+          for i in $(seq 1 50); do
+            curl -fsS http://127.0.0.1:48828/index.json >/dev/null 2>&1 && break
+            sleep 0.2
+          done
+          for i in $(seq 1 50); do
+            curl -fsS http://127.0.0.1:48829/index.json >/dev/null 2>&1 && break
+            sleep 0.2
+          done
+          echo "HTTP_NOSIGN_INDEX=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:48828/index.json)"
+          echo "HTTP_SIGNED_INDEX=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:48829/index.json)"
+          echo "HTTP_SIGNED_REPOSIGN=$(curl -sS http://127.0.0.1:48829/reposign.json)"
+          echo "HTTP_SIGNED_RESOURCES=$(curl -sS http://127.0.0.1:48829/index.json)"
+
+          mkcfg() {
+            local mode="$1" outdir="$2" src="$3" insecure="$4"
+            mkdir -p "$outdir"
+            if [ "$insecure" = "yes" ]; then
+              cat > "$outdir/NuGet.config" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="feed" value="$src" allowInsecureConnections="true" />
+            </packageSources>
+            <config>
+              <add key="signatureValidationMode" value="$mode" />
+            </config>
+          </configuration>
+          EOF
+            else
+              cat > "$outdir/NuGet.config" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="feed" value="$src" />
+            </packageSources>
+            <config>
+              <add key="signatureValidationMode" value="$mode" />
+            </config>
+          </configuration>
+          EOF
+            fi
+            mkdir -p "$outdir/restorelib" "$outdir/restoretool" "$outdir/.config"
+            cat > "$outdir/restorelib/restorelib.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>$TFM</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
+            <ItemGroup><PackageReference Include="EscH28.Canary.Lib" Version="$PKGVER" /></ItemGroup>
+          </Project>
+          EOF
+            cat > "$outdir/restoretool/restoretool.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>$TFM</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
+            <ItemGroup><PackageReference Include="EscH28.Canary.Tool" Version="$PKGVER" /></ItemGroup>
+          </Project>
+          EOF
+            cat > "$outdir/.config/dotnet-tools.json" <<EOF
+          {
+            "version": 1,
+            "isRoot": true,
+            "tools": {
+              "esch28.canary.tool": {
+                "version": "$PKGVER",
+                "commands": ["esch28canary"]
+              }
+            }
+          }
+          EOF
+          }
+          mkcfg require "$W/cfg-local-require" "$W/feed" no
+          mkcfg accept  "$W/cfg-local-accept"  "$W/feed" no
+          mkcfg require "$W/cfg-http-nosign-require" "http://127.0.0.1:48828/index.json" yes
+          mkcfg accept  "$W/cfg-http-nosign-accept"  "http://127.0.0.1:48828/index.json" yes
+          mkcfg require "$W/cfg-http-signed-require" "http://127.0.0.1:48829/index.json" yes
+          mkcfg accept  "$W/cfg-http-signed-accept"  "http://127.0.0.1:48829/index.json" yes
+
+          SUMMARY="$W/summary.tsv"
+          : > "$SUMMARY"
+          clear_cache() { "$ROOT/dotnet" nuget locals all --clear > "$W/last-clear.log" 2>&1; }
+          run_arm() {
+            local name="$1"; local dir="$2"; shift 2
+            clear_cache
+            echo "=== ARM $name ==="
+            ( cd "$dir" && "$@" ) > "$W/$name.log" 2>&1
+            local rc=$?
+            echo "ARM $name RC=$rc"
+            printf '%s\t%s\n' "$name" "$rc" >> "$SUMMARY"
+            grep -m5 -E 'NU3004|NU3003|Skipping (NuGet )?package signature verification|Skipping signature verification|was successfully (installed|restored)|error |Error|not signed|Failed to validate|Package is not signed' "$W/$name.log" || true
+            return 0
+          }
+          check_tool() {
+            local name="$1"; local path="$2"
+            if [ -x "$path/esch28canary" ]; then
+              local out
+              out="$("$path/esch28canary" 2>&1)"
+              local rc=$?
+              echo "TOOL_MARKER $name RC=$rc OUT=$out"
+              printf '%s_marker\t%s\t%s\n' "$name" "$rc" "$out" >> "$SUMMARY"
+            else
+              echo "TOOL_MARKER $name MISSING"
+              printf '%s_marker\tmissing\t-\n' "$name" >> "$SUMMARY"
+            fi
+          }
+
+          # Local folder feed arms
+          run_arm local_require_restore_lib "$W/cfg-local-require/restorelib" "$ROOT/dotnet" restore -v:m
+          run_arm local_require_restore_tool "$W/cfg-local-require/restoretool" "$ROOT/dotnet" restore -v:m
+          run_arm local_accept_restore_lib "$W/cfg-local-accept/restorelib" "$ROOT/dotnet" restore -v:m
+          run_arm local_require_tool_install "$W/cfg-local-require" "$ROOT/dotnet" tool install --tool-path "$W/cfg-local-require/tools" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          check_tool local_require_tool_install "$W/cfg-local-require/tools"
+          run_arm local_accept_tool_install "$W/cfg-local-accept" "$ROOT/dotnet" tool install --tool-path "$W/cfg-local-accept/tools" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          check_tool local_accept_tool_install "$W/cfg-local-accept/tools"
+          run_arm local_require_tool_restore "$W/cfg-local-require" "$ROOT/dotnet" tool restore -v diag
+          ( cd "$W/cfg-local-require" && "$ROOT/dotnet" tool run esch28canary ) > "$W/local_require_tool_restore_run.log" 2>&1
+          echo "TOOL_RESTORE_RUN_require RC=$? OUT=$(cat "$W/local_require_tool_restore_run.log")"
+
+          # Environment controls on the require/local arms
+          run_arm local_require_restore_lib_envfalse "$W/cfg-local-require/restorelib" env DOTNET_NUGET_SIGNATURE_VERIFICATION=false "$ROOT/dotnet" restore -v:m
+          run_arm local_require_restore_lib_envtrue  "$W/cfg-local-require/restorelib" env DOTNET_NUGET_SIGNATURE_VERIFICATION=true  "$ROOT/dotnet" restore -v:m
+          run_arm local_require_tool_install_envfalse "$W/cfg-local-require" env DOTNET_NUGET_SIGNATURE_VERIFICATION=false "$ROOT/dotnet" tool install --tool-path "$W/cfg-local-require/tools-envfalse" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          check_tool local_require_tool_install_envfalse "$W/cfg-local-require/tools-envfalse"
+          run_arm local_require_tool_install_envtrue "$W/cfg-local-require" env DOTNET_NUGET_SIGNATURE_VERIFICATION=true "$ROOT/dotnet" tool install --tool-path "$W/cfg-local-require/tools-envtrue" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          check_tool local_require_tool_install_envtrue "$W/cfg-local-require/tools-envtrue"
+
+          # HTTP V3 loopback feed without RepositorySignatures
+          run_arm http_nosign_require_restore_lib "$W/cfg-http-nosign-require/restorelib" "$ROOT/dotnet" restore -v:m
+          run_arm http_nosign_accept_restore_lib "$W/cfg-http-nosign-accept/restorelib" "$ROOT/dotnet" restore -v:m
+          run_arm http_nosign_require_tool_install "$W/cfg-http-nosign-require" "$ROOT/dotnet" tool install --tool-path "$W/cfg-http-nosign-require/tools" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          check_tool http_nosign_require_tool_install "$W/cfg-http-nosign-require/tools"
+          run_arm http_nosign_accept_tool_install "$W/cfg-http-nosign-accept" "$ROOT/dotnet" tool install --tool-path "$W/cfg-http-nosign-accept/tools" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          check_tool http_nosign_accept_tool_install "$W/cfg-http-nosign-accept/tools"
+          run_arm http_nosign_require_tool_install_envfalse "$W/cfg-http-nosign-require" env DOTNET_NUGET_SIGNATURE_VERIFICATION=false "$ROOT/dotnet" tool install --tool-path "$W/cfg-http-nosign-require/tools-envfalse" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          check_tool http_nosign_require_tool_install_envfalse "$W/cfg-http-nosign-require/tools-envfalse"
+
+          # HTTP V3 feed that declares allRepositorySigned=true (reverse control for the repository gate)
+          run_arm http_signed_require_restore_lib "$W/cfg-http-signed-require/restorelib" "$ROOT/dotnet" restore -v:m
+          run_arm http_signed_accept_restore_lib "$W/cfg-http-signed-accept/restorelib" "$ROOT/dotnet" restore -v:m
+          run_arm http_signed_require_tool_install "$W/cfg-http-signed-require" "$ROOT/dotnet" tool install --tool-path "$W/cfg-http-signed-require/tools" --version "$PKGVER" EscH28.Canary.Tool -v diag
+          run_arm http_signed_accept_tool_install "$W/cfg-http-signed-accept" "$ROOT/dotnet" tool install --tool-path "$W/cfg-http-signed-accept/tools" --version "$PKGVER" EscH28.Canary.Tool -v diag
+
+          # Repair-policy prototype: load the SDK's own NuGet settings and ClientPolicyContext,
+          # read the package through PackageArchiveReader, and apply the proposed unsigned check.
+          cat > "$W/probe/PolicyProbe.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+              <NuGetAudit>false</NuGetAudit>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="NuGet.Common"><HintPath>$ROOT/sdk/$VER/NuGet.Common.dll</HintPath></Reference>
+              <Reference Include="NuGet.Configuration"><HintPath>$ROOT/sdk/$VER/NuGet.Configuration.dll</HintPath></Reference>
+              <Reference Include="NuGet.Packaging"><HintPath>$ROOT/sdk/$VER/NuGet.Packaging.dll</HintPath></Reference>
+              <Reference Include="NuGet.Frameworks"><HintPath>$ROOT/sdk/$VER/NuGet.Frameworks.dll</HintPath></Reference>
+              <Reference Include="NuGet.Versioning"><HintPath>$ROOT/sdk/$VER/NuGet.Versioning.dll</HintPath></Reference>
+              <Reference Include="System.Security.Cryptography.Pkcs"><HintPath>$ROOT/sdk/$VER/System.Security.Cryptography.Pkcs.dll</HintPath></Reference>
+              <Reference Include="Newtonsoft.Json"><HintPath>$ROOT/sdk/$VER/Newtonsoft.Json.dll</HintPath></Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > "$W/probe/Program.cs" <<'CSPROBE'
+          using NuGet.Common;
+          using NuGet.Configuration;
+          using NuGet.Packaging;
+          using NuGet.Packaging.Signing;
+
+          if (args.Length < 2)
+          {
+              Console.Error.WriteLine("usage: PolicyProbe <config-dir> <nupkg> [<nupkg>...]");
+              return 2;
+          }
+          var settings = Settings.LoadDefaultSettings(args[0]);
+          var ctx = ClientPolicyContext.GetClientPolicy(settings, NullLogger.Instance);
+          Console.WriteLine($"config_dir={args[0]}");
+          Console.WriteLine($"config_files={string.Join(";", settings.GetConfigFilePaths())}");
+          Console.WriteLine($"policy={ctx.Policy}");
+          Console.WriteLine($"allow_list_count={ctx.AllowList.Count}");
+          int rc = 0;
+          foreach (var pkg in args.Skip(1))
+          {
+              using var reader = new PackageArchiveReader(pkg);
+              bool signed = reader.IsSignedAsync(CancellationToken.None).GetAwaiter().GetResult();
+              bool rejected = !signed && ctx.Policy == SignatureValidationMode.Require;
+              Console.WriteLine($"package={pkg} isSigned={signed} repaired_decision={(rejected ? "REJECT" : "ALLOW")}");
+              if (rejected) rc = 3;
+          }
+          return rc;
+          CSPROBE
+          "$ROOT/dotnet" build "$W/probe/PolicyProbe.csproj" -c Release -v:q > "$W/probe-build.log" 2>&1
+          echo "PROBE_BUILD_RC=$? $(grep -m1 'PolicyProbe ->' "$W/probe-build.log")"
+          PROBE_DLL="$W/probe/bin/Release/$TFM/PolicyProbe.dll"
+          "$ROOT/dotnet" "$PROBE_DLL" "$W/cfg-local-require" "$W/feed/EscH28.Canary.Tool.$PKGVER.nupkg" > "$W/probe-require.log" 2>&1
+          echo "PROBE_REQUIRE_RC=$? $(tr '\n' ' ' < "$W/probe-require.log")"
+          "$ROOT/dotnet" "$PROBE_DLL" "$W/cfg-local-accept" "$W/feed/EscH28.Canary.Tool.$PKGVER.nupkg" > "$W/probe-accept.log" 2>&1
+          echo "PROBE_ACCEPT_RC=$? $(tr '\n' ' ' < "$W/probe-accept.log")"
+
+          # Optional signed-package identity arm (self-signed; not a trusted-signer control).
+          if command -v openssl >/dev/null 2>&1; then
+            openssl req -x509 -newkey rsa:2048 -keyout "$W/sign/key.pem" -out "$W/sign/cert.pem" -days 2 -nodes \
+              -subj "/CN=ESC-H28 Test Signer" -addext "extendedKeyUsage=codeSigning" -addext "keyUsage=digitalSignature" > "$W/sign/cert.log" 2>&1
+            echo "CERT_RC=$?"
+            openssl pkcs12 -export -out "$W/sign/cert.pfx" -inkey "$W/sign/key.pem" -in "$W/sign/cert.pem" -passout pass:esch28 > "$W/sign/pfx.log" 2>&1
+            echo "PFX_RC=$?"
+            mkdir -p "$W/sign/signed-out"
+            cp "$W/feed/EscH28.Canary.Tool.$PKGVER.nupkg" "$W/sign/input.nupkg"
+            "$ROOT/dotnet" nuget sign "$W/sign/input.nupkg" --certificate-path "$W/sign/cert.pfx" --certificate-password esch28 --output "$W/sign/signed-out" --allow-untrusted-root -v diag > "$W/sign/sign.log" 2>&1
+            SIGN_RC=$?
+            echo "SIGN_RC=$SIGN_RC"
+            grep -m5 -E 'Successfully signed|error|Error|NU3' "$W/sign/sign.log" || true
+            SIGNED_PKG="$(find "$W/sign/signed-out" -name '*.nupkg' | head -1)"
+            if [ -n "$SIGNED_PKG" ]; then
+              "$ROOT/dotnet" "$PROBE_DLL" "$W/cfg-local-require" "$SIGNED_PKG" > "$W/probe-signed.log" 2>&1
+              echo "PROBE_SIGNED_RC=$? $(tr '\n' ' ' < "$W/probe-signed.log")"
+            else
+              echo "PROBE_SIGNED_SKIPPED=no signed nupkg produced"
+            fi
+          else
+            echo "CERT_SKIPPED=openssl missing"
+          fi
+
+          echo "--- summaries ---"
+          cat "$SUMMARY"
+          echo "ARM_END_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "#### ESC_H28_TRAIN=$VER TFM=$TFM PKGVER=$PKGVER DONE ####"
