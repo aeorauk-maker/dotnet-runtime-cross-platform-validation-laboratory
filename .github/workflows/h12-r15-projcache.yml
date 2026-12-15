@@ -115,7 +115,7 @@ jobs:
             <Import Project="g.props" />
             <Target Name="Build">
               <Message Importance="high" Text="H12G_PARENT=$(H12G)" />
-              <Copy SourceFiles="g_new.props" DestinationFiles="g.props" Overwrite="true" />
+              <Copy SourceFiles="g_new.props" DestinationFiles="g.props" />
               <MSBuild Projects="c.proj" Target="Build" />
             </Target>
           </Project>
