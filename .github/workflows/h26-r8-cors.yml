@@ -1,0 +1,150 @@
+name: H26 R8 CORS origin-matching and policy-builder census (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  h26-r8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install served SDK trains 10.0.405 and 11.0.101
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/dotnet10" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$RUNNER_TEMP/dotnet11" --no-path
+      - name: CORS policy-builder and origin-matching behaviors (served)
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1
+          export DOTNET_NOLOGO=1
+          cat > "$RUNNER_TEMP/Program.cs" <<'CS'
+                    using Microsoft.AspNetCore.Cors;
+                    using Microsoft.AspNetCore.Cors.Infrastructure;
+
+                    var basePolicy = new CorsPolicyBuilder("https://a.example").Build();
+                    var builder = WebApplication.CreateBuilder(args);
+                    builder.Services.AddCors(o =>
+                    {
+                        o.AddPolicy("AnyPlusPred", p => p.AllowAnyOrigin().SetIsOriginAllowed(origin => origin == "https://a.example"));
+                        o.AddPolicy("AnyPlusFalse", p => p.AllowAnyOrigin().SetIsOriginAllowed(_ => false));
+                        o.AddPolicy("PredPlusOrigins", p => p.SetIsOriginAllowed(origin => origin == "https://a.example").WithOrigins("https://b.example"));
+                        o.AddPolicy("OriginsPlusPred", p => p.WithOrigins("https://a.example").SetIsOriginAllowed(origin => origin == "https://b.example"));
+                        o.AddPolicy("Combine", new CorsPolicyBuilder(basePolicy).WithOrigins("https://b.example").Build());
+                        o.AddPolicy("Wild", p => p.SetIsOriginAllowedToAllowWildcardSubdomains().WithOrigins("https://*.example.com"));
+                        o.AddPolicy("WildSlash", p => p.SetIsOriginAllowedToAllowWildcardSubdomains().WithOrigins("https://example.com/", "https://*.example.com/"));
+                        o.AddPolicy("DefaultPort", p => p.WithOrigins("https://a.example:443"));
+                        o.AddPolicy("Slash", p => p.WithOrigins("https://a.example/"));
+                        o.AddPolicy("Single", p => p.WithOrigins("https://a.example"));
+                        o.AddPolicy("TwoOrigins", p => p.WithOrigins("https://a.example", "https://b.example"));
+                        o.AddPolicy("PredOnly", p => p.SetIsOriginAllowed(origin => origin == "https://a.example"));
+                        o.AddPolicy("Any", p => p.AllowAnyOrigin());
+                        o.AddPolicy("NullOrigin", p => p.WithOrigins("null"));
+                    });
+                    var app = builder.Build();
+                    app.UseRouting();
+                    app.UseCors();
+                    app.MapGet("/anypluspred", () => "ANYPLUSPRED").RequireCors("AnyPlusPred");
+                    app.MapGet("/anyplusfalse", () => "ANYPLUSFALSE").RequireCors("AnyPlusFalse");
+                    app.MapGet("/predplusorigins", () => "PREDPLUSORIGINS").RequireCors("PredPlusOrigins");
+                    app.MapGet("/originspluspred", () => "ORIGINSPLUSPRED").RequireCors("OriginsPlusPred");
+                    app.MapGet("/combine", () => "COMBINE").RequireCors("Combine");
+                    app.MapGet("/wild", () => "WILD").RequireCors("Wild");
+                    app.MapGet("/wildslash", () => "WILDSLASH").RequireCors("WildSlash");
+                    app.MapGet("/defaultport", () => "DEFAULTPORT").RequireCors("DefaultPort");
+                    app.MapGet("/slash", () => "SLASH").RequireCors("Slash");
+                    app.MapGet("/single", () => "SINGLE").RequireCors("Single");
+                    app.MapGet("/tworigins", () => "TWORIGINS").RequireCors("TwoOrigins");
+                    app.MapGet("/predonly", () => "PREDONLY").RequireCors("PredOnly");
+                    app.MapGet("/any", () => "ANY").RequireCors("Any");
+                    app.MapGet("/nullorigin", () => "NULLORIGIN").RequireCors("NullOrigin");
+                    app.Run();
+          CS
+          cat > "$RUNNER_TEMP/TestApp.csproj.template" <<'PROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>TFM_PLACEHOLDER</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          PROJ
+          run_train() {
+            local root="$1" ver="$2" tfm="$3" port="$4"
+            export DOTNET_ROOT="$root"
+            export PATH="$root:$PATH"
+            local work="$RUNNER_TEMP/app-$ver"
+            rm -rf "$work"; mkdir -p "$work"; cd "$work"
+            sed "s/TFM_PLACEHOLDER/$tfm/" "$RUNNER_TEMP/TestApp.csproj.template" > TestApp.csproj
+            cp "$RUNNER_TEMP/Program.cs" Program.cs
+            echo "===== TRAIN $ver ($tfm) ====="
+            "$root/dotnet" --list-sdks
+            "$root/dotnet" --list-runtimes | sed 's/^/RUNTIME /'
+            local aspdir; aspdir=$(find "$root/shared/Microsoft.AspNetCore.App" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
+            echo "aspnetcore_shared=$(basename "$aspdir")"
+            sha256sum "$aspdir/Microsoft.AspNetCore.Cors.dll" "$aspdir/Microsoft.AspNetCore.Mvc.Core.dll" "$aspdir/Microsoft.AspNetCore.Routing.dll"
+            "$root/dotnet" build -c Release -v:q > build.log 2>&1; echo "build_rc=$?"
+            if [ ! -f "$work/bin/Release/$tfm/TestApp.dll" ]; then echo "BUILD_FAILED"; tail -30 build.log; return 1; fi
+            local dll="$work/bin/Release/$tfm/TestApp.dll"
+            ASPNETCORE_URLS="http://127.0.0.1:$port" "$root/dotnet" "$dll" > server.log 2>&1 &
+            local pid=$!
+            local BASE="http://127.0.0.1:$port"
+            local up=0
+            for i in $(seq 1 60); do
+              if curl -s -o /dev/null --max-time 2 "$BASE/single"; then up=1; break; fi
+              sleep 0.5
+            done
+            echo "server_up=$up pid_alive=$(kill -0 $pid 2>/dev/null && echo yes || echo no)"
+            if [ "$up" != "1" ]; then echo "SERVER_NOT_UP"; tail -60 server.log; kill $pid 2>/dev/null; return 1; fi
+            req() {
+              local path="$1" origin="$2"
+              local body="$RUNNER_TEMP/body-$ver" hdr="$RUNNER_TEMP/hdr-$ver"
+              local code; code=$(curl -sS -D "$hdr" -o "$body" -w '%{http_code}' -H "Origin: $origin" "$BASE$path")
+              local acao acac vary
+              acao=$(grep -i '^access-control-allow-origin:' "$hdr" | tr -d '\r' | sed 's/^[^:]*: //' | tr '\n' ';' || true)
+              acac=$(grep -i '^access-control-allow-credentials:' "$hdr" | tr -d '\r' | sed 's/^[^:]*: //' | tr '\n' ';' || true)
+              vary=$(grep -i '^vary:' "$hdr" | tr -d '\r' | sed 's/^[^:]*: //' | tr '\n' ';' || true)
+              echo "R path=$path origin=$origin status=$code acao=[${acao:-none}] acac=[${acac:-none}] vary=[${vary:-none}]"
+            }
+            req /anypluspred https://b.example
+            req /anyplusfalse https://b.example
+            req /predplusorigins https://a.example
+            req /predplusorigins https://b.example
+            req /originspluspred https://a.example
+            req /originspluspred https://b.example
+            req /combine https://a.example
+            req /combine https://b.example
+            req /wild https://sub.example.com
+            req /wild https://example.com
+            req /wild https://evil-example.com
+            req /wild https://sub.example.com.evil.com
+            req /wildslash https://example.com
+            req /wildslash https://sub.example.com
+            req /defaultport https://a.example
+            req /defaultport https://a.example:443
+            req /slash https://a.example
+            req /slash https://a.example/
+            req /single https://a.example
+            req /tworigins https://a.example
+            req /predonly https://a.example
+            req /any https://b.example
+            req /nullorigin null
+            req /nullorigin https://b.example
+            local hdrs="$RUNNER_TEMP/hdr-$ver"; local h1 h2
+            h1=$(curl -sS -D - -o /dev/null -H 'Origin: https://a.example' -H 'Origin: https://b.example' "$BASE/tworigins" | tr -d '\r')
+            echo "R path=/tworigins two-origin-headers acao=[$(echo "$h1" | grep -i '^access-control-allow-origin:' | sed 's/^[^:]*: //' | tr '\n' ';')]"
+            echo "R header_raw=$(echo "$h1" | grep -i '^access-control-allow-origin:' | tr '\n' ';')"
+            kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+            echo "server_fail_count=$(grep -c 'fail:' server.log || true)"
+            echo "===== END TRAIN $ver ====="
+          }
+          run_train "$RUNNER_TEMP/dotnet10" 10.0.405 net10.0 5196
+          run_train "$RUNNER_TEMP/dotnet11" 11.0.101 net11.0 5197
+          echo "H26_R8_DONE"
