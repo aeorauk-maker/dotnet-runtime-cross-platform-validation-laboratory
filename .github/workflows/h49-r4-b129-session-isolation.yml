@@ -1,0 +1,68 @@
+name: H49 r4 B129 SqlClient session-isolation census (inert)
+run-name: H49 r4 inert B129 SqlClient MARS-transaction-isolation census
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "H49R4!TestPassw0rd2026"
+          SA_PASSWORD: "H49R4!TestPassw0rd2026"
+          MSSQL_PID: "Developer"
+        ports:
+          - 1433:1433
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      H49R4_SQL_PASSWORD: "H49R4!TestPassw0rd2026"
+      WORK: ${{ github.workspace }}/h49r4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.405
+      - name: wait for SQL Server port
+        shell: bash
+        run: |
+          set -eu
+          for i in $(seq 1 60); do
+            if (echo > /dev/tcp/127.0.0.1/1433) 2>/dev/null; then
+              echo "SQL Server port 1433 is open"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "SQL Server port 1433 did not open"
+          exit 1
+      - name: build and run census arms
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$WORK"
+          for VER in 8.0.0 7.1.2; do
+            D="$WORK/app-$VER"
+            mkdir -p "$D"
+            cd "$D"
+            printf '{"sdk":{"version":"10.0.405","rollForward":"disable"}}\n' > global.json
+            sed "s/__SQLCLIENT__/$VER/" "$GITHUB_WORKSPACE/h49r4/App.csproj" > App.csproj
+            cp "$GITHUB_WORKSPACE/h49r4/Program.cs" Program.cs
+            echo "=== H49R4 version=$VER ==="
+            if ! dotnet run -c Release; then
+              echo "H49R4 version=$VER RUN_FAILED"
+            fi
+          done
+      - name: write summary
+        if: always()
+        shell: bash
+        run: |
+          echo "H49 r4 B129 census completed" >> "$GITHUB_STEP_SUMMARY"
