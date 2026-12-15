@@ -104,7 +104,7 @@ jobs:
             }
           }
           X
-            "$CSC" /nologo /target:library /out:"$FXDLL" /r:"$FXBIN/Microsoft.Build.Framework.dll" /r:"$FXBIN/Microsoft.Build.Utilities.Core.dll" /r:System.dll "$W/H12FxTask.cs" >"$W/build_fx.log" 2>&1
+            "$CSC" -nologo -target:library -out:"$FXDLL" -r:"$FXBIN/Microsoft.Build.Framework.dll" -r:"$FXBIN/Microsoft.Build.Utilities.Core.dll" -r:System.dll "$W/H12FxTask.cs" >"$W/build_fx.log" 2>&1
             echo "FX_TASK_BUILD=$?"
             tail -3 "$W/build_fx.log"
           else
@@ -122,6 +122,15 @@ jobs:
           cat > "$W/host.proj" <<X
           <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
             <UsingTask TaskName="H12Host.H12HostTask" AssemblyFile="$P" TaskFactory="TaskHostFactory" />
+            <Target Name="Build">
+              <H12Host.H12HostTask H12Env="\$(H12_ENV)" DotnetHostPath="\$(DOTNET_HOST_PATH)" />
+              <Message Importance="high" Text="PROPS RUNTIME=\$(MSBuildRuntimeType) TOOLS=\$(MSBuildToolsPath) DOTNET_HOST_PATH=\$(DOTNET_HOST_PATH) NCSR=\$(NetCoreSdkRoot) SDKS=\$(MSBuildSDKsPath)" />
+            </Target>
+          </Project>
+          X
+          cat > "$W/host_net.proj" <<X
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <UsingTask TaskName="H12Host.H12HostTask" AssemblyFile="$P" TaskFactory="TaskHostFactory" Runtime="NET" Architecture="x64" />
             <Target Name="Build">
               <H12Host.H12HostTask H12Env="\$(H12_ENV)" DotnetHostPath="\$(DOTNET_HOST_PATH)" />
               <Message Importance="high" Text="PROPS RUNTIME=\$(MSBuildRuntimeType) TOOLS=\$(MSBuildToolsPath) DOTNET_HOST_PATH=\$(DOTNET_HOST_PATH) NCSR=\$(NetCoreSdkRoot) SDKS=\$(MSBuildSDKsPath)" />
@@ -171,10 +180,14 @@ jobs:
           runarm "$W/fx_th0.log" FX_TH0 env H12_ENV=FX_TH0 "$MEXE" "$W/host.proj" -t:Build -m:1 -v:minimal -nr:true
           echo '=== FX_TH1: MSBuild.exe TaskHostFactory with DOTNET_HOST_PATH+NetCoreSdkRoot ==='
           runarm "$W/fx_th1.log" FX_TH1 env H12_ENV=FX_TH1 DOTNET_HOST_PATH="$DB" NetCoreSdkRoot="$SDKB" "$MEXE" "$W/host.proj" -t:Build -m:1 -v:minimal -nr:true
+          echo '=== FX_TH2: MSBuild.exe TaskHostFactory Runtime=NET with DOTNET_HOST_PATH+NetCoreSdkRoot ==='
+          runarm "$W/fx_th2.log" FX_TH2 env H12_ENV=FX_TH2 DOTNET_HOST_PATH="$DB" NetCoreSdkRoot="$SDKB" "$MEXE" "$W/host_net.proj" -t:Build -m:1 -v:minimal -nr:true
+          echo '=== FX_TH3: MSBuild.exe TaskHostFactory Runtime=NET without env ==='
+          runarm "$W/fx_th3.log" FX_TH3 env H12_ENV=FX_TH3 "$MEXE" "$W/host_net.proj" -t:Build -m:1 -v:minimal -nr:true
           echo '=== CORE_TH: dotnet msbuild TaskHostFactory (NetCoreSdkRoot set; CLI sets DOTNET_HOST_PATH) ==='
           runarm "$W/core_th.log" CORE_TH env H12_ENV=CORE_TH NetCoreSdkRoot="$SDKB" "$DB" msbuild "$W/host.proj" -t:Build -m:1 -v:minimal -nr:true
           echo '=== RSP: multi-arg-line rsp under MSBuild.exe, direct MSBuild.dll, CLI; single-token MSBuild.exe ==='
-          runarm "$W/rsp_fx_multi.log" RSP_FX_MULTI env H12_ENV=RSP_FX "$MEXE" "$W/props.proj" "@$W/multi.rsp"
+          runarm "$W/rsp_fx_multi.log" RSP_FX_MULTI env H12_ENV=RSP_FX "$MEXE" "@$W/multi.rsp"
           runarm "$W/rsp_dll_multi.log" RSP_DLL_MULTI env H12_ENV=RSP_DLL "$DB" exec "$SDKB/MSBuild.dll" "@$W/multi.rsp"
           runarm "$W/rsp_cli_multi.log" RSP_CLI_MULTI env H12_ENV=RSP_CLI "$DB" msbuild "@$W/multi.rsp"
           runarm "$W/rsp_fx_single.log" RSP_FX_SINGLE env H12_ENV=RSP_FX "$MEXE" "@$W/single.rsp"
@@ -194,10 +207,10 @@ jobs:
           runarm "$W/sdk_cli.log" SDK_CLI env H12_ENV=SDK_CLI "$DB" msbuild "$W/sdkp/sdkp.csproj" -t:Props -v:minimal
           runarm "$W/sdk_fx.log" SDK_FX env H12_ENV=SDK_FX "$MEXE" "$W/sdkp/sdkp.csproj" -t:Props -v:minimal
           echo '=== SUMMARY ==='
-          for f in core_hi fx_hi fx_th0 fx_th1 core_th rsp_fx_multi rsp_dll_multi rsp_cli_multi rsp_fx_single nr_fx1 nr_fx2 nr_cli1 nr_cli2 sdk_cli sdk_fx; do
+          for f in core_hi fx_hi fx_th0 fx_th1 fx_th2 fx_th3 core_th rsp_fx_multi rsp_dll_multi rsp_cli_multi rsp_fx_single nr_fx1 nr_fx2 nr_cli1 nr_cli2 sdk_cli sdk_fx; do
             echo "--- $f"; grep -E 'H12ENV_PROP=|FXENV=|PROPS |ARM=|: error |MSB[0-9]+' "$W/$f.log" 2>/dev/null | head -4
           done
           echo '=== PIDS ==='
-          echo "CORE_HI_PID=$(grep -oE ' PID=[0-9]+' "$W/core_hi.log" | head -1) FX_TH1_PID=$(grep -oE ' PID=[0-9]+' "$W/fx_th1.log" | head -1) CORE_TH_PID=$(grep -oE ' PID=[0-9]+' "$W/core_th.log" | head -1)"
+          echo "CORE_HI_PID=$(grep -oE ' PID=[0-9]+' "$W/core_hi.log" | head -1) FX_TH1_PID=$(grep -oE ' PID=[0-9]+' "$W/fx_th1.log" | head -1) FX_TH2_PID=$(grep -oE ' PID=[0-9]+' "$W/fx_th2.log" | head -1) CORE_TH_PID=$(grep -oE ' PID=[0-9]+' "$W/core_th.log" | head -1)"
           echo "NR_FX1_PID=$(grep -oE ' PID=[0-9]+' "$W/nr_fx1.log" | head -1) NR_FX2_PID=$(grep -oE ' PID=[0-9]+' "$W/nr_fx2.log" | head -1) NR_CLI1_PID=$(grep -oE ' PID=[0-9]+' "$W/nr_cli1.log" | head -1) NR_CLI2_PID=$(grep -oE ' PID=[0-9]+' "$W/nr_cli2.log" | head -1)"
           echo "=== DONE ==="
