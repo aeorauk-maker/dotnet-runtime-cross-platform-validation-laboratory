@@ -1,0 +1,85 @@
+name: ESC-H20 R1 restrictive XAML FontFamily UNC probe (inert, branch-registered)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: esc-h20-r1-20261215T0515Z
+          persist-credentials: false
+
+      - name: Record runner and installed .NET
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host "ESCH20|ENV|utc=$((Get-Date).ToUniversalTime().ToString('O'))"
+          Write-Host "ESCH20|ENV|whoami=$(whoami)"
+          Write-Host "ESCH20|ENV|image=$env:ImageOS|$env:ImageVersion"
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          Write-Host "ESCH20|ENV|admin=$((whoami /groups | Select-String -SimpleMatch 'S-1-5-32-544') -ne $null)"
+
+      - name: Build and publish 10.0.13 and 10.0.12 win-x64 probes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish esc-h20/probe/EscH20Probe.csproj -c Release -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=10.0.13 -o esc-h20/out-10.0.13
+          dotnet publish esc-h20/probe/EscH20Probe.csproj -c Release -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=10.0.12 -o esc-h20/out-10.0.12
+          Write-Host "ESCH20|PUBLISH|13_runtimeconfig=$(Get-Content esc-h20/out-10.0.13/EscH20Probe.runtimeconfig.json -Raw)"
+          Write-Host "ESCH20|PUBLISH|12_runtimeconfig=$(Get-Content esc-h20/out-10.0.12/EscH20Probe.runtimeconfig.json -Raw)"
+          Write-Host "ESCH20|PUBLISH|13_pf_sha=$((Get-FileHash esc-h20/out-10.0.13/PresentationFramework.dll -Algorithm SHA256).Hash)"
+          Write-Host "ESCH20|PUBLISH|13_pf_fv=$((Get-Item esc-h20/out-10.0.13/PresentationFramework.dll).VersionInfo.FileVersion)"
+          Write-Host "ESCH20|PUBLISH|12_pf_sha=$((Get-FileHash esc-h20/out-10.0.12/PresentationFramework.dll -Algorithm SHA256).Hash)"
+          Write-Host "ESCH20|PUBLISH|12_pf_fv=$((Get-Item esc-h20/out-10.0.12/PresentationFramework.dll).VersionInfo.FileVersion)"
+
+      - name: Stop SMB server service and free ports 445/139
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $s = Get-Service LanmanServer -ErrorAction SilentlyContinue
+          if ($s) {
+            Write-Host "ESCH20|SERVICE|LanmanServer|before=$($s.Status)"
+            Stop-Service LanmanServer -Force -ErrorAction Continue
+            Start-Sleep -Seconds 2
+            $s2 = Get-Service LanmanServer -ErrorAction SilentlyContinue
+            Write-Host "ESCH20|SERVICE|LanmanServer|after=$($s2.Status)"
+          } else {
+            Write-Host "ESCH20|SERVICE|LanmanServer|absent"
+          }
+          $conns = Get-NetTCPConnection -LocalPort 445,139 -State Listen -ErrorAction SilentlyContinue
+          if ($conns) {
+            Write-Host "ESCH20|SERVICE|listeners=$($conns | Out-String)"
+          } else {
+            Write-Host "ESCH20|SERVICE|listeners=none"
+          }
+
+      - name: Run SMB-observed restrictive XAML matrix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+            Select-Object -First 1).IPAddress
+          if ([string]::IsNullOrWhiteSpace($ip)) { $ip = '127.0.0.1' }
+          Write-Host "ESCH20|HOSTIP|$ip"
+          & .\esc-h20\out-10.0.13\EscH20Probe.exe uri $ip 2>&1 | ForEach-Object { Write-Host $_ }
+          & .\esc-h20\out-10.0.13\EscH20Probe.exe matrix $ip 2>&1 | ForEach-Object { Write-Host $_ }
+          Write-Host "ESCH20|PHASE|10.0.13|exit=$LASTEXITCODE"
+          Start-Sleep -Seconds 4
+          & .\esc-h20\out-10.0.12\EscH20Probe.exe uri $ip 2>&1 | ForEach-Object { Write-Host $_ }
+          & .\esc-h20\out-10.0.12\EscH20Probe.exe matrix $ip 2>&1 | ForEach-Object { Write-Host $_ }
+          Write-Host "ESCH20|PHASE|10.0.12|exit=$LASTEXITCODE"
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### ESC-H20 R1 - restrictive XAML FontFamily UNC probe (inert)'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'SMB listener is bound only to local addresses; target URIs are loopback or the runner own IP; no third-party host is contacted.'
