@@ -1,0 +1,168 @@
+name: H40 r6 Burn working-folder synthetic parent pipe probe (inert)
+run-name: H40 r6 Burn working-folder synthetic parent pipe probe (inert)
+
+# H40 round 6, 2026-12-15. Inert, sanitized probe of the official .NET 11.0.1
+# Windows runtime installer bundle (WiX Burn). Tests the working-folder engine with a
+# synthetic live parent pipe under the elevated runner token. No interactive UAC approval
+# exists on the public runner; that limitation is recorded.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Setup user, bundle, stub
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pwPlain = 'H40r6!Passw0rd#2026'
+          "H40R6PW=$pwPlain" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if (Get-LocalUser -Name h40std -ErrorAction SilentlyContinue) { Remove-LocalUser -Name h40std }
+          New-LocalUser -Name h40std -Password (ConvertTo-SecureString $pwPlain -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword | Out-Null
+          New-Item -ItemType Directory -Force -Path 'C:\h40burn','C:\h40burn\out','C:\h40burn\temp','C:\Users\h40std\AppData\Local\Temp','C:\Users\h40std\AppData\Roaming','C:\Users\h40std\AppData\LocalLow','C:\Users\h40std\Desktop','C:\Users\h40std\Documents' | Out-Null
+          icacls 'C:\h40burn' /grant "h40std:(OI)(CI)F" /T /Q | Out-Null
+          icacls 'C:\Users\h40std' /grant "h40std:(OI)(CI)F" /T /Q | Out-Null
+          $bundle = 'C:\h40burn\dotnet-runtime-11.0.1-win-x64.exe'
+          Invoke-WebRequest -Uri 'https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.1/dotnet-runtime-11.0.1-win-x64.exe' -OutFile $bundle -UseBasicParsing
+          $h = (Get-FileHash -Algorithm SHA256 $bundle).Hash
+          "H40R6-BUNDLE sha256=$h"
+          if ($h -ne '5F007D8943C9D330FB229468A91E89AAE7E56842772056FD01D306E8D52E60E6') { throw 'bundle hash mismatch' }
+          $sig = Get-AuthenticodeSignature $bundle
+          "H40R6-BUNDLE-SIGNATURE status=$($sig.Status) signer=$($sig.SignerCertificate.Subject)"
+          [IO.File]::WriteAllBytes('C:\h40burn\burn_stub.c', [Convert]::FromBase64String('I2luY2x1ZGUgPHdpbmRvd3MuaD4KQk9PTCBXSU5BUEkgRGxsTWFpbihISU5TVEFOQ0UgaGluc3QsIERXT1JEIHJlYXNvbiwgTFBWT0lEIHJlc2VydmVkKSB7CiAgICBpZiAocmVhc29uID09IERMTF9QUk9DRVNTX0FUVEFDSCkgewogICAgICAgIHdjaGFyX3QgbWFya2VyW01BWF9QQVRIXTsKICAgICAgICBjaGFyIG1vZFtNQVhfUEFUSF07CiAgICAgICAgRFdPUkQgbiA9IEdldEVudmlyb25tZW50VmFyaWFibGVXKEwiSDQwX01BUktFUiIsIG1hcmtlciwgTUFYX1BBVEgpOwogICAgICAgIGlmIChuID4gMCAmJiBuIDwgTUFYX1BBVEgpIHsKICAgICAgICAgICAgRFdPUkQgbSA9IEdldE1vZHVsZUZpbGVOYW1lQShoaW5zdCwgbW9kLCBNQVhfUEFUSCk7CiAgICAgICAgICAgIEhBTkRMRSBoID0gQ3JlYXRlRmlsZVcobWFya2VyLCBGSUxFX0FQUEVORF9EQVRBLCBGSUxFX1NIQVJFX1JFQUQgfCBGSUxFX1NIQVJFX1dSSVRFLCBOVUxMLCBPUEVOX0FMV0FZUywgRklMRV9BVFRSSUJVVEVfTk9STUFMLCBOVUxMKTsKICAgICAgICAgICAgaWYgKGggIT0gSU5WQUxJRF9IQU5ETEVfVkFMVUUpIHsKICAgICAgICAgICAgICAgIERXT1JEIHc7CiAgICAgICAgICAgICAgICBXcml0ZUZpbGUoaCwgIkg0MC1CVVJOLURMTC1MT0FERUQgbW9kdWxlPSIsIDI2LCAmdywgTlVMTCk7CiAgICAgICAgICAgICAgICBXcml0ZUZpbGUoaCwgbW9kLCBtLCAmdywgTlVMTCk7CiAgICAgICAgICAgICAgICBXcml0ZUZpbGUoaCwgIlxyXG4iLCAyLCAmdywgTlVMTCk7CiAgICAgICAgICAgICAgICBDbG9zZUhhbmRsZShoKTsKICAgICAgICAgICAgfQogICAgICAgIH0KICAgIH0KICAgIHJldHVybiBUUlVFOwp9Cg=='))
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          $cmd = "call `"$vcvars`" >nul && cl /nologo /LD /MT /O1 `"C:\h40burn\burn_stub.c`" /Fe:`"C:\h40burn\burn_stub.dll`""
+          cmd /c $cmd
+          "H40R6-STUB-SHA256=$((Get-FileHash -Algorithm SHA256 'C:\h40burn\burn_stub.dll').Hash)"
+          $burnCmd = @(
+            '@echo off',
+            'set TEMP=C:\h40burn\temp',
+            'set TMP=C:\h40burn\temp',
+            'whoami > C:\h40burn\out\user-who.txt',
+            'C:\h40burn\dotnet-runtime-11.0.1-win-x64.exe /install /passive /norestart > C:\h40burn\out\bundle.out 2> C:\h40burn\out\bundle.err',
+            'echo exit=%ERRORLEVEL%> C:\h40burn\out\bundle-exit.txt'
+          ) -join "`r`n"
+          Set-Content -Path 'C:\h40burn\run-bundle.cmd' -Value $burnCmd -Encoding ASCII
+          icacls 'C:\h40burn\run-bundle.cmd' /grant "h40std:R" /Q | Out-Null
+          "H40R6-SETUP-DONE"
+      - name: Standard-user bundle run - profile/temp and .be capture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $cred = New-Object System.Management.Automation.PSCredential('h40std', (ConvertTo-SecureString $env:H40R6PW -AsPlainText -Force))
+          $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c C:\h40burn\run-bundle.cmd' -Credential $cred -WorkingDirectory 'C:\h40burn\temp' -WindowStyle Hidden -PassThru
+          $be = $null
+          for ($i = 0; $i -lt 80; $i++) {
+            foreach ($r in @('C:\h40burn\temp','C:\Users\h40std\AppData\Local\Temp','C:\Windows\Temp')) {
+              $be = Get-ChildItem $r -Recurse -Directory -Filter '.be' -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($be) { break }
+            }
+            if ($be) { break }
+            if ($p.HasExited) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          "H40R6-USER-EXITED=$($p.HasExited)"
+          "H40R6-USER-WHO=[$(Get-Content 'C:\h40burn\out\user-who.txt' -Raw -ErrorAction SilentlyContinue)]"
+          if ($be) {
+            "H40R6-USER-BE=$($be.FullName)"
+            $acl = Get-Acl $be.FullName
+            "H40R6-USER-BE-OWNER=$($acl.Owner) ACCESS=$((($acl.Access | ForEach-Object { $_.IdentityReference.ToString() + ':' + $_.FileSystemRights.ToString() + ':' + $_.AccessControlType }) -join ' | '))"
+            Get-ChildItem $be.FullName -Recurse -File | ForEach-Object { "H40R6-USER-BE-FILE=$($_.FullName) size=$($_.Length)" }
+            New-Item -ItemType Directory -Force -Path 'C:\h40burn\engine-user' | Out-Null
+            Copy-Item (Join-Path $be.FullName '*') 'C:\h40burn\engine-user' -Recurse -Force -ErrorAction SilentlyContinue
+          } else {
+            "H40R6-USER-BE=NONE"
+            "H40R6-USER-EXIT=[$(Get-Content 'C:\h40burn\out\bundle-exit.txt' -Raw -ErrorAction SilentlyContinue)]"
+            "H40R6-USER-OUT=[$(Get-Content 'C:\h40burn\out\bundle.out' -Raw -ErrorAction SilentlyContinue)]"
+            "H40R6-USER-ERR=[$(Get-Content 'C:\h40burn\out\bundle.err' -Raw -ErrorAction SilentlyContinue)]"
+          }
+          try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+          Get-Process 'dotnet-runtime-11.0.1-win-x64' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          'H40R6-USER-END'
+      - name: Admin bundle run - capture guaranteed engine copy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Remove-Item 'C:\h40burn\engine' -Recurse -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath 'C:\h40burn\dotnet-runtime-11.0.1-win-x64.exe' -ArgumentList @('/install','/passive','/norestart') -PassThru -NoNewWindow -RedirectStandardOutput 'C:\h40burn\out\admin.out' -RedirectStandardError 'C:\h40burn\out\admin.err' -WorkingDirectory 'C:\h40burn'
+          $be = $null
+          for ($i = 0; $i -lt 120; $i++) {
+            foreach ($r in @('C:\Windows\Temp', $env:TEMP)) {
+              $be = Get-ChildItem $r -Recurse -Directory -Filter '.be' -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($be) { break }
+            }
+            if ($be) { break }
+            if ($p.HasExited) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if ($be) {
+            "H40R6-ADMIN-BE=$($be.FullName)"
+            New-Item -ItemType Directory -Force -Path 'C:\h40burn\engine' | Out-Null
+            Copy-Item (Join-Path $be.FullName '*') 'C:\h40burn\engine' -Recurse -Force -ErrorAction SilentlyContinue
+            Get-ChildItem 'C:\h40burn\engine' -Recurse -File | ForEach-Object { "H40R6-ADMIN-ENGINE=$($_.FullName) size=$($_.Length) sha256=$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash)" }
+          } else { 'H40R6-ADMIN-BE=NONE' }
+          try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+          Get-Process 'dotnet-runtime-11.0.1-win-x64' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          'H40R6-ADMIN-END'
+      - name: Synthetic parent pipe and elevated engine copy dynamic DLL test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $engineDir = if (Test-Path 'C:\h40burn\engine') { 'C:\h40burn\engine' } else { 'C:\h40burn\engine-user' }
+          if (-not (Test-Path $engineDir)) { 'H40R6-PIPE-NO-ENGINE'; exit 0 }
+          $testDir = 'C:\h40burn\engine-test'
+          if (Test-Path $testDir) { Remove-Item $testDir -Recurse -Force -ErrorAction SilentlyContinue }
+          Copy-Item $engineDir $testDir -Recurse -Force
+          foreach ($n in @('msi.dll','version.dll','cabinet.dll','wininet.dll','crypt32.dll','feclient.dll')) {
+            Copy-Item 'C:\h40burn\burn_stub.dll' (Join-Path $testDir $n) -Force
+          }
+          $engineExe = Get-ChildItem $testDir -Filter '*.exe' -File | Select-Object -First 1
+          "H40R6-PIPE-ENGINE=$($engineExe.FullName) size=$($engineExe.Length) sha256=$((Get-FileHash -Algorithm SHA256 $engineExe.FullName).Hash)"
+          $pipeBase = 'BurnPipe.' + [Guid]::NewGuid().ToString()
+          $secret = [Guid]::NewGuid().ToString()
+          $main = [IO.Pipes.NamedPipeServerStream]::new($pipeBase, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::None)
+          $cache = [IO.Pipes.NamedPipeServerStream]::new($pipeBase + '.Cache', [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::None)
+          $log = [IO.Pipes.NamedPipeServerStream]::new($pipeBase + '.Log', [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::None)
+          $mark = 'C:\h40burn\marker-burn-pipe.txt'
+          if (Test-Path $mark) { Remove-Item $mark -Force -ErrorAction SilentlyContinue }
+          $env:H40_MARKER = $mark
+          $o = 'C:\h40burn\out\pipe-engine.out'; $e = 'C:\h40burn\out\pipe-engine.err'
+          $proc = Start-Process -FilePath $engineExe.FullName -ArgumentList @('-q','-burn.elevated',$pipeBase,$secret,"$PID") -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e -WorkingDirectory $testDir
+          "H40R6-PIPE-CHILD-PID=$($proc.Id)"
+          function Handshake($stream) {
+            $sl = [BitConverter]::GetBytes([int]($secret.Length * 2))
+            $stream.Write($sl,0,4)
+            $sb = [Text.Encoding]::Unicode.GetBytes($secret)
+            $stream.Write($sb,0,$sb.Length)
+            $pb = [BitConverter]::GetBytes([int]$PID)
+            $stream.Write($pb,0,4); $stream.Flush()
+            $ack = New-Object byte[] 4
+            $read = $stream.Read($ack,0,4)
+            "ACK=$([BitConverter]::ToInt32($ack,0)) READ=$read"
+          }
+          $tasks = @()
+          foreach ($pair in @(@('main',$main),@('cache',$cache),@('log',$log))) {
+            $name = $pair[0]; $stream = $pair[1]
+            $t = $stream.WaitForConnectionAsync()
+            if (-not $t.Wait(12000)) { "H40R6-PIPE-$name-CONNECT=TIMEOUT"; continue }
+            "H40R6-PIPE-$name-CONNECT=OK"
+            try { $h = Handshake $stream; "H40R6-PIPE-$name-HANDSHAKE=$h" } catch { "H40R6-PIPE-$name-HANDSHAKE-ERR=$($_.Exception.Message)" }
+          }
+          Start-Sleep -Seconds 6
+          "H40R6-PIPE-MARKER=$(Test-Path $mark)"
+          if (Test-Path $mark) { "H40R6-PIPE-MARKER-CONTENT=[$(Get-Content $mark -Raw)]" }
+          "H40R6-PIPE-ENGINE-EXITED=$($proc.HasExited)"
+          if ($proc.HasExited) { "H40R6-PIPE-ENGINE-EXIT=$($proc.ExitCode)" }
+          "H40R6-PIPE-ENGINE-ERR=[$((Get-Content $e -Raw -ErrorAction SilentlyContinue) -replace "`r?`n",' ')]"
+          try { if (-not $proc.HasExited) { $proc.Kill() } } catch {}
+          foreach ($s in @($main,$cache,$log)) { try { $s.Dispose() } catch {} }
+          "H40R6-PIPE-LOG=[$(Get-Content $log -ErrorAction SilentlyContinue)]"
+          'H40R6-PIPE-END'
