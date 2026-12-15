@@ -167,4 +167,16 @@ jobs:
           rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
           runarm E_fresh_msbuild_require_userconfig d dotnet msbuild "$W/arms/d/app.proj" -t:Print -nologo -v:m
           checkpkg E_fresh_msbuild_require_userconfig
+          cat > "$HOME/.nuget/NuGet/NuGet.Config" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="$W/feed" />
+            </packageSources>
+          </configuration>
+          EOF
+          rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
+          runarm F_fresh_msbuild_userconfig_sources_only d dotnet msbuild "$W/arms/d/app.proj" -t:Print -nologo -v:m
+          checkpkg F_fresh_msbuild_userconfig_sources_only
           echo "H48R15 DONE"
