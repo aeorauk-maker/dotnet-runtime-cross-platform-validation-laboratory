@@ -76,6 +76,9 @@ jobs:
           cp "$W/arms/a/app.proj" "$W/arms/b/app.proj"
           cp "$W/global.json" "$W/arms/a/global.json"
           cp "$W/global.json" "$W/arms/b/global.json"
+          mkdir -p "$W/arms/d"
+          cp "$W/arms/a/app.proj" "$W/arms/d/app.proj"
+          cp "$W/global.json" "$W/arms/d/global.json"
           cat > "$W/arms/a/NuGet.Config" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <configuration>
@@ -148,4 +151,20 @@ jobs:
           rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
           runarm B2_fresh_msbuild_require_restore b dotnet msbuild "$W/arms/b/app.proj" -t:Print -restore -nologo -v:m
           checkpkg B2_fresh_msbuild_require_restore
+          mkdir -p "$HOME/.nuget/NuGet"
+          cat > "$HOME/.nuget/NuGet/NuGet.Config" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <config>
+              <add key="signatureValidationMode" value="require" />
+            </config>
+            <packageSources>
+              <clear />
+              <add key="local" value="$W/feed" />
+            </packageSources>
+          </configuration>
+          EOF
+          rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
+          runarm E_fresh_msbuild_require_userconfig d dotnet msbuild "$W/arms/d/app.proj" -t:Print -nologo -v:m
+          checkpkg E_fresh_msbuild_require_userconfig
           echo "H48R15 DONE"
