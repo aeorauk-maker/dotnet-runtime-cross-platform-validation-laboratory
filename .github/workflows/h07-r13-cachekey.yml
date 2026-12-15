@@ -1,0 +1,104 @@
+name: H07 r13 OutputCaching cache-key identity (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Build and run OutputCaching cache-key identity arms on 11.0.1 and 10.0.16
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r13"; mkdir -p "$WORK"; cd "$WORK"
+          cat > r13cache.csproj <<'CSPROJ_EOF'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>h07-r13-cache</AssemblyName>
+              <RootNamespace>H07.R13.Cache</RootNamespace>
+            </PropertyGroup>
+          </Project>
+          CSPROJ_EOF
+          cat > Program.cs <<'PROGRAM_EOF'
+          using System.Diagnostics;
+          using System.Security.Cryptography;
+          using System.Text.Json;
+          using Microsoft.AspNetCore.OutputCaching;
+
+          var builder = WebApplication.CreateBuilder(Array.Empty<string>());
+          builder.WebHost.UseUrls("http://127.0.0.1:18430");
+          builder.Services.AddOutputCache();
+          var app = builder.Build();
+          app.UseOutputCache();
+
+          static string Sha(string path) { using var f = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant(); }
+          var asm = typeof(OutputCachePolicyBuilder).Assembly;
+          var fvi = FileVersionInfo.GetVersionInfo(asm.Location);
+          Console.WriteLine($"H07R13-ENV runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} ocAsm={asm.GetName().Name} version={asm.GetName().Version} fileVersion={fvi.FileVersion} informational={fvi.ProductVersion} sha256={Sha(asm.Location)}");
+
+          var count = 0;
+          app.MapGet("/cache", (HttpContext ctx) =>
+          {
+              var n = Interlocked.Increment(ref count);
+              return Results.Json(new { n, vary = ctx.Request.Headers["X-Vary"].ToString() });
+          }).CacheOutput(p => p.VaryByHeader("X-Vary").Expire(TimeSpan.FromMinutes(1)));
+
+          app.MapGet("/selftest", async () =>
+          {
+              var results = new List<object>();
+              async Task Add(string label, Action<HttpRequestMessage> configure)
+              {
+                  using var client = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:18430"), Timeout = TimeSpan.FromSeconds(30) };
+                  using var req = new HttpRequestMessage(HttpMethod.Get, "/cache");
+                  configure(req);
+                  using var resp = await client.SendAsync(req);
+                  var body = await resp.Content.ReadAsStringAsync();
+                  results.Add(new { label, status = (int)resp.StatusCode, body, vary = resp.Headers.Vary.ToString() });
+              }
+              await Add("absent", r => { });
+              await Add("empty", r => r.Headers.TryAddWithoutValidation("X-Vary", ""));
+              await Add("single-a", r => r.Headers.TryAddWithoutValidation("X-Vary", "a"));
+              await Add("single-a-again", r => r.Headers.TryAddWithoutValidation("X-Vary", "a"));
+              await Add("multi-a-b", r => { r.Headers.TryAddWithoutValidation("X-Vary", "a"); r.Headers.TryAddWithoutValidation("X-Vary", "b"); });
+              await Add("comma-a-b", r => r.Headers.TryAddWithoutValidation("X-Vary", "a,b"));
+              await Add("comma-a-b-c", r => r.Headers.TryAddWithoutValidation("X-Vary", "a,b,c"));
+              Console.WriteLine($"H07R13-ARM {JsonSerializer.Serialize(results)}");
+              return Results.Json(results);
+          });
+          app.Run();
+          PROGRAM_EOF
+          for sdk in 11 10; do
+            T="$HOME/.dotnet$sdk/dotnet"
+            tfm="net$sdk.0"
+            echo "===== H07R13 BUILD SDK $sdk ($tfm) ====="
+            "$T" build -c Release --nologo -v:minimal -p:TargetFrameworks="$tfm"
+            echo "===== H07R13 RUN SDK $sdk ====="
+            ASPNETCORE_ENVIRONMENT=Production "$T" "bin/Release/$tfm/h07-r13-cache.dll" > "app-$sdk.log" 2>&1 &
+            pid=$!
+            for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:18430/cache" ; then break; fi; sleep 1; done
+            curl -s -m 60 "http://127.0.0.1:18430/selftest" || true
+            echo
+            kill "$pid" 2>/dev/null || true
+            sleep 2
+            echo "----- app log SDK $sdk -----"; grep -a "H07R13-" "app-$sdk.log" || true; tail -5 "app-$sdk.log" || true
+          done
