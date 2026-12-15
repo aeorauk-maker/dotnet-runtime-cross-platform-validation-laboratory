@@ -135,5 +135,80 @@ jobs:
             ( cd "$W/require" && "$ROOT/dotnet" tool restore -v diag > "$W/tool_restore_require.log" 2>&1 ); R6=$?
             echo "tool_restore_require_rc=$R6"; grep -m3 'Skipping signature verification\|NU3004\|not signed\|Tool .* was successfully restored\|error' "$W/tool_restore_require.log" || true
 
-            echo "#### H28R2 TRAIN $VER SUMMARY(v$PKGVER): restore_lib_require_rc=$R1 restore_tool_require_rc=$R2 restore_lib_accept_rc=$R3 tool_install_require_rc=$R4 tool_install_accept_rc=$R5 tool_restore_require_rc=$R6 ####"
+            echo "---- HTTP V3 loopback feed (remote source, no RepositorySignatures) ----"
+            HTTPROOT="$W/httpfeed"; mkdir -p "$HTTPROOT/flatcontainer" "$HTTPROOT/registration"
+            python3 - "$FEED" "$HTTPROOT" "$PKGVER" <<'PYGEN'
+          import sys, json, zipfile, shutil, pathlib
+          feed, root, ver = sys.argv[1], sys.argv[2], sys.argv[3]
+          port = 48728
+          base = f"http://127.0.0.1:{port}"
+          pkgs = {"H28.Canary.Lib": "h28.canary.lib", "H28.Canary.Tool": "h28.canary.tool"}
+          for pid, low in pkgs.items():
+              src = pathlib.Path(feed) / f"{pid}.{ver}.nupkg"
+              nupkg = pathlib.Path(root) / "flatcontainer" / low / ver / f"{low}.{ver}.nupkg"
+              nupkg.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(src, nupkg)
+              with zipfile.ZipFile(src) as z:
+                  nuspecs = [n for n in z.namelist() if n.lower().endswith(".nuspec")]
+                  if nuspecs:
+                      (nupkg.parent / f"{low}.nuspec").write_bytes(z.read(nuspecs[0]))
+              (nupkg.parent.parent / "index.json").write_text(json.dumps({"versions": [ver]}))
+              content = f"{base}/flatcontainer/{low}/{ver}/{low}.{ver}.nupkg"
+              leaf = {"@id": f"{base}/registration/{low}/{ver}.json", "packageContent": content,
+                      "catalogEntry": {"@id": f"{base}/registration/{low}/{ver}.json", "id": pid, "version": ver,
+                          "authors": "h28", "description": "H28 inert canary", "listed": True,
+                          "published": "2026-12-14T00:00:00Z", "packageContent": content, "dependencyGroups": []}}
+              page = {"@id": f"{base}/registration/{low}/index.json#page", "count": 1, "lower": ver, "upper": ver, "items": [leaf]}
+              rdir = pathlib.Path(root) / "registration" / low
+              rdir.mkdir(parents=True, exist_ok=True)
+              (rdir / "index.json").write_text(json.dumps({"count": 1, "items": [page]}))
+              (rdir / f"{ver}.json").write_text(json.dumps(leaf))
+          index = {"version": "3.0.0", "resources": [
+              {"@id": f"{base}/flatcontainer/", "@type": "PackageBaseAddress/3.0.0"},
+              {"@id": f"{base}/registration/", "@type": "RegistrationsBaseUrl"},
+              {"@id": f"{base}/registration/", "@type": "RegistrationsBaseUrl/3.4.0"}]}
+          (pathlib.Path(root) / "index.json").write_text(json.dumps(index))
+          print("HTTPFEED_BUILT files=" + str(sum(1 for _ in pathlib.Path(root).rglob('*') if _.is_file())))
+          PYGEN
+            python3 -m http.server 48728 --bind 127.0.0.1 --directory "$HTTPROOT" > "$W/httpd.log" 2>&1 &
+            HTTPD_PID=$!
+            for i in $(seq 1 40); do curl -fsS http://127.0.0.1:48728/index.json >/dev/null 2>&1 && break; sleep 0.3; done
+            echo "http_index_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:48728/index.json)"
+            mkdir -p "$W/require-http/restorelib" "$W/require-http/.config" "$W/accept-http/restorelib"
+            cat > "$W/require-http/NuGet.config" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="loopback" value="http://127.0.0.1:48728/index.json" allowInsecureConnections="true" />
+            </packageSources>
+            <config>
+              <add key="signatureValidationMode" value="require" />
+            </config>
+          </configuration>
+          EOF
+            sed 's/value="require"/value="accept"/' "$W/require-http/NuGet.config" > "$W/accept-http/NuGet.config"
+            cat > "$W/require-http/restorelib/restorelib.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>$TFM</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
+            <ItemGroup><PackageReference Include="H28.Canary.Lib" Version="$PKGVER" /></ItemGroup>
+          </Project>
+          EOF
+            cp -r "$W/require-http/restorelib/." "$W/accept-http/restorelib/"
+            "$ROOT/dotnet" nuget locals global-packages --clear > "$W/clear2.log" 2>&1; echo "clear2_rc=$?"
+            echo "---- ARM http_restore_lib_require (remote non-signing feed; expect NU3004) ----"
+            ( cd "$W/require-http/restorelib" && "$ROOT/dotnet" restore -v:m > "$W/http_restore_require.log" 2>&1 ); H1=$?; echo "http_restore_lib_require_rc=$H1 NU3004=$(grep -c 'NU3004' "$W/http_restore_require.log" || true)"; grep -m2 'NU3004\|error ' "$W/http_restore_require.log" || true
+            echo "---- ARM http_restore_lib_accept (control) ----"
+            ( cd "$W/accept-http/restorelib" && "$ROOT/dotnet" restore -v:m > "$W/http_restore_accept.log" 2>&1 ); H2=$?; echo "http_restore_lib_accept_rc=$H2"; tail -2 "$W/http_restore_accept.log" || true
+            "$ROOT/dotnet" nuget locals global-packages --clear > "$W/clear3.log" 2>&1
+            echo "---- ARM http_tool_install_require (remote non-signing feed; test) ----"
+            ( cd "$W/require-http" && "$ROOT/dotnet" tool install --tool-path "$W/require-http/tools" --version "$PKGVER" H28.Canary.Tool -v diag > "$W/http_tool_install_require.log" 2>&1 ); H3=$?
+            echo "http_tool_install_require_rc=$H3"; grep -m3 'Skipping signature verification\|NU3004\|not signed\|was successfully installed\|error' "$W/http_tool_install_require.log" || true
+            if [ -x "$W/require-http/tools/h28canary" ]; then echo "http_tool_installed_require=yes"; "$W/require-http/tools/h28canary" > "$W/http_tool_run_require.txt" 2>&1; echo "http_tool_run_require_rc=$? marker=$(cat "$W/http_tool_run_require.txt")"; else echo "http_tool_installed_require=no"; fi
+            echo "---- ARM http_tool_install_accept (control) ----"
+            ( cd "$W/accept-http" && "$ROOT/dotnet" tool install --tool-path "$W/accept-http/tools" --version "$PKGVER" H28.Canary.Tool -v m > "$W/http_tool_install_accept.log" 2>&1 ); H4=$?
+            echo "http_tool_install_accept_rc=$H4"; grep -m2 'was successfully installed\|error' "$W/http_tool_install_accept.log" || true
+            kill $HTTPD_PID 2>/dev/null || true
+
+            echo "#### H28R2 TRAIN $VER SUMMARY(v$PKGVER): restore_lib_require_rc=$R1 restore_tool_require_rc=$R2 restore_lib_accept_rc=$R3 tool_install_require_rc=$R4 tool_install_accept_rc=$R5 tool_restore_require_rc=$R6 http_restore_require_rc=$H1 http_restore_accept_rc=$H2 http_tool_install_require_rc=$H3 http_tool_install_accept_rc=$H4 ####"
           done
