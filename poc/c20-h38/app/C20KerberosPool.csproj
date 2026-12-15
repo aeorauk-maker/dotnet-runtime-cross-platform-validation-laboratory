@@ -6,7 +6,6 @@
     <Nullable>enable</Nullable>
     <AssemblyName>C20KerberosPool</AssemblyName>
     <RootNamespace>C20KerberosPool</RootNamespace>
-    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />

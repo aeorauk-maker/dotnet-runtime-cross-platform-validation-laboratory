@@ -143,8 +143,11 @@ GRANT VIEW SERVER STATE TO [${DOMAIN_NETBIOS}\bob];
 GO
 SQL
 
+echo "C20_SQL_VERSION"
+docker exec "$SQL" "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -h -1 -W -Q "SET NOCOUNT ON; SELECT LEFT(@@VERSION, 120)" | sed 's/^/C20_SQL_VERSION /'
+
 echo "C20_SQL_PRINCIPALS"
-docker exec "$SQL" "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -h -1 -W -Q "SET NOCOUNT ON; SELECT name + '|' + type_desc FROM sys.server_principals WHERE name IN (N'${DOMAIN_NETBIOS}\\alice', N'${DOMAIN_NETBIOS}\\bob') ORDER BY name" | sed 's/^/C20_SQL_PRINCIPAL /'
+docker exec "$SQL" "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -h -1 -W -Q "SET NOCOUNT ON; SELECT name, type_desc FROM sys.server_principals WHERE name IN (N'${DOMAIN_NETBIOS}\\alice', N'${DOMAIN_NETBIOS}\\bob') ORDER BY name" | sed 's/^/C20_SQL_PRINCIPAL /'
 
 echo "C20_SQL_CANARY"
 docker exec "$SQL" "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -h -1 -W -d c20db -Q "SET NOCOUNT ON; SELECT [value] FROM dbo.c20_secret" | sed 's/^/C20_SQL_SECRET /'

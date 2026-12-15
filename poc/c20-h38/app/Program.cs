@@ -34,7 +34,7 @@ internal static class Program
         string mode = Env("C20_MODE", "switch_on_v1");
         string server = Env("C20_SERVER", "sql.example.local,1433");
         bool v2 = mode.EndsWith("_v2", StringComparison.Ordinal) || Env("C20_POOL_V2", "false") == "true";
-        bool pooling = !mode.Contains("_off_", StringComparison.Ordinal);
+        bool pooling = !mode.Contains("_off", StringComparison.Ordinal);
 
         AppContext.SetSwitch("Switch.Microsoft.Data.SqlClient.UseConnectionPoolV2", v2);
 
