@@ -58,7 +58,7 @@ jobs:
             n=$(find "$D" -maxdepth 6 -iname "$pat" 2>/dev/null | wc -l)
             echo "H48R7 ROOT_KEY=$pat ROOT_COUNT=$n"
           done
-      - name: Windows: check the Visual Studio tree for the legacy/VS-only binaries
+      - name: "Windows: check the Visual Studio tree for the legacy/VS-only binaries"
         if: runner.os == 'Windows'
         shell: bash
         run: |
