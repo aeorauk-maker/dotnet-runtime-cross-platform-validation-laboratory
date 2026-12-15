@@ -1,0 +1,174 @@
+name: ESC-H20 MAX R2 cross-train patched versions + XPS restrictiveness control (inert)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: max-h20-r2-20261215T1022Z
+          persist-credentials: false
+
+      - name: Record runner and SMB configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host "MXH20|ENV|utc=$((Get-Date).ToUniversalTime().ToString('O'))"
+          Write-Host "MXH20|ENV|whoami=$(whoami)"
+          Write-Host "MXH20|ENV|image=$env:ImageOS|$env:ImageVersion"
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          $cfg = Get-SmbClientConfiguration
+          Write-Host "MXH20|SMBCLIENT|require=$($cfg.RequireSecuritySignature)|enable=$($cfg.EnableSecuritySignature)"
+          $sc = Get-SmbServerConfiguration
+          Write-Host "MXH20|SMBSERVERCFG|require=$($sc.RequireSecuritySignature)|enable=$($sc.EnableSecuritySignature)"
+
+      - name: Publish probes for current patched WindowsDesktop trains
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $targets = @(
+            @{ tfm = 'net8.0-windows'; ver = '8.0.34'; out = 'esc-h20/max-r2/out-8.0.34' },
+            @{ tfm = 'net9.0-windows'; ver = '9.0.23'; out = 'esc-h20/max-r2/out-9.0.23' },
+            @{ tfm = 'net10.0-windows'; ver = '10.0.13'; out = 'esc-h20/max-r2/out-10.0.13' },
+            @{ tfm = 'net10.0-windows'; ver = '10.0.15'; out = 'esc-h20/max-r2/out-10.0.15' },
+            @{ tfm = 'net11.0-windows'; ver = '11.0.0'; out = 'esc-h20/max-r2/out-11.0.0' }
+          )
+          foreach ($t in $targets) {
+            Write-Host "MXH20|PUBLISH|begin|$($t.tfm)|$($t.ver)"
+            & dotnet publish esc-h20/max-r2/MaxH20Probe.csproj -c Release -f $t.tfm -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=$($t.ver) -o $t.out 2>&1 | ForEach-Object { Write-Host $_ }
+            $rc = $LASTEXITCODE
+            Write-Host "MXH20|PUBLISH|done|$($t.tfm)|$($t.ver)|exit=$rc"
+            if ($rc -eq 0) {
+              $pf = Join-Path $t.out 'PresentationFramework.dll'
+              if (Test-Path $pf) {
+                Write-Host "MXH20|PUBLISH|pf_sha=$($t.ver)|$((Get-FileHash $pf -Algorithm SHA256).Hash)"
+                Write-Host "MXH20|PUBLISH|pf_fv=$($t.ver)|$((Get-Item $pf).VersionInfo.FileVersion)"
+              }
+            }
+          }
+
+      - name: Install WSL2 Ubuntu
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $distro = 'Ubuntu-24.04'
+          $raw = (& wsl.exe --list --quiet 2>&1 | Out-String) -replace "\x00", ''
+          Write-Host "MXH20|WSL|existing=$($raw -replace '\s+', ' ')"
+          if ($raw -notmatch [regex]::Escape($distro)) {
+            & wsl.exe --install -d $distro --no-launch --web-download 2>&1 | ForEach-Object { Write-Host "MXH20|WSL|$_" }
+            Write-Host "MXH20|WSL|install_rc=$LASTEXITCODE"
+          }
+          $out = (& wsl.exe -d $distro -u root -- bash -lc "id; hostname -I" 2>&1 | Out-String)
+          Write-Host "MXH20|WSL|root_info=$($out -replace '\s+', ' ')"
+
+      - name: Install impacket in WSL and patch SMB2 negotiate signing
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $distro = 'Ubuntu-24.04'
+          $ws = $env:GITHUB_WORKSPACE
+          $wslWs = '/mnt/' + $ws.Substring(0, 1).ToLower() + $ws.Substring(2).Replace('\', '/')
+          $setup = "$wslWs/esc-h20/max-r2/wsl-setup-required.sh"
+          & wsl.exe -d $distro -u root -- bash -lc "sed -i 's/\r$//' $setup; bash $setup" 2>&1 | ForEach-Object { Write-Host "MXH20|SETUP|$_" }
+          Write-Host "MXH20|SETUP|exit=$LASTEXITCODE"
+
+      - name: Run cross-train direct arms and XPS control under stock signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $distro = 'Ubuntu-24.04'
+          $ws = $env:GITHUB_WORKSPACE
+          $wslWs = '/mnt/' + $ws.Substring(0, 1).ToLower() + $ws.Substring(2).Replace('\', '/')
+          $scriptWsl = "$wslWs/esc-h20/max-r2/wsl-smb-required.py"
+          $outWin = Join-Path $PWD 'esc-h20/max-r2/wsl-smb-stdout.log'
+          $errWin = Join-Path $PWD 'esc-h20/max-r2/wsl-smb-stderr.log'
+          Remove-Item $outWin -ErrorAction SilentlyContinue
+          Remove-Item $errWin -ErrorAction SilentlyContinue
+
+          $ipOut = (& wsl.exe -d $distro -u root -- bash -lc "hostname -I" 2>&1 | Out-String).Trim()
+          $wslIp = ($ipOut -split '\s+')[0]
+          Write-Host "MXH20|WSL|ip=$wslIp"
+          if ([string]::IsNullOrWhiteSpace($wslIp)) { throw 'no WSL IP' }
+          $o = $wslIp.Split('.')
+          if ($o.Length -ne 4) { throw "unexpected WSL IP $wslIp" }
+          $alias = 200..225 | ForEach-Object { "$($o[0]).$($o[1]).$($o[2]).$_" }
+          Write-Host "MXH20|WSL|aliases=$($alias -join ',')"
+          $addCmd = ($alias | ForEach-Object { "ip addr add $_/32 dev eth0 2>&1 || true;" }) -join ' '
+          & wsl.exe -d $distro -u root -- bash -lc $addCmd 2>&1 | ForEach-Object { Write-Host "MXH20|WSL|aliasadd|$_" }
+
+          $proc = Start-Process -FilePath "wsl.exe" -ArgumentList @("-d", $distro, "-u", "root", "--", "/tmp/mxh20venv/bin/python", "-u", $scriptWsl) -NoNewWindow -PassThru -RedirectStandardOutput $outWin -RedirectStandardError $errWin
+          Write-Host "MXH20|WSL|server_winpid=$($proc.Id)"
+          $ready = $false
+          for ($i = 0; $i -lt 80; $i++) {
+            Start-Sleep -Milliseconds 500
+            try {
+              $tc = New-Object System.Net.Sockets.TcpClient
+              $ar = $tc.BeginConnect($wslIp, 445, $null, $null)
+              if ($ar.AsyncWaitHandle.WaitOne(500)) { $tc.EndConnect($ar); $ready = $true; $tc.Close(); break }
+              $tc.Close()
+            } catch { }
+          }
+          Write-Host "MXH20|WSL|server_ready=$ready"
+
+          $cfg0 = Get-SmbClientConfiguration
+          Write-Host "MXH20|PHASE|STOCK|require=$($cfg0.RequireSecuritySignature)|enable=$($cfg0.EnableSecuritySignature)"
+
+          $runs = @(
+            @{ ver = '8.0.34'; exe = 'esc-h20/max-r2/out-8.0.34/MaxH20Probe.exe'; a = 0; b = 1; c = 2; d = 3 },
+            @{ ver = '9.0.23'; exe = 'esc-h20/max-r2/out-9.0.23/MaxH20Probe.exe'; a = 4; b = 5; c = 6; d = 7 },
+            @{ ver = '10.0.15'; exe = 'esc-h20/max-r2/out-10.0.15/MaxH20Probe.exe'; a = 8; b = 9; c = 10; d = 11 },
+            @{ ver = '11.0.0'; exe = 'esc-h20/max-r2/out-11.0.0/MaxH20Probe.exe'; a = 12; b = 13; c = 14; d = 15 }
+          )
+          foreach ($r in $runs) {
+            Write-Host "MXH20|RUN|version=$($r.ver)|begin"
+            $exe = Join-Path $PWD $r.exe
+            if (Test-Path $exe) {
+              & $exe direct $alias[$r.a] $alias[$r.b] $alias[$r.c] $alias[$r.d] 2>&1 | ForEach-Object { Write-Host $_ }
+              Write-Host "MXH20|RUN|version=$($r.ver)|exit=$LASTEXITCODE"
+            } else {
+              Write-Host "MXH20|RUN|version=$($r.ver)|MISSING"
+            }
+          }
+
+          $exe13 = Join-Path $PWD 'esc-h20/max-r2/out-10.0.13/MaxH20Probe.exe'
+          if (Test-Path $exe13) {
+            & $exe13 xps $alias[16] $alias[17] noclick 2>&1 | ForEach-Object { Write-Host $_ }
+            Write-Host "MXH20|RUN|10.0.13|noclick_exit=$LASTEXITCODE"
+            & $exe13 xps $alias[18] $alias[19] click 2>&1 | ForEach-Object { Write-Host $_ }
+            Write-Host "MXH20|RUN|10.0.13|click_exit=$LASTEXITCODE"
+          } else {
+            Write-Host "MXH20|RUN|10.0.13|MISSING"
+          }
+
+          Start-Sleep -Seconds 6
+          $cfg1 = Get-SmbClientConfiguration
+          Write-Host "MXH20|ENDAFTER|require=$($cfg1.RequireSecuritySignature)|enable=$($cfg1.EnableSecuritySignature)"
+          Write-Host "MXH20|SERVER|ALL_BEGIN"
+          Get-Content $outWin -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "MXH20|SMBSRV|$_" }
+          Write-Host "MXH20|SERVER|ALL_END"
+          Write-Host "MXH20|SERVERERR|ALL_BEGIN"
+          Get-Content $errWin -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "MXH20|SMBSRVERR|$_" }
+          Write-Host "MXH20|SERVERERR|ALL_END"
+
+          $matches = Select-String -Path $outWin -Pattern 'AUTHENTICATE_MESSAGE|authenticated successfully|^[^ ]*::[^:]*:[0-9a-f]{16}:' -ErrorAction SilentlyContinue
+          Write-Host "MXH20|NTLM|match_count=$($matches.Count)"
+
+          & wsl.exe -d $distro -u root -- pkill -f wsl-smb-required.py 2>&1 | ForEach-Object { Write-Host "MXH20|WSL|pkill|$_" }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          exit 0
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### ESC-H20 MAX R2 - cross-train patched versions and XPS restrictiveness control (inert)'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'WSL2 Ubuntu SMB server inside the same Aeora runner; no third-party host is contacted.'
