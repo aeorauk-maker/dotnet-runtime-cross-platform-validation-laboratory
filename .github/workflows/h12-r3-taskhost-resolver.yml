@@ -80,7 +80,10 @@ jobs:
                 <Reference Include="$REF_B" />
                 <Code Type="Fragment" Language="cs"><![CDATA[
                   Log.LogMessage(Microsoft.Build.Framework.MessageImportance.High, "H12B_PID=" + System.Diagnostics.Process.GetCurrentProcess().Id);
-                  Log.LogMessage(Microsoft.Build.Framework.MessageImportance.High, "H12B_VALUE=" + VictimDep.Helper.Get());
+                  var asm = System.Reflection.Assembly.Load(new System.Reflection.AssemblyName("VictimDep"));
+                  var t = asm.GetType("VictimDep.Helper");
+                  var v = t.GetMethod("Get").Invoke(null, null);
+                  Log.LogMessage(Microsoft.Build.Framework.MessageImportance.High, "H12B_VALUE=" + v);
                   return true;
                 ]]></Code>
               </Task>
@@ -109,6 +112,7 @@ jobs:
           runbuild "$S2" "$W/proj/B.proj" "$W/b_post.log"
           echo '=== load manifests (task host manifest existence) ==='
           find /tmp "$HOME" -name '*.loadmanifest' 2>/dev/null | head -10
+          for m in $(find /tmp -name '*.loadmanifest' 2>/dev/null | head -6); do echo "MANIFEST $m"; head -5 "$m"; done
           echo '=== RESULTS ==='
           for f in b_ctl.log b_poison.log b_pre.log b_post.log a.log a2.log; do
             echo "--- $f"
