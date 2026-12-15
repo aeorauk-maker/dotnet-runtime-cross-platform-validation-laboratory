@@ -1,0 +1,32 @@
+name: H19 R11 OpenAPI servers URL Host and AllowedHosts probe (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Build OpenAPI probe
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet build h19r11 -c Release 2>&1 | tail -4
+      - name: Run AllowedHosts=* and AllowedHosts=localhost arms
+        run: |
+          set -uo pipefail
+          : > results.txt
+          echo "== ARM allowed=*" | tee -a results.txt
+          H19R11_ALLOWED='*' dotnet run --project h19r11 -c Release --no-build 2>&1 | tee -a results.txt
+          echo "== ARM allowed=localhost" | tee -a results.txt
+          H19R11_ALLOWED='localhost' dotnet run --project h19r11 -c Release --no-build 2>&1 | tee -a results.txt
+          grep -E "H19R11" results.txt
+          python3 h19r11/assert_results.py
