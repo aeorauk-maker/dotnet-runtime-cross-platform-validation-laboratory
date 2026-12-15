@@ -1,0 +1,106 @@
+name: H07 r6 template implicit-owner preconditions (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK 11.0.101 and 10.0.405 into isolated directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$HOME/.dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$HOME/.dotnet10" --no-path
+      - name: Generate templates and inspect middleware/service registration
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+        run: |
+          set -euo pipefail
+          "$HOME/.dotnet11/dotnet" dev-certs https >/dev/null 2>&1 || true
+          "$HOME/.dotnet10/dotnet" dev-certs https >/dev/null 2>&1 || true
+          WORK="$RUNNER_TEMP/h07r6"; mkdir -p "$WORK"; cd "$WORK"
+          for sdk in 11 10; do
+            T="$HOME/.dotnet$sdk/dotnet"
+            echo "===== H07R6 TEMPLATES SDK $sdk ====="
+            "$T" new blazor --auth Individual --interactivity Server --no-restore -n H07BS$sdk -o bs$sdk
+            "$T" new blazor --auth Individual --interactivity WebAssembly --no-restore -n H07BW$sdk -o bw$sdk
+            "$T" new razor --auth Individual --no-restore -n H07RP$sdk -o rp$sdk
+            for d in bs$sdk bw$sdk rp$sdk; do
+              echo "----- $d Program.cs files and middleware/service lines -----"
+              find "$d" -maxdepth 2 -name Program.cs | while IFS= read -r f; do
+                echo "--- $f"
+                grep -n -E "AddAuthorization|AddAuthentication|AddIdentity|UseRouting|UseAuthentication|UseAuthorization|UseHttpsRedirection|UseExceptionHandler|UseHsts|AddInteractive(Server|WebAssembly)Components|AddCascadingAuthenticationState|RequireAuthorization" "$f" || true
+              done
+              find "$d" -maxdepth 4 -name IdentityComponentsEndpointRouteBuilderExtensions.cs | while IFS= read -r f; do
+                echo "--- $f (Account endpoints)"; grep -n -E "RequireAuthorization|MapGroup\(|MapPost\(|MapGet\(" "$f" | head -20 || true
+              done
+            done
+          done
+      - name: Build and run Blazor Web App Server auth arms and Razor Pages control
+        shell: bash
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/h07r6"; cd "$WORK"
+          test_app() {
+            local dir="$1" sdk="$2" name="$3" http_port="$4" https_port="$5" label="$6"
+            local T="$HOME/.dotnet$sdk/dotnet"
+            echo "===== H07R6 BUILD ${label} ====="
+            (cd "$dir" && "$T" build -c Release --nologo -v:minimal >/dev/null)
+            local dll
+            dll=$(find "$dir/bin/Release" -maxdepth 2 -name "${name}.dll" | head -1)
+            dll=$(realpath "$dll")
+            echo "H07R6 DLL ${label}: $dll"
+            (cd "$dir" && ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="http://127.0.0.1:${http_port};https://127.0.0.1:${https_port}" "$T" "$dll" > app.log 2>&1 & echo $! > app.pid)
+            for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:${http_port}/" ; then break; fi; sleep 1; done
+            echo "----- ${label} HTTP GET / -----"
+            curl -s -m 10 -o /dev/null -w "status=%{http_code}\n" "http://127.0.0.1:${http_port}/" || true
+            echo "----- ${label} HTTP POST /Account/Manage/DownloadPersonalData -----"
+            curl -s -m 10 -D - -o /dev/null -X POST "http://127.0.0.1:${http_port}/Account/Manage/DownloadPersonalData" | tr -d '\r' | grep -i -E "^HTTP/|^Location:|^Strict-Transport-Security:" || true
+            echo "----- ${label} HTTPS POST /Account/Manage/DownloadPersonalData (Host h07.example) -----"
+            curl -sk -m 10 -D - -o /dev/null -X POST "https://127.0.0.1:${https_port}/Account/Manage/DownloadPersonalData" -H "Host: h07.example" | tr -d '\r' | grep -i -E "^HTTP/|^Location:|^Strict-Transport-Security:" || true
+            echo "----- ${label} HTTPS GET /Account/Manage (page route) -----"
+            curl -sk -m 10 -D - -o /dev/null "https://127.0.0.1:${https_port}/Account/Manage" -H "Host: h07.example" | tr -d '\r' | grep -i -E "^HTTP/|^Location:|^Strict-Transport-Security:" || true
+            kill "$(cat "$dir/app.pid")" 2>/dev/null || true
+            sleep 2
+            echo "----- ${label} app.log tail -----"; tail -15 "$dir/app.log" || true
+          }
+          test_app bs11 11 H07BS11 18111 18443 "stock-server-11"
+          cp -r bs11 bs11fixauth; cp -r bs11 bs11fixboth
+          python3 - <<'PY'
+          for d, routing in [('bs11fixauth', False), ('bs11fixboth', True)]:
+              p = d + '/Program.cs'
+              s = open(p).read()
+              s = s.replace('.AddIdentityCookies();', '.AddIdentityCookies();\nbuilder.Services.AddAuthorization();', 1)
+              if routing:
+                  s = s.replace('app.UseHttpsRedirection();', 'app.UseHttpsRedirection();\napp.UseRouting();', 1)
+              open(p, 'w').write(s)
+              print('H07R6 FIX', d, 'authorization=', 'builder.Services.AddAuthorization();' in s, 'routing=', 'app.UseRouting();' in s)
+          PY
+          test_app bs11fixauth 11 H07BS11 18112 18444 "fix-auth-server-11"
+          test_app bs11fixboth 11 H07BS11 18113 18445 "fix-auth-routing-server-11"
+          test_app bs10 10 H07BS10 18115 18447 "stock-server-10"
+          echo "===== H07R6 CONTROL Razor Pages 11 ====="
+          (cd rp11 && "$HOME/.dotnet11/dotnet" build -c Release --nologo -v:minimal >/dev/null)
+          dll=$(find rp11/bin/Release -maxdepth 2 -name "H07RP11.dll" | head -1); dll=$(realpath "$dll")
+          echo "H07R6 DLL control-razorpages-11: $dll"
+          (cd rp11 && ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="http://127.0.0.1:18114;https://127.0.0.1:18446" "$HOME/.dotnet11/dotnet" "$dll" > app.log 2>&1 & echo $! > app.pid)
+          for i in $(seq 1 30); do if curl -s -o /dev/null -m 2 "http://127.0.0.1:18114/" ; then break; fi; sleep 1; done
+          echo "----- control-razorpages-11 HTTP GET /Identity/Account/Manage -----"
+          curl -s -m 10 -D - -o /dev/null "http://127.0.0.1:18114/Identity/Account/Manage" | tr -d '\r' | grep -i -E "^HTTP/|^Location:|^Strict-Transport-Security:" || true
+          kill "$(cat rp11/app.pid)" 2>/dev/null || true
+          sleep 2
+          echo "----- control-razorpages-11 app.log tail -----"; tail -10 rp11/app.log || true
