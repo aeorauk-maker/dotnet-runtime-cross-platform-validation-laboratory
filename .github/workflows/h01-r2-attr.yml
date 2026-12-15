@@ -63,7 +63,6 @@ jobs:
 
           echo "========== TRAIN 10.0.16 =========="
           "$D10" out10/R2Probe.dll version
-          "$D10" out10/R2Probe.dll assemblyname
           echo "--- unpatched control ---"
           "$D10" out10/R2Probe.dll attr carrier10-unpatched/AttrCarrier.dll
           echo "--- patched NUL ---"
@@ -71,7 +70,6 @@ jobs:
 
           echo "========== TRAIN 11.0.1 =========="
           "$D11" out11/R2Probe.dll version
-          "$D11" out11/R2Probe.dll assemblyname
           echo "--- unpatched control ---"
           "$D11" out11/R2Probe.dll attr carrier11-unpatched/AttrCarrier.dll
           echo "--- patched NUL ---"
@@ -86,7 +84,7 @@ jobs:
               cp -a out11 out12
               printf '{"runtimeOptions":{"tfm":"net11.0","framework":{"name":"Microsoft.NETCore.App","version":"%s"}}}\n' "$R12" > out12/R2Probe.runtimeconfig.json
               "$D12" exec out12/R2Probe.dll version
-              "$D12" exec out12/R2Probe.dll assemblyname
+              "$D12" exec out12/R2Probe.dll nul
               echo "--- unpatched control ---"
               "$D12" exec out12/R2Probe.dll attr carrier11-unpatched/AttrCarrier.dll
               echo "--- patched NUL ---"
