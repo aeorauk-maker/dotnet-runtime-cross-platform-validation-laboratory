@@ -23,10 +23,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: planted10-diag2
+          - arm: control10-clean
             sdk: '10.0.405'
             url: 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.exe'
             sha512: 'ec357d38b3fdc215d7742902d40253b4927384c765abe0e3e066d42e0641b7bd7aa05f0b76bf1e8887e7fcb2d8796abea447c87d245c7b801262f4a354af8be3'
+            custom: 'false'
+          - arm: fixed11-clean
+            sdk: '11.0.101'
+            url: 'https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-win-x64.exe'
+            sha512: 'dae70914bccce3340ab9673307ea2088d930df9de7f8e79a0cadd53980951b1f379ec943429c71d48e20aae897f51b2bc1a74c9324df5d5e9441111e51899c14'
             custom: 'true'
     runs-on: windows-2025
     timeout-minutes: 45
@@ -146,7 +151,7 @@ jobs:
           if ($h -ne '${{ matrix.sha512 }}') { throw 'bundle hash mismatch' }
           $sig = Get-AuthenticodeSignature $exe
           "H36R3 AUTHENTICODE status=$($sig.Status) signer=$($sig.SignerCertificate.Subject)"
-          $argStr = '/install DOTNETHOME_X64="C:\h36\dotnethome" /quiet /norestart /log C:\h36\bundle.log'
+          if ($env:CUSTOM -eq 'true') { $argStr = '/install DOTNETHOME_X64="C:\h36\dotnethome" /quiet /norestart /log C:\h36\bundle.log' } else { $argStr = '/install /quiet /norestart /log C:\h36\bundle.log' }
           "H36R3 RUNARGS=$argStr"
           $p = Start-Process -FilePath $exe -ArgumentList $argStr -Wait -PassThru -NoNewWindow
           "H36R3 BUNDLE_EXIT=$($p.ExitCode)"
