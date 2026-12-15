@@ -1,0 +1,80 @@
+name: H24 R45 inert Windows file-based-app temp-custody chain probe
+run-name: H24 R45 inert Windows file-based-app temp-custody chain probe
+on:
+  push:
+    branches: [ 'h24-r45-*' ]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+jobs:
+  winchain:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out the inert probe script
+        uses: actions/checkout@v4
+      - name: Runner identity (inert)
+        shell: pwsh
+        run: |
+          Write-Host "H24R45_RUNNER_OS=$env:RUNNER_OS"
+          Write-Host "H24R45_RUNNER_IMAGE=$env:ImageOS"
+          Write-Host "H24R45_OS_CAPTION=$((Get-CimInstance Win32_OperatingSystem).Caption)"
+          Write-Host "H24R45_OS_BUILD=$((Get-CimInstance Win32_OperatingSystem).BuildNumber)"
+          Write-Host "H24R45_USER=$(whoami)"
+      - name: Stage inert probe script
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\h24r45 | Out-Null
+          Copy-Item h24r45\probe.ps1 C:\h24r45\probe.ps1 -Force
+          icacls C:\h24r45 /grant 'Users:(OI)(CI)RX' | Out-Null
+          icacls C:\h24r45\probe.ps1 /grant 'Users:RX' | Out-Null
+      - name: Install served SDKs 10.0.405 and 11.0.101 (official dot.net)
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile C:\h24r45\dotnet-install.ps1
+          & powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\dotnet-install.ps1 -Version 10.0.405 -InstallDir C:\h24r45\dotnet10
+          & powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\dotnet-install.ps1 -Version 11.0.101 -InstallDir C:\h24r45\dotnet11
+          Write-Host "H24R45_SDK10=$(& C:\h24r45\dotnet10\dotnet.exe --version 2>&1)"
+          Write-Host "H24R45_SDK11=$(& C:\h24r45\dotnet11\dotnet.exe --version 2>&1)"
+      - name: Phase setup (admin: users, inert apps, base ACLs)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase setup
+      - name: Phase1 positive control (admin: MSBuild extension-props import on served SDKs)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase phase1
+      - name: Plant pre (standard local user h24atk)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase plantpre
+      - name: Victim svc round 1 (h24svc, TEMP=C:\Windows\Temp)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase victimsvc1
+      - name: Plant post (standard local user h24atk)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase plantpost
+      - name: Victim svc round 2 (h24svc, TEMP=C:\Windows\Temp)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase victimsvc2
+      - name: Victim SYSTEM (modern default context)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase victimsys
+      - name: Report (admin readback)
+        if: always()
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\h24r45\probe.ps1 -Phase report
+      - name: Always print collected outputs
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($f in @('atk-pre.out','svc-round1.out','atk-post.out','svc-round2.out','sys-round1.out')) {
+            Write-Host "H24R45_FILE $f"
+            $p = Join-Path 'C:\h24r45\out' $f
+            if (Test-Path $p) { Get-Content $p } else { Write-Host "H24R45_FILE_ABSENT $f" }
+          }
