@@ -1,0 +1,69 @@
+name: h12-r20-workload
+run-name: "H12 R20 - F-H12-r20 MSBuild server workload-resolver shared cache vs per-client manifest-root env (inert)"
+# Fresh area F-H12-r20: CachingWorkloadResolver is a static resolver for the MSBuild process, keyed only on
+# (opt-out, user profile dir, global.json); SdkDirectoryWorkloadManifestProvider reads the workload manifest-roots
+# env at construction; MSBuild re-applies the client env per build. Test: A (first client, attacker manifest root)
+# starts the server and caches the shared resolver; B (second client, no env, same server) resolves the A manifest
+# WorkloadManifest.targets; C (fresh server after shutdown) must not. Inert fixture; no secrets; no repo writes.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Install SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+      - name: Workload resolver shared-cache A/B/C
+        shell: bash
+        run: |
+          set +e
+          W="$(cygpath -m "$RUNNER_TEMP")/h12r20"; rm -rf "$W"; mkdir -p "$W"
+          DROOT="$(cygpath -m "${DOTNET_ROOT:-C:/Program Files/dotnet}")"
+          SDK="$DROOT/sdk/11.0.101"; BAND="11.0.100"
+          [ -d "$DROOT/sdk-manifests/$BAND" ] || BAND="$(ls "$DROOT/sdk-manifests" 2>/dev/null | head -1)"
+          ID=""
+          for f in "$SDK/KnownWorkloadManifests.txt" "$SDK/IncludedWorkloadManifests.txt"; do
+            if [ -f "$f" ]; then ID="$(head -1 "$f" | tr -d '\r\n')"; break; fi
+          done
+          [ -z "$ID" ] && ID="$(ls "$DROOT/sdk-manifests/$BAND" 2>/dev/null | head -1)"
+          echo "DROOT=$DROOT SDK=$SDK BAND=$BAND ID=$ID"
+          mkdir -p "$W/root/$BAND/$ID" "$W/proj"
+          printf '{"version":"1.0.0","workloads":{},"packs":{}}\n' > "$W/root/$BAND/$ID/WorkloadManifest.json"
+          printf '<Project><PropertyGroup><H12PWNED>fromA</H12PWNED></PropertyGroup></Project>\n' > "$W/root/$BAND/$ID/WorkloadManifest.targets"
+          cat > "$W/proj/Demo.csproj" <<'X'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <Target Name="H12Show" AfterTargets="Build">
+              <WriteLinesToFile File="$(H12ResultFile)" Lines="H12PWNED=$(H12PWNED)|PATHROOT=$(DOTNETSDK_WORKLOAD_MANIFEST_ROOTS)" Overwrite="true" />
+            </Target>
+          </Project>
+          X
+          echo 'Console.WriteLine("H12");' > "$W/proj/Program.cs"
+          export H12ResultFile="$(cygpath -m "$W/result.txt")"
+          echo '=== A: first client with attacker manifest root (starts shared server) ==='
+          ( cd "$W/proj" && env MSBUILDUSESERVER=1 DOTNETSDK_WORKLOAD_MANIFEST_ROOTS="$W/root" dotnet build -v:minimal ) > "$W/a.log" 2>&1
+          echo "A_EXIT=$?"; cat "$W/result.txt" 2>/dev/null; cp "$W/result.txt" "$W/a-result.txt" 2>/dev/null; rm -f "$W/result.txt"
+          echo '=== B: second client, no manifest-root env, same server ==='
+          ( cd "$W/proj" && env -u DOTNETSDK_WORKLOAD_MANIFEST_ROOTS MSBUILDUSESERVER=1 dotnet build -v:minimal ) > "$W/b.log" 2>&1
+          echo "B_EXIT=$?"; cat "$W/result.txt" 2>/dev/null; cp "$W/result.txt" "$W/b-result.txt" 2>/dev/null; rm -f "$W/result.txt"
+          echo '=== C: fresh server after shutdown, no env ==='
+          dotnet build-server shutdown > "$W/shutdown.log" 2>&1
+          ( cd "$W/proj" && env -u DOTNETSDK_WORKLOAD_MANIFEST_ROOTS MSBUILDUSESERVER=1 dotnet build -v:minimal ) > "$W/c.log" 2>&1
+          echo "C_EXIT=$?"; cat "$W/result.txt" 2>/dev/null; cp "$W/result.txt" "$W/c-result.txt" 2>/dev/null
+          echo '=== A/B/C result files ==='
+          for x in a b c; do echo "--- $x"; cat "$W/$x-result.txt" 2>/dev/null; echo; done
+          echo '=== logs tail ==='
+          tail -6 "$W/a.log"; tail -6 "$W/b.log"; tail -6 "$W/c.log"
+          echo '=== DONE ==='
