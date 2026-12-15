@@ -108,6 +108,25 @@ jobs:
           $fx = Get-Item 'C:\h36\out-fx\dotnet.dll'
           "H36R3 BUILD single-exe-fileversion=$($sx.VersionInfo.FileVersion) fx-dll-fileversion=$($fx.VersionInfo.FileVersion)"
 
+      - name: Simulate a clean machine (no existing .NET discovery paths)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          foreach ($p in @('C:\Program Files\dotnet','C:\Program Files (x86)\dotnet')) {
+            if (Test-Path $p) {
+              $bak = $p + '.h36bak'
+              if (Test-Path $bak) { Remove-Item -Recurse -Force $bak -ErrorAction SilentlyContinue }
+              Rename-Item -Path $p -NewName ((Split-Path $p -Leaf) + '.h36bak') -Force -ErrorAction SilentlyContinue
+              "H36R3 CLEAN renamed $p -> $bak"
+            } else { "H36R3 CLEAN absent $p" }
+          }
+          $keys = @('HKLM:\SOFTWARE\dotnet\Setup\InstalledVersions\x64','HKLM:\SOFTWARE\dotnet\Setup\InstalledVersions\x86','HKLM:\SOFTWARE\dotnet\Setup\InstalledVersions\arm64','HKLM:\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x64','HKLM:\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x86','HKLM:\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\arm64')
+          foreach ($k in $keys) {
+            if (Test-Path $k) {
+              foreach ($n in @('InstallLocation','Path')) { Remove-ItemProperty -Path $k -Name $n -ErrorAction SilentlyContinue }
+              "H36R3 CLEAN registry cleared $k"
+            }
+          }
       - name: Plant marker in attacker-writable custom directory
         shell: pwsh
         run: |
