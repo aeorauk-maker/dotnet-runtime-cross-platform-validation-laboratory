@@ -1,0 +1,28 @@
+name: r6 NuGet restore-output credential custody follow-up (inert)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nuget-restore-output-custody:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout the probe branch
+        uses: actions/checkout@v4
+        with:
+          ref: h33-r6-b246-20261215T0810Z
+      - name: Install served SDKs 10.0.405 and 11.0.101
+        shell: bash
+        run: |
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version 10.0.405 --install-dir "$HOME/sdk10"
+          bash /tmp/dotnet-install.sh --version 11.0.101 --install-dir "$HOME/sdk11"
+      - name: Run inert restore-output custody probe
+        shell: bash
+        env:
+          H33_CANARY: H33-R6-NUGET-RESTORE-CANARY-NOT-A-SECRET
+        run: |
+          bash poc/h33-r6/probe.sh "$HOME/sdk10" "$HOME/sdk11"
