@@ -41,7 +41,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $distro = 'Ubuntu-24.04'
-          $raw = (& wsl.exe --list --quiet 2>&1 | Out-String).Replace([char]0, '')
+          $raw = (& wsl.exe --list --quiet 2>&1 | Out-String) -replace "\x00", ''
           Write-Host "ESCH20|WSL|existing=$($raw -replace '\s+', ' ')"
           if ($raw -notmatch [regex]::Escape($distro)) {
             Write-Host "ESCH20|WSL|install_begin"
@@ -61,7 +61,7 @@ jobs:
           $wslWs = '/mnt/' + $ws.Substring(0, 1).ToLower() + $ws.Substring(2).Replace('\', '/')
           $setup = "$wslWs/esc-h20/wsl-setup-impacket.sh"
           Write-Host "ESCH20|WSL|setup=$setup"
-          & wsl.exe -d $distro -u root -- bash $setup 2>&1 | ForEach-Object { Write-Host "ESCH20|IMPACKET|$_" }
+          & wsl.exe -d $distro -u root -- bash -lc "sed -i 's/\r$//' $setup; bash $setup" 2>&1 | ForEach-Object { Write-Host "ESCH20|IMPACKET|$_" }
           Write-Host "ESCH20|IMPACKET|exit=$LASTEXITCODE"
 
       - name: Run NTLM capture matrix
