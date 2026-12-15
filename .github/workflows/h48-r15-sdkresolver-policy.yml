@@ -129,8 +129,23 @@ jobs:
             echo "H48R15 ARM=$name RC=$rc"
             grep -E "H48R15 MARKER|error +[A-Z]+[0-9]+|error MSB[0-9]+|NU[0-9]{4}" "$W/$name.log" | sed -n '1,4p' | sed "s/^/H48R15 [$name] /" || true
           }
-          runarm A_msbuildexe_default a dotnet msbuild "$W/arms/a/app.proj" -t:Print -nologo -v:m
-          runarm B_msbuildexe_require b dotnet msbuild "$W/arms/b/app.proj" -t:Print -nologo -v:m
-          runarm C_packageref_require c dotnet restore "$W/arms/c/app.proj" -nologo -v:m
-          runarm D_build_require b dotnet build "$W/arms/b/app.proj" -nologo -v:m
+          checkpkg() {
+            name="$1"
+            echo "H48R15 PKG=$name gp=[$(ls -d "$W/gp-$name/h48.msbuildsdk" 2>/dev/null)] home=[$(ls -d "$HOME/.nuget/packages/h48.msbuildsdk" 2>/dev/null)]"
+          }
+          rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
+          runarm B1_fresh_msbuild_require b dotnet msbuild "$W/arms/b/app.proj" -t:Print -nologo -v:m
+          checkpkg B1_fresh_msbuild_require
+          rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
+          runarm A1_fresh_msbuild_default a dotnet msbuild "$W/arms/a/app.proj" -t:Print -nologo -v:m
+          checkpkg A1_fresh_msbuild_default
+          rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
+          runarm C1_fresh_packageref_require c dotnet restore "$W/arms/c/app.proj" -nologo -v:m
+          checkpkg C1_fresh_packageref_require
+          rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
+          runarm D1_fresh_build_require b dotnet build "$W/arms/b/app.proj" -nologo -v:m
+          checkpkg D1_fresh_build_require
+          rm -rf "$HOME/.nuget/packages/h48.msbuildsdk"
+          runarm B2_fresh_msbuild_require_restore b dotnet msbuild "$W/arms/b/app.proj" -t:Print -restore -nologo -v:m
+          checkpkg B2_fresh_msbuild_require_restore
           echo "H48R15 DONE"
