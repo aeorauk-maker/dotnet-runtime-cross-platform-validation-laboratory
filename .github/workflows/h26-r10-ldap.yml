@@ -1,0 +1,99 @@
+name: H26 R10 LDAP client TLS/referral property probe (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  h26-r10:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - name: Install served SDK trains 10.0.405 and 11.0.101
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/dotnet10" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$RUNNER_TEMP/dotnet11" --no-path
+      - name: LDAP LdapSessionOptions property probe (no server)
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1
+          export DOTNET_NOLOGO=1
+          cat > "$RUNNER_TEMP/Program.cs" <<'CS'
+                    using System.DirectoryServices.Protocols;
+                    using System.Net;
+                    using System.Security.Cryptography.X509Certificates;
+
+                    static void Try(string label, Func<string> f)
+                    {
+                        try { Console.WriteLine($"{label}: {f()}"); }
+                        catch (Exception e) { Console.WriteLine($"{label}: EX {e.GetType().Name}: {e.Message}"); }
+                    }
+
+                    LdapDirectoryIdentifier id = new("127.0.0.1", 389);
+                    LdapConnection a = null!, b = null!;
+                    Try("construct", () => { a = new LdapConnection(id); b = new LdapConnection(id); return "ok"; });
+                    if (a is null)
+                    {
+                        Console.WriteLine("H26_R10_DONE");
+                        return;
+                    }
+                    Try("default ReferralChasing", () => $"A={a.SessionOptions.ReferralChasing} B={b.SessionOptions.ReferralChasing}");
+                    Try("set A ReferralChasing None", () => { a.SessionOptions.ReferralChasing = ReferralChasingOptions.None; return $"A={a.SessionOptions.ReferralChasing} B={b.SessionOptions.ReferralChasing}"; });
+                    Try("set A ReferralChasing All", () => { a.SessionOptions.ReferralChasing = ReferralChasingOptions.All; return $"A={a.SessionOptions.ReferralChasing} B={b.SessionOptions.ReferralChasing}"; });
+                    Try("set A ReferralChasing Subordinate", () => { a.SessionOptions.ReferralChasing = ReferralChasingOptions.Subordinate; return a.SessionOptions.ReferralChasing.ToString(); });
+                    Try("default ReferralHopLimit", () => $"A={a.SessionOptions.ReferralHopLimit} B={b.SessionOptions.ReferralHopLimit}");
+                    Try("set A ReferralHopLimit 2", () => { a.SessionOptions.ReferralHopLimit = 2; return $"A={a.SessionOptions.ReferralHopLimit} B={b.SessionOptions.ReferralHopLimit}"; });
+                    Directory.CreateDirectory("/tmp/h26r10-ca-a");
+                    Directory.CreateDirectory("/tmp/h26r10-ca-b");
+                    Try("default TrustedCertificatesDirectory", () => $"A='{a.SessionOptions.TrustedCertificatesDirectory}' B='{b.SessionOptions.TrustedCertificatesDirectory}'");
+                    Try("set A TrustedCertificatesDirectory dirA", () => { a.SessionOptions.TrustedCertificatesDirectory = "/tmp/h26r10-ca-a"; return $"A='{a.SessionOptions.TrustedCertificatesDirectory}' B='{b.SessionOptions.TrustedCertificatesDirectory}'"; });
+                    Try("set B TrustedCertificatesDirectory dirB", () => { b.SessionOptions.TrustedCertificatesDirectory = "/tmp/h26r10-ca-b"; return $"A='{a.SessionOptions.TrustedCertificatesDirectory}' B='{b.SessionOptions.TrustedCertificatesDirectory}'"; });
+                    Try("StartNewTlsSessionContext A", () => { a.SessionOptions.StartNewTlsSessionContext(); return $"A='{a.SessionOptions.TrustedCertificatesDirectory}' B='{b.SessionOptions.TrustedCertificatesDirectory}'"; });
+                    Try("StartNewTlsSessionContext B", () => { b.SessionOptions.StartNewTlsSessionContext(); return $"A='{a.SessionOptions.TrustedCertificatesDirectory}' B='{b.SessionOptions.TrustedCertificatesDirectory}'"; });
+                    Try("set ReferralCallback", () => { a.SessionOptions.ReferralCallback = new ReferralCallback { QueryForConnection = (primary, from, dn, ident, cred, token) => null }; return "set"; });
+                    Try("set VerifyServerCertificate", () => { a.SessionOptions.VerifyServerCertificate = (conn, cert) => true; return "set"; });
+                    Try("set QueryClientCertificate", () => { a.SessionOptions.QueryClientCertificate = (conn, trustedCAs) => null; return "set"; });
+                    Try("set SecureSocketLayer", () => { a.SessionOptions.SecureSocketLayer = true; return a.SessionOptions.SecureSocketLayer.ToString(); });
+                    Try("final states", () => $"A.Referral={a.SessionOptions.ReferralChasing} B.Referral={b.SessionOptions.ReferralChasing} A.CA='{a.SessionOptions.TrustedCertificatesDirectory}' B.CA='{b.SessionOptions.TrustedCertificatesDirectory}'");
+                    Console.WriteLine("H26_R10_DONE");
+          CS
+          cat > "$RUNNER_TEMP/TestApp.csproj.template" <<'PROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>TFM_PLACEHOLDER</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="System.DirectoryServices.Protocols" Version="PKG_PLACEHOLDER" />
+            </ItemGroup>
+          </Project>
+          PROJ
+          run_train() {
+            local root="$1" ver="$2" tfm="$3" pkg="$4"
+            export DOTNET_ROOT="$root"
+            export PATH="$root:$PATH"
+            local work="$RUNNER_TEMP/app-$ver"
+            rm -rf "$work"; mkdir -p "$work"; cd "$work"
+            sed -e "s/TFM_PLACEHOLDER/$tfm/" -e "s/PKG_PLACEHOLDER/$pkg/" "$RUNNER_TEMP/TestApp.csproj.template" > TestApp.csproj
+            cp "$RUNNER_TEMP/Program.cs" Program.cs
+            echo "===== TRAIN $ver ($tfm, package $pkg) ====="
+            "$root/dotnet" --list-sdks
+            "$root/dotnet" --list-runtimes | sed 's/^/RUNTIME /'
+            echo "libldap: $(ldconfig -p 2>/dev/null | grep -m3 -E 'libldap(-2\.[0-9]+)?\.so' | tr '\n' ';')"
+            "$root/dotnet" build -c Release -v:q > build.log 2>&1; echo "build_rc=$?"
+            if [ ! -f "$work/bin/Release/$tfm/TestApp.dll" ]; then echo "BUILD_FAILED"; tail -40 build.log; return 1; fi
+            "$root/dotnet" "$work/bin/Release/$tfm/TestApp.dll" 2>&1 | sed 's/^/APP /'
+            echo "===== END TRAIN $ver ====="
+          }
+          run_train "$RUNNER_TEMP/dotnet10" 10.0.405 net10.0 10.0.16
+          run_train "$RUNNER_TEMP/dotnet11" 11.0.101 net11.0 11.0.1
+          echo "H26_R10_WORKFLOW_DONE"
