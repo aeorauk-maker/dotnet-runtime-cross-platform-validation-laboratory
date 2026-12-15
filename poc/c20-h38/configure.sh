@@ -40,7 +40,7 @@ create_ad_user() {
     return
   fi
   docker exec "$DC" samba-tool user create "$user" "$password" \
-    --given-name=C20 --surname=Probe >/dev/null
+    --given-name="$user" --surname=C20Probe >/dev/null
   echo "C20_AD_USER_CREATED user=$user"
 }
 
