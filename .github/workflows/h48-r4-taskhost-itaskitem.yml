@@ -1,0 +1,126 @@
+name: H48 R4 in-proc vs out-of-proc ITaskItem metadata probe (inert)
+run-name: H48 R4 TaskHostFactory ITaskItem round-trip ${{ github.ref_name }}
+
+# H48 round 4 (B15 in-proc vs out-of-proc), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# Question: does the SAME task see the SAME ITaskItem spec/metadata when run in-proc and through
+# TaskHostFactory (out-of-proc)? Items carry %-escaped characters; the task prints ItemSpec, escaped spec,
+# GetMetadata, escaped metadata and RecursiveDir. A difference is an in-proc/out-of-proc disagreement.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            tfm: net10.0
+          - sdk: 11.0.101
+            tfm: net11.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Pin SDK and write the inert probe task
+        shell: bash
+        run: |
+          set -eu
+          W="$RUNNER_TEMP/h48r4"
+          rm -rf "$W"; mkdir -p "$W/task" "$W/sub"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > "$W/global.json"
+          cd "$W"
+          echo "H48R4 dotnet_version=$(dotnet --version)"
+          echo "H48R4 msbuild_version=$(dotnet msbuild -version | tr '\n' ' ')"
+          printf 'x\n' > "$W/sub/x.txt"
+          cat > "$W/task/task.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <AssemblyName>task</AssemblyName>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>disable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="Microsoft.Build.Framework">
+                <HintPath>\$(MSBuildBinPath)/Microsoft.Build.Framework.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
+              <Reference Include="Microsoft.Build.Utilities.Core">
+                <HintPath>\$(MSBuildBinPath)/Microsoft.Build.Utilities.Core.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > "$W/task/MetaProbe.cs" <<'EOF'
+          using System;
+          using Microsoft.Build.Framework;
+          public class MetaProbe : Microsoft.Build.Utilities.Task
+          {
+              public ITaskItem[] Items { get; set; }
+              public override bool Execute()
+              {
+                  if (Items == null) { Items = new ITaskItem[0]; }
+                  foreach (ITaskItem it in Items)
+                  {
+                      string esc = (it is ITaskItem2 e1) ? e1.GetMetadataValueEscaped("m") : "(no ITaskItem2)";
+                      string specEsc = (it is ITaskItem2 e2) ? e2.EvaluatedIncludeEscaped : "(no ITaskItem2)";
+                      string rdEsc = (it is ITaskItem2 e3) ? e3.GetMetadataValueEscaped("RecursiveDir") : "(no ITaskItem2)";
+                      Log.LogMessage(MessageImportance.High,
+                          "H48R4 ITEM spec=[{0}] specEsc=[{1}] m=[{2}] mEsc=[{3}] rd=[{4}] rdEsc=[{5}]",
+                          it.ItemSpec, specEsc, it.GetMetadata("m"), esc, it.GetMetadata("RecursiveDir"), rdEsc);
+                  }
+                  return true;
+              }
+          }
+          EOF
+          dotnet build "$W/task/task.csproj" -c Release -nologo -v:q > "$W/task.build.log" 2>&1 || { echo "H48R4 TASK_BUILD_FAILED"; tail -20 "$W/task.build.log"; exit 1; }
+          echo "H48R4 task_built=$(ls "$W/task/bin/Release/${{ matrix.tfm }}/task.dll")"
+      - name: Write the in-proc and out-of-proc projects
+        shell: bash
+        run: |
+          set -eu
+          W="$RUNNER_TEMP/h48r4"
+          cd "$W"
+          for mode in inproc oop; do
+            if [ "$mode" = "inproc" ]; then ATTR=''; else ATTR=' TaskFactory="TaskHostFactory"'; fi
+            cat > "$W/$mode.proj" <<EOF
+          <Project DefaultTargets="Run">
+            <UsingTask TaskName="MetaProbe" AssemblyFile="$W/task/bin/Release/${{ matrix.tfm }}/task.dll"$ATTR />
+            <ItemGroup>
+              <E Include="file%2dname.txt" m="m%3bvalue%25" />
+              <G Include="sub/**/*.txt" />
+            </ItemGroup>
+            <Target Name="Run">
+              <MetaProbe Items="@(E);@(G)" />
+            </Target>
+          </Project>
+          EOF
+          done
+          echo "H48R4 projects written"
+      - name: Run both modes (same task, same items)
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r4"
+          cd "$W"
+          for mode in inproc oop; do
+            set +e
+            dotnet msbuild "$W/$mode.proj" -nologo -v:m > "$W/$mode.log" 2>&1
+            rc=$?
+            set -e
+            echo "H48R4 ARM=$mode RC=$rc"
+            grep -E "H48R4 ITEM|error " "$W/$mode.log" | head -10 | sed "s/^/H48R4 [$mode] /"
+          done
+          echo "H48R4 DONE"
