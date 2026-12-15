@@ -51,6 +51,7 @@ jobs:
           ( cd "$W/sign" && dotnet nuget sign H28.Canary.SignedLib.1.0.0.nupkg --certificate-path "$W/cert.pfx" --certificate-password h28pass --allow-untrusted-root --overwrite ) > "$W/sign.log" 2>&1; echo "sign_rc=$?"; tail -12 "$W/sign.log"
           cp "$W/feed/H28.Canary.Lib.1.0.0.nupkg" "$W/artifacts/"
           cp "$W/sign/H28.Canary.SignedLib.1.0.0.nupkg" "$W/artifacts/"
+          cp "$W/sign/H28.Canary.SignedLib.1.0.0.nupkg" "$W/feed/"
           cp "$W/sign.log" "$W/artifacts/sign.log"
           for f in "$W/artifacts"/*.nupkg; do sha256sum "$f"; done
           write_cfg() {
@@ -318,7 +319,7 @@ jobs:
           Write-Output "a_ctl_require rc=$A1 nu3004=$((Get-Content (Join-Path $W 'a_ctl.log') -Raw).Contains('NU3004'))"
           Fresh; Push-Location (Join-Path $W 'repo'); & dotnet fsi script-u.fsx *> (Join-Path $W 'a_fsi.log'); $A2=$LASTEXITCODE; Pop-Location; Summary 'a_fsi_repo_require' (Join-Path $W 'a_fsi.log') $A2
           Write-Output '---- B: F# user-level require+trusted (policy visible) ----'
-          $USERC = Join-Path $env:USERPROFILE '.nuget\NuGet\NuGet.Config'; $ubak = $null; if (Test-Path $USERC) { $ubak = Get-Content $USERC -Raw }
+          $USERC = Join-Path $env:APPDATA 'NuGet\NuGet.Config'; $ubak = $null; if (Test-Path $USERC) { $ubak = Get-Content $USERC -Raw }
           New-Item -ItemType Directory -Path (Split-Path $USERC) -Force | Out-Null
           Copy-Item (Join-Path $W 'cfg\repo-trusted.xml') $USERC -Force
           Fresh; Push-Location (Join-Path $W 'norepo'); & dotnet fsi script-u.fsx *> (Join-Path $W 'b_u.log'); $B1=$LASTEXITCODE; Pop-Location; Summary 'b_fsi_user_require_u' (Join-Path $W 'b_u.log') $B1
