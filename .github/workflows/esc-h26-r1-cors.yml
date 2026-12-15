@@ -48,24 +48,27 @@ jobs:
                        .WithMetadata(new DisableCorsAttribute(), new EnableCorsAttribute("BaseAny"));
                     app.Run();
 
-                    static string AttrUsageText()
+                    public static class EscProbe
                     {
-                        var d = typeof(DisableCorsAttribute).GetCustomAttribute<AttributeUsageAttribute>();
-                        var e = typeof(EnableCorsAttribute).GetCustomAttribute<AttributeUsageAttribute>();
-                        return $"ATTR DisableCors.Inherited={d?.Inherited} AllowMultiple={d?.AllowMultiple} EnableCors.Inherited={e?.Inherited} AllowMultiple={e?.AllowMultiple}";
-                    }
+                        public static string AttrUsageText()
+                        {
+                            var d = typeof(DisableCorsAttribute).GetCustomAttribute<AttributeUsageAttribute>();
+                            var e = typeof(EnableCorsAttribute).GetCustomAttribute<AttributeUsageAttribute>();
+                            return $"ATTR DisableCors.Inherited={d?.Inherited} AllowMultiple={d?.AllowMultiple} EnableCors.Inherited={e?.Inherited} AllowMultiple={e?.AllowMultiple}";
+                        }
 
-                    static string MetaText(HttpContext ctx)
-                    {
-                        var ep = ctx.GetEndpoint();
-                        var all = ep!.Metadata.OfType<ICorsMetadata>()
-                            .Select(m => m.GetType().Name + ":" + ((m as IEnableCorsAttribute)?.PolicyName ?? "") + ":" + (m is IDisableCorsAttribute ? "disable" : "enable"));
-                        var chosen = ep.Metadata.GetMetadata<ICorsMetadata>();
-                        var chosenText = chosen == null ? "null" : chosen.GetType().Name + ":" + ((chosen as IEnableCorsAttribute)?.PolicyName ?? "");
-                        var refl = typeof(DerivedOptOutAnyController).GetCustomAttributes(inherit: true).OfType<ICorsMetadata>()
-                            .Select(m => m.GetType().Name + ":" + ((m as IEnableCorsAttribute)?.PolicyName ?? ""));
-                        return "META_ALL=[" + string.Join("|", all) + "] CHOSEN=" + chosenText
-                            + " REFLECT_ALL=[" + string.Join("|", refl) + "]";
+                        public static string MetaText(HttpContext ctx)
+                        {
+                            var ep = ctx.GetEndpoint();
+                            var all = ep!.Metadata.OfType<ICorsMetadata>()
+                                .Select(m => m.GetType().Name + ":" + ((m as IEnableCorsAttribute)?.PolicyName ?? "") + ":" + (m is IDisableCorsAttribute ? "disable" : "enable"));
+                            var chosen = ep.Metadata.GetMetadata<ICorsMetadata>();
+                            var chosenText = chosen == null ? "null" : chosen.GetType().Name + ":" + ((chosen as IEnableCorsAttribute)?.PolicyName ?? "");
+                            var refl = typeof(DerivedOptOutAnyController).GetCustomAttributes(inherit: true).OfType<ICorsMetadata>()
+                                .Select(m => m.GetType().Name + ":" + ((m as IEnableCorsAttribute)?.PolicyName ?? ""));
+                            return "META_ALL=[" + string.Join("|", all) + "] CHOSEN=" + chosenText
+                                + " REFLECT_ALL=[" + string.Join("|", refl) + "]";
+                        }
                     }
 
                     [EnableCors("BaseAny")]
@@ -75,7 +78,7 @@ jobs:
                     public class DerivedOptOutAnyController : BaseAnyController
                     {
                         [HttpGet("/esc/any/optout")] public string OptOut() => "OPT-OUT-ANY";
-                        [HttpGet("/esc/any/meta")] public string Meta() => AttrUsageText() + " " + MetaText(HttpContext);
+                        [HttpGet("/esc/any/meta")] public string Meta() => EscProbe.AttrUsageText() + " " + EscProbe.MetaText(HttpContext);
                     }
 
                     [EnableCors("Trusted")]
