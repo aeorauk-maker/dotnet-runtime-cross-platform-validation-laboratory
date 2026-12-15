@@ -68,14 +68,14 @@ jobs:
           EOF
           (cd "$W/pkg" && zip -q -r "$W/feed/H48.MsbuildSdk.1.0.0.nupkg" .)
           mkdir -p "$W/arms"
-          for arm in a b; do
-            mkdir -p "$W/arms/$arm"
-            cat > "$W/arms/$arm/app.proj" <<'EOF'
-            <Project Sdk="H48.MsbuildSdk">
-            </Project>
-            EOF
-            cp "$W/global.json" "$W/arms/$arm/global.json"
-          done
+          mkdir -p "$W/arms/a" "$W/arms/b"
+          cat > "$W/arms/a/app.proj" <<'EOF'
+          <Project Sdk="H48.MsbuildSdk">
+          </Project>
+          EOF
+          cp "$W/arms/a/app.proj" "$W/arms/b/app.proj"
+          cp "$W/global.json" "$W/arms/a/global.json"
+          cp "$W/global.json" "$W/arms/b/global.json"
           cat > "$W/arms/a/NuGet.Config" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <configuration>
