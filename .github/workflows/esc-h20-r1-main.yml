@@ -40,6 +40,7 @@ jobs:
           Write-Host "ESCH20|PUBLISH|12_pf_fv=$((Get-Item esc-h20/out-10.0.12/PresentationFramework.dll).VersionInfo.FileVersion)"
 
       - name: Install WSL2 Ubuntu
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -48,7 +49,7 @@ jobs:
           Write-Host "ESCH20|WSL|existing=$($raw -replace '\s+', ' ')"
           if ($raw -notmatch [regex]::Escape($distro)) {
             Write-Host "ESCH20|WSL|install_begin"
-            & wsl.exe --install -d $distro --no-launch 2>&1 | ForEach-Object { Write-Host "ESCH20|WSL|$_" }
+            & wsl.exe --install -d $distro --no-launch --web-download 2>&1 | ForEach-Object { Write-Host "ESCH20|WSL|$_" }
             Write-Host "ESCH20|WSL|install_rc=$LASTEXITCODE"
           }
           $out = (& wsl.exe -d $distro -u root -- bash -lc "id; hostname -I" 2>&1 | Out-String)
@@ -75,31 +76,27 @@ jobs:
 
           $ws = $env:GITHUB_WORKSPACE
           $wslWs = '/mnt/' + $ws.Substring(0, 1).ToLower() + $ws.Substring(2).Replace('\', '/')
-          $logWin = Join-Path $PWD 'esc-h20/wsl-smb-listener.log'
           $outWin = Join-Path $PWD 'esc-h20/wsl-listener-stdout.log'
           $errWin = Join-Path $PWD 'esc-h20/wsl-listener-stderr.log'
-          $logWsl = "$wslWs/esc-h20/wsl-smb-listener.log"
           $scriptWsl = "$wslWs/esc-h20/wsl-smblisten.py"
-          Remove-Item $logWin -ErrorAction SilentlyContinue
           Remove-Item $outWin -ErrorAction SilentlyContinue
           Remove-Item $errWin -ErrorAction SilentlyContinue
           Write-Host "ESCH20|WSL|workspace=$wslWs"
           $check = (& wsl.exe -d $distro -u root -- bash -lc "ls -l $scriptWsl; /usr/bin/python3 --version" 2>&1 | Out-String)
           Write-Host "ESCH20|WSL|script_check=$($check -replace '\s+', ' ')"
 
-          $proc = Start-Process -FilePath "wsl.exe" -ArgumentList @("-d", $distro, "-u", "root", "--", "/usr/bin/python3", $scriptWsl, $logWsl) -NoNewWindow -PassThru -RedirectStandardOutput $outWin -RedirectStandardError $errWin
+          $proc = Start-Process -FilePath "wsl.exe" -ArgumentList @("-d", $distro, "-u", "root", "--", "/usr/bin/python3", $scriptWsl) -NoNewWindow -PassThru -RedirectStandardOutput $outWin -RedirectStandardError $errWin
           Write-Host "ESCH20|WSL|listener_winpid=$($proc.Id)"
           $ready = $false
           for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 500
-            if (Test-Path $logWin) {
-              $c = Get-Content $logWin -Raw -ErrorAction SilentlyContinue
+            if (Test-Path $outWin) {
+              $c = Get-Content $outWin -Raw -ErrorAction SilentlyContinue
               if ($c -match 'READY') { $ready = $true; break }
             }
           }
           Write-Host "ESCH20|WSL|listener_ready=$ready"
           if (-not $ready) {
-            Write-Host "ESCH20|WSL|listener_log=$(Get-Content $logWin -Raw -ErrorAction SilentlyContinue)"
             Write-Host "ESCH20|WSL|listener_stdout=$(Get-Content $outWin -Raw -ErrorAction SilentlyContinue)"
             Write-Host "ESCH20|WSL|listener_stderr=$(Get-Content $errWin -Raw -ErrorAction SilentlyContinue)"
           }
@@ -132,7 +129,7 @@ jobs:
 
           Start-Sleep -Seconds 2
           Write-Host "ESCH20|WLSLISTENER|BEGIN"
-          Get-Content $logWin -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+          Get-Content $outWin -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
           Write-Host "ESCH20|WLSLISTENER|END"
           & wsl.exe -d $distro -u root -- pkill -f wsl-smblisten.py 2>&1 | ForEach-Object { Write-Host "ESCH20|WSL|pkill|$_" }
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
