@@ -23,20 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: planted10
+          - arm: planted10-diag
             sdk: '10.0.405'
             url: 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.exe'
             sha512: 'ec357d38b3fdc215d7742902d40253b4927384c765abe0e3e066d42e0641b7bd7aa05f0b76bf1e8887e7fcb2d8796abea447c87d245c7b801262f4a354af8be3'
-            custom: 'true'
-          - arm: control10
-            sdk: '10.0.405'
-            url: 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.exe'
-            sha512: 'ec357d38b3fdc215d7742902d40253b4927384c765abe0e3e066d42e0641b7bd7aa05f0b76bf1e8887e7fcb2d8796abea447c87d245c7b801262f4a354af8be3'
-            custom: 'false'
-          - arm: fixed11
-            sdk: '11.0.101'
-            url: 'https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-win-x64.exe'
-            sha512: 'dae70914bccce3340ab9673307ea2088d930df9de7f8e79a0cadd53980951b1f379ec943429c71d48e20aae897f51b2bc1a74c9324df5d5e9441111e51899c14'
             custom: 'true'
     runs-on: windows-2025
     timeout-minutes: 45
@@ -152,10 +142,9 @@ jobs:
           if ($h -ne '${{ matrix.sha512 }}') { throw 'bundle hash mismatch' }
           $sig = Get-AuthenticodeSignature $exe
           "H36R3 AUTHENTICODE status=$($sig.Status) signer=$($sig.SignerCertificate.Subject)"
-          $argList = @('/install','/quiet','/norestart')
-          if ($env:CUSTOM -eq 'true') { $argList += 'DOTNETHOME_X64=C:\h36\dotnethome' }
-          "H36R3 RUNARGS=$($argList -join ' ')"
-          $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru -NoNewWindow
+          $argStr = '/install DOTNETHOME_X64="C:\h36\dotnethome" /quiet /norestart /log C:\h36\bundle.log'
+          "H36R3 RUNARGS=$argStr"
+          $p = Start-Process -FilePath $exe -ArgumentList $argStr -Wait -PassThru -NoNewWindow
           "H36R3 BUNDLE_EXIT=$($p.ExitCode)"
           Start-Sleep -Seconds 3
 
@@ -172,4 +161,8 @@ jobs:
           foreach ($f in @((Join-Path $dest 'dotnet.exe'), (Join-Path $dest "sdk\$env:SDKVER\dotnet.dll"), (Join-Path 'C:\Program Files\dotnet' "sdk\$env:SDKVER\dotnet.dll"))) {
             if (Test-Path $f) { "H36R3 FILE_PRESENT=$f version=$((Get-Item $f).VersionInfo.FileVersion) sha256=$((Get-FileHash -Algorithm SHA256 $f).Hash)" } else { "H36R3 FILE_ABSENT=$f" }
           }
+          if (Test-Path 'C:\h36\bundle.log') {
+            "H36R3 BUNDLE_LOG_PRESENT size=$((Get-Item 'C:\h36\bundle.log').Length)"
+            Select-String -Path 'C:\h36\bundle.log' -Pattern 'DOTNETHOME|InstallPath|CommandLine|Variable|Burn engine|WixBundle' -SimpleMatch:$false | Select-Object -First 60 | ForEach-Object { $_.Line }
+          } else { "H36R3 BUNDLE_LOG_ABSENT" }
           "H36R3 SDKS_AFTER:"; dotnet --list-sdks
