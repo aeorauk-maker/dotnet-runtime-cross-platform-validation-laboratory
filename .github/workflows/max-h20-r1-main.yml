@@ -57,23 +57,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $distro = 'Ubuntu-24.04'
-          $cmd = @'
-set -e
-apt-get update -qq
-apt-get install -y -qq python3-venv >/dev/null
-python3 -m venv /tmp/mxh20venv
-/tmp/mxh20venv/bin/pip install -q --no-input impacket
-SITE=$(/tmp/mxh20venv/bin/python -c "import impacket,os;print(os.path.dirname(impacket.__file__))")
-echo "SITE=$SITE"
-BEFORE=$(grep -n "respSMBCommand\['SecurityMode'\] = 1" "$SITE/smbserver.py" | head -1)
-echo "BEFORE=$BEFORE"
-sed -i "0,/respSMBCommand\['SecurityMode'\] = 1/s//respSMBCommand['SecurityMode'] = 3/" "$SITE/smbserver.py"
-AFTER=$(grep -n "respSMBCommand\['SecurityMode'\]" "$SITE/smbserver.py" | head -3)
-echo "AFTER=$AFTER"
-/tmp/mxh20venv/bin/python -c "from impacket import smbserver; print('IMPACKET_OK')"
-'@
-          $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($cmd))
-          & wsl.exe -d $distro -u root -- bash -lc "echo $b64 | base64 -d > /tmp/mxh20setup.sh; sed -i 's/\r$//' /tmp/mxh20setup.sh; bash /tmp/mxh20setup.sh" 2>&1 | ForEach-Object { Write-Host "MXH20|SETUP|$_" }
+          $ws = $env:GITHUB_WORKSPACE
+          $wslWs = '/mnt/' + $ws.Substring(0, 1).ToLower() + $ws.Substring(2).Replace('\', '/')
+          $setup = "$wslWs/esc-h20/max-r1/wsl-setup-required.sh"
+          & wsl.exe -d $distro -u root -- bash -lc "sed -i 's/\r$//' $setup; bash $setup" 2>&1 | ForEach-Object { Write-Host "MXH20|SETUP|$_" }
           Write-Host "MXH20|SETUP|exit=$LASTEXITCODE"
 
       - name: Run stock-signing and signing-disabled matrices
