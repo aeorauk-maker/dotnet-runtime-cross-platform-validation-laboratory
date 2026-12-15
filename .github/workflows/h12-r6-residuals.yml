@@ -1,0 +1,153 @@
+name: h12-r6-residuals
+run-name: "H12 R6 - TypeLoader reachability residuals: default-env, worker-node -m:2, task-object AppDomain (inert)"
+
+# Inert B123 probe. Three parts, all under /tmp on the ephemeral runner, inert payloads:
+#  D: default env (no MSBUILDUSESERVER), -m:1, task assembly at P rebuilt between builds.
+#  W: worker node (MSBUILDNOINPROCNODE=1, -m:2), same rebuilt-path task.
+#  T: task-object lifetimes in the shared server: A registers AppDomain+Build objects, a different
+#     task type B retrieves them.
+# No secrets, no repo write, no network service.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install served SDK 11.0.101
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/h12sdk"
+          "$HOME/h12sdk/dotnet" --version
+      - name: B123 residuals probe
+        run: |
+          set +e
+          set -uo pipefail
+          export DOTNET_ROOT="$HOME/h12sdk"
+          export PATH="$HOME/h12sdk:$PATH"
+          SDK="$HOME/h12sdk/sdk/11.0.101"
+          W=/tmp/h12r6
+          rm -rf "$W"
+          mkdir -p "$W/libA" "$W/libB" "$W/objA" "$W/objB" "$W/proj" "$W/task" "$W/objbin"
+          refs="<Reference Include=\"Microsoft.Build.Framework\"><HintPath>$SDK/Microsoft.Build.Framework.dll</HintPath></Reference><Reference Include=\"Microsoft.Build.Utilities.Core\"><HintPath>$SDK/Microsoft.Build.Utilities.Core.dll</HintPath></Reference>"
+          # Cache task A/B
+          for d in A B; do
+            mkdir -p "$W/lib$d"
+            cat > "$W/lib$d/H12CacheTask.csproj" <<X
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net11.0</TargetFramework><AssemblyName>H12CacheTask</AssemblyName><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+            <ItemGroup>$refs</ItemGroup>
+          </Project>
+          X
+            if [ "$d" = A ]; then VAL=A; else VAL=B; fi
+            cat > "$W/lib$d/H12CacheTask.cs" <<X
+          using Microsoft.Build.Framework;
+          using Microsoft.Build.Utilities;
+          namespace H12Cache { public class H12CacheTask : Task { public override bool Execute() { Log.LogMessage(MessageImportance.High, "H12VALUE=$VAL PID=" + System.Diagnostics.Process.GetCurrentProcess().Id); return true; } } }
+          X
+            dotnet build "$W/lib$d" -c Release -v:q >"$W/build_lib$d.log" 2>&1
+            echo "lib$d build exit=$?"
+            tail -3 "$W/build_lib$d.log"
+          done
+          TA=$(find "$W/libA/bin" -name H12CacheTask.dll | head -1)
+          TB=$(find "$W/libB/bin" -name H12CacheTask.dll | head -1)
+          P="$W/task/H12CacheTask.dll"
+          for n in A B; do
+            cat > "$W/proj/$n.proj" <<X
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <UsingTask TaskName="H12Cache.H12CacheTask" AssemblyFile="$P" />
+            <Target Name="Build"><H12Cache.H12CacheTask /></Target>
+          </Project>
+          X
+          done
+          # Object tasks A (register) and B (retrieve), different types/assemblies
+          cat > "$W/objA/H12ObjA.csproj" <<X
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net11.0</TargetFramework><AssemblyName>H12ObjA</AssemblyName><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+            <ItemGroup>$refs</ItemGroup>
+          </Project>
+          X
+          cat > "$W/objA/H12ObjA.cs" <<X
+          using Microsoft.Build.Framework;
+          using Microsoft.Build.Utilities;
+          namespace H12Obj { public class H12ObjA : Task { public override bool Execute() { var be4 = BuildEngine as IBuildEngine4; if (be4 != null) { be4.RegisterTaskObject("H12OBJ_APP", "APP_FROM_A", RegisteredTaskObjectLifetime.AppDomain, false); be4.RegisterTaskObject("H12OBJ_BUILD", "BUILD_FROM_A", RegisteredTaskObjectLifetime.Build, false); } Log.LogMessage(MessageImportance.High, "H12OBJA PID=" + System.Diagnostics.Process.GetCurrentProcess().Id); return true; } } }
+          X
+          cat > "$W/objB/H12ObjB.csproj" <<X
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net11.0</TargetFramework><AssemblyName>H12ObjB</AssemblyName><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+            <ItemGroup>$refs</ItemGroup>
+          </Project>
+          X
+          cat > "$W/objB/H12ObjB.cs" <<X
+          using Microsoft.Build.Framework;
+          using Microsoft.Build.Utilities;
+          namespace H12Obj { public class H12ObjB : Task { public override bool Execute() { var be4 = BuildEngine as IBuildEngine4; string app = be4?.GetRegisteredTaskObject("H12OBJ_APP", RegisteredTaskObjectLifetime.AppDomain) as string; string bld = be4?.GetRegisteredTaskObject("H12OBJ_BUILD", RegisteredTaskObjectLifetime.Build) as string; Log.LogMessage(MessageImportance.High, "H12OBJB APP=" + (app ?? "null") + " BUILD=" + (bld ?? "null") + " PID=" + System.Diagnostics.Process.GetCurrentProcess().Id); return true; } } }
+          X
+          for d in objA objB; do
+            dotnet build "$W/$d" -c Release -v:q >"$W/build_$d.log" 2>&1
+            echo "$d build exit=$?"
+            tail -3 "$W/build_$d.log"
+          done
+          OBJA=$(find "$W/objA/bin" -name H12ObjA.dll | head -1)
+          OBJB=$(find "$W/objB/bin" -name H12ObjB.dll | head -1)
+          cat > "$W/proj/AObj.proj" <<X
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <UsingTask TaskName="H12Obj.H12ObjA" AssemblyFile="$OBJA" />
+            <Target Name="Build"><H12Obj.H12ObjA /></Target>
+          </Project>
+          X
+          cat > "$W/proj/BObj.proj" <<X
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <UsingTask TaskName="H12Obj.H12ObjB" AssemblyFile="$OBJB" />
+            <Target Name="Build"><H12Obj.H12ObjB /></Target>
+          </Project>
+          X
+          runbuild() { # $1 salt $2 proj $3 log $4 msbuild-args $5 env-prefix
+            local salt="$1"; local proj="$2"; local log="$3"; local args="${4:-}"; local envp="${5:-}"
+            if [ -n "$envp" ]; then
+              eval "env $envp MSBUILDNODEHANDSHAKESALT=\"$salt\" dotnet msbuild \"$proj\" -t:Build $args -v:minimal -nr:true >\"$log\" 2>&1"
+            else
+              eval "MSBUILDNODEHANDSHAKESALT=\"$salt\" dotnet msbuild \"$proj\" -t:Build $args -v:minimal -nr:true >\"$log\" 2>&1"
+            fi
+            echo "build_exit=$? log=$(basename "$log")"
+            grep -E 'H12VALUE|H12OBJ|: error |MSB[0-9]+' "$log" | head -8
+          }
+          echo '=== ARM D: default env (no MSBUILDUSESERVER), -m:1, A then B same salt; P overwritten ==='
+          SD="h12def$RANDOM"
+          cp "$TA" "$P"; runbuild "$SD" "$W/proj/A.proj" "$W/d_a.log" "-m:1" ""
+          cp "$TB" "$P"; runbuild "$SD" "$W/proj/B.proj" "$W/d_b.log" "-m:1" ""
+          echo '=== ARM D0: default env, B alone fresh salt ==='
+          cp "$TB" "$P"; runbuild "h12defctl$RANDOM" "$W/proj/B.proj" "$W/d_ctl.log" "-m:1" ""
+          echo '=== ARM W: worker node (MSBUILDNOINPROCNODE=1, -m:2, MSBUILDUSESERVER=1), A then B same salt ==='
+          SW="h12wrk$RANDOM"
+          cp "$TA" "$P"; runbuild "$SW" "$W/proj/A.proj" "$W/w_a.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          cp "$TB" "$P"; runbuild "$SW" "$W/proj/B.proj" "$W/w_b.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          echo '=== ARM W0: worker node, B alone fresh salt ==='
+          cp "$TB" "$P"; runbuild "h12wrkctl$RANDOM" "$W/proj/B.proj" "$W/w_ctl.log" "-m:2" "MSBUILDUSESERVER=1 MSBUILDNOINPROCNODE=1"
+          echo '=== ARM T: task objects, shared server (-m:1, MSBUILDUSESERVER=1), ObjA then ObjB same salt ==='
+          ST="h12obj$RANDOM"
+          runbuild "$ST" "$W/proj/AObj.proj" "$W/t_a.log" "-m:1" "MSBUILDUSESERVER=1"
+          runbuild "$ST" "$W/proj/BObj.proj" "$W/t_b.log" "-m:1" "MSBUILDUSESERVER=1"
+          echo '=== ARM T0: task objects, ObjB alone fresh salt (control) ==='
+          runbuild "h12objctl$RANDOM" "$W/proj/BObj.proj" "$W/t_ctl.log" "-m:1" "MSBUILDUSESERVER=1"
+          echo '=== RESULTS ==='
+          grep -hE 'H12VALUE|H12OBJ' "$W"/d_*.log "$W"/w_*.log "$W"/t_*.log 2>/dev/null | sed "s#^#RESULT #"
+          echo '=== ASSERTIONS ==='
+          grep -q 'H12VALUE=A' "$W/d_b.log" && echo DEFAULT_AB=A || echo DEFAULT_AB=NOT_A
+          grep -q 'H12VALUE=B' "$W/d_ctl.log" && echo DEFAULT_CTL=B || echo DEFAULT_CTL=NOT_B
+          grep -q 'H12VALUE=A' "$W/w_b.log" && echo WORKER_AB=A || echo WORKER_AB=NOT_A
+          grep -q 'H12VALUE=B' "$W/w_ctl.log" && echo WORKER_CTL=B || echo WORKER_CTL=NOT_B
+          grep -q 'APP=APP_FROM_A' "$W/t_b.log" && echo OBJ_APP_PERSISTS=yes || echo OBJ_APP_PERSISTS=no
+          grep -q 'BUILD=null' "$W/t_b.log" && echo OBJ_BUILD_CLEARED=yes || echo OBJ_BUILD_CLEARED=no
+          grep -q 'APP=null' "$W/t_ctl.log" && echo OBJ_CTL_APP_NULL=yes || echo OBJ_CTL_APP_NULL=no
+          echo "=== DONE ==="
