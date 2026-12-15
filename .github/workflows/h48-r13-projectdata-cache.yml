@@ -53,17 +53,26 @@ jobs:
           printf 'public class C {}\n' > "$W/app/C.cs"
           dotnet restore "$W/app/app.csproj" -nologo -v:q > "$W/restore.log" 2>&1 || { echo "H48R13 RESTORE_FAILED"; tail -5 "$W/restore.log"; exit 1; }
           rm -rf "$HOME/.cache/dotnet-projectdata"
-          set +e
-          dotnet build "$W/app/app.csproj" -t:ProjectDataBuild -nologo -v:m > "$W/user.log" 2>&1
-          rc=$?
-          set -e
-          echo "H48R13 USER_BUILD RC=$rc"
+          D=$(dirname "$(command -v dotnet)")
+          PD="$D/sdk/${{ matrix.sdk }}/ProjectData/Microsoft.NET.ProjectData.targets"
+          echo "H48R13 PROJECTDATA_TARGETS exists=$([ -f "$PD" ] && echo yes || echo no) path=$PD"
+          if [ -f "$PD" ]; then
+            set +e
+            dotnet build "$W/app/app.csproj" -t:ProjectDataBuild -nologo -v:m > "$W/user.log" 2>&1
+            rc=$?
+            set -e
+            echo "H48R13 USER_BUILD RC=$rc"
+          else
+            echo "H48R13 USER_BUILD SKIPPED_NO_TARGETS"
+          fi
           grep -E "error |ProjectData" "$W/user.log" | sed -n '1,6p' || true
           echo "H48R13 HOME_MODE=$(stat -c '%a' "$HOME" 2>/dev/null) CACHE_MODE=$(stat -c '%a' "$HOME/.cache" 2>/dev/null)"
           echo "H48R13 USER_CACHE_FILES:"
           find "$HOME/.cache/dotnet-projectdata" -type f 2>/dev/null | head -4 | while read -r f; do
             echo "H48R13   mode=$(stat -c '%a' "$f") size=$(stat -c '%s' "$f") path=$f"
             head -c 220 "$f" | tr '\n' ' ' | sed 's/^/H48R13   head: /'; echo
+            echo "H48R13   keys: $(grep -oE '^[A-Za-z0-9_.]+=' "$f" | sort -u | head -12 | tr '\n' ' ')"
+            echo "H48R13   lines=$(wc -l < "$f") project_path_seen=$(grep -c 'h48r13' "$f" || true)"
           done
           echo "H48R13 USER_CACHE_DIRS:"
           find "$HOME/.cache/dotnet-projectdata" -type d 2>/dev/null | head -4 | while read -r d; do echo "H48R13   mode=$(stat -c '%a' "$d") path=$d"; done
@@ -76,10 +85,16 @@ jobs:
           W="$RUNNER_TEMP/h48r13"
           cd "$W"
           set +e
-          dotnet build "$W/app/app.csproj" -t:ProjectDataBuild -p:EnableProjectDataInProjectFolder=true -nologo -v:q > "$W/proj.log" 2>&1
-          rc1=$?
-          dotnet build "$W/app/app.csproj" -t:ProjectDataBuild -p:ProjectDataBuildReceiptDirectory="$W/receipts" -p:ProjectDataBuildAttemptId=h48r13attempt -nologo -v:q > "$W/receipt.log" 2>&1
-          rc2=$?
+          D=$(dirname "$(command -v dotnet)")
+          PD="$D/sdk/${{ matrix.sdk }}/ProjectData/Microsoft.NET.ProjectData.targets"
+          if [ -f "$PD" ]; then
+            dotnet build "$W/app/app.csproj" -t:ProjectDataBuild -p:EnableProjectDataInProjectFolder=true -nologo -v:q > "$W/proj.log" 2>&1
+            rc1=$?
+            dotnet build "$W/app/app.csproj" -t:ProjectDataBuild -p:ProjectDataBuildReceiptDirectory="$W/receipts" -p:ProjectDataBuildReceiptAttemptId=h48r13attempt -nologo -v:q > "$W/receipt.log" 2>&1
+            rc2=$?
+          else
+            rc1=skipped; rc2=skipped
+          fi
           set -e
           echo "H48R13 PROJECTFOLDER RC=$rc1"
           ls -la "$W/app" | sed -n '1,12p' | sed 's/^/H48R13   /'
