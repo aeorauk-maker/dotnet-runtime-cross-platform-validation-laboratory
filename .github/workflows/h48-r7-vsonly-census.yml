@@ -1,9 +1,10 @@
 name: H48 R7 MSBuild legacy/VS-only component reachability census (inert)
 run-name: H48 R7 served-SDK vs VS component census ${{ github.ref_name }}
 
-# H48 round 7 (B113), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
-# Lists presence/absence of MSBuild legacy / VS-only binaries under the served dotnet SDK root and (Windows arms)
-# checks whether MSBuild.exe / MSBuildTaskHost.exe live in the Visual Studio tree instead. Read-only.
+# H48 round 7 (B113), 2026-12-15. Inert, sanitized probe. No secrets/customer data. Read-only.
+# Revision 2: per-file checks against the PINNED SDK directory (no find|head SIGPIPE), plus a whole-root count and a
+# Windows Visual Studio tree scan. Questions: which MSBuild legacy / VS-only binaries are absent from the served SDK
+# directories, and does the served toolchain run from MSBuild.dll?
 
 on:
   workflow_dispatch:
@@ -33,7 +34,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ matrix.sdk }}
-      - name: Pin SDK and census the dotnet root
+      - name: Pin SDK and check the pinned SDK directory for legacy/VS-only files
         shell: bash
         run: |
           set -u
@@ -44,21 +45,29 @@ jobs:
           echo "H48R7 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
           echo "H48R7 msbuild_version=$(dotnet msbuild -version | tr '\n' ' ')"
           D=$(dirname "$(command -v dotnet)")
+          SD="$D/sdk/${{ matrix.sdk }}"
           echo "H48R7 dotnet_dir=$D"
-          for pat in 'MSBuildTaskHost*' 'MSBuild.exe' 'MSBuild.dll' 'MSBuild.runtimeconfig.json' 'MSBuild.VSSetup*' 'DevDivPackage*' 'Microsoft.Build.UnGAC*' 'MSBuild.Coordinator*' 'TaskAnalyzer*' 'Microsoft.Build.TaskAuthoring*' 'Microsoft.Build.BuildCheck*' 'Microsoft.Build*.dll' 'Microsoft.NET.StringTools.dll' 'MSBuild.ico' 'csi*' 'VBCSCompiler*' 'NuGet.exe' 'Microsoft.Build.NuGetSdkResolver.dll'; do
-            n=$(find "$D" -maxdepth 5 -iname "$pat" 2>/dev/null | wc -l)
-            f=$(find "$D" -maxdepth 5 -iname "$pat" 2>/dev/null | head -1)
-            echo "H48R7 KEY=$pat COUNT=$n FIRST=[$f]"
+          echo "H48R7 sdk_dir=$SD exists=$([ -d "$SD" ] && echo yes || echo no)"
+          for name in MSBuild.exe MSBuildTaskHost.exe MSBuild.dll MSBuild.runtimeconfig.json MSBuild.exe.config MSBuild.VSSetup.exe Microsoft.Build.UnGAC.exe MSBuild.Coordinator.dll Microsoft.Build.BuildCheck.dll Microsoft.Build.TaskAuthoring.Analyzer.dll Microsoft.NET.StringTools.dll Microsoft.Build.NuGetSdkResolver.dll Microsoft.Build.Framework.dll NuGet.exe csi.exe csi.dll VBCSCompiler.dll vswhere.exe MSBuildTaskHost.exe.config; do
+            if [ -f "$SD/$name" ]; then echo "H48R7 SDK_FILE=$name EXISTS=yes"; else echo "H48R7 SDK_FILE=$name EXISTS=no"; fi
           done
-      - name: "Windows: check the VS tree for the legacy/VS-only binaries"
+          echo "H48R7 SDK_EXES:"
+          ls "$SD" 2>/dev/null | grep -iE '\.exe$' | sed 's/^/H48R7   EXE=/' || true
+          echo "H48R7 ROOT_COUNTS:"
+          for pat in 'MSBuildTaskHost*' 'MSBuild.exe' 'MSBuild.VSSetup*' 'DevDivPackage*' 'Microsoft.Build.UnGAC*' 'MSBuild.Coordinator*' 'Microsoft.Build.TaskAuthoring*' 'Microsoft.Build.BuildCheck*'; do
+            n=$(find "$D" -maxdepth 6 -iname "$pat" 2>/dev/null | wc -l)
+            echo "H48R7 ROOT_KEY=$pat ROOT_COUNT=$n"
+          done
+      - name: Windows: check the Visual Studio tree for the legacy/VS-only binaries
         if: runner.os == 'Windows'
         shell: bash
         run: |
           set -u
           echo "H48R7 VS_SCAN start"
           for pat in MSBuild.exe MSBuildTaskHost.exe MSBuild.VSSetup.Bootstrap.exe vswhere.exe; do
-            found=$(find "/c/Program Files/Microsoft Visual Studio" -maxdepth 9 -iname "$pat" 2>/dev/null | head -3)
-            echo "H48R7 VS_KEY=$pat VS_FOUND=[$(echo $found | tr '\n' ';')]"
+            n=$(find "/c/Program Files/Microsoft Visual Studio" -maxdepth 10 -iname "$pat" 2>/dev/null | wc -l)
+            f=$(find "/c/Program Files/Microsoft Visual Studio" -maxdepth 10 -iname "$pat" 2>/dev/null | sed -n '1p')
+            echo "H48R7 VS_KEY=$pat VS_COUNT=$n VS_FIRST=[$f]"
           done
           echo "H48R7 VS_SCAN done"
       - name: Confirm the served toolchain runs from MSBuild.dll
@@ -67,7 +76,6 @@ jobs:
           set -u
           W="$RUNNER_TEMP/h48r7"
           cd "$W"
-          printf 'x\n' > "$W/dummy.txt"
           cat > "$W/probe.proj" <<'EOF'
           <Project DefaultTargets="Run">
             <Target Name="Run">
