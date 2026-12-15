@@ -196,6 +196,7 @@ jobs:
           EOF
             cp -r "$W/require-http/restorelib/." "$W/accept-http/restorelib/"
             "$ROOT/dotnet" nuget locals global-packages --clear > "$W/clear2.log" 2>&1; echo "clear2_rc=$?"
+            "$ROOT/dotnet" nuget locals http-cache --clear > "$W/clearhttp.log" 2>&1; echo "clearhttp_rc=$?"
             echo "---- ARM http_restore_lib_require (remote non-signing feed; expect NU3004) ----"
             ( cd "$W/require-http/restorelib" && "$ROOT/dotnet" restore -v:m > "$W/http_restore_require.log" 2>&1 ); H1=$?; echo "http_restore_lib_require_rc=$H1 NU3004=$(grep -c 'NU3004' "$W/http_restore_require.log" || true)"; grep -m2 'NU3004\|error ' "$W/http_restore_require.log" || true
             echo "---- ARM http_restore_lib_accept (control) ----"
