@@ -1,0 +1,22 @@
+name: H40 r9 NuGet contentFiles appsettings DataProtection probe (inert)
+run-name: H40 r9 NuGet contentFiles appsettings DataProtection probe (inert)
+
+# H40 round 9, 2026-12-15, lens B183. Inert demonstration: a data-only NuGet
+# contentFiles appsettings.Production.json is copied to a published ASP.NET app
+# and overrides ReadOnlyDataProtectionKeyDirectory. Owner gate remains open.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run B183 published-app probe
+        shell: bash
+        run: bash h40-r9/run.sh
