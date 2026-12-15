@@ -1,0 +1,86 @@
+name: H31 R8 B183 data-only NuGet contentFiles DataProtection probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out H31 r8 branch
+        uses: actions/checkout@v4
+        with:
+          ref: h31-r8-nuget-20261215T0715Z
+          persist-credentials: false
+      - name: Install exact served SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/h31-di.sh
+          bash /tmp/h31-di.sh --version 10.0.405 --install-dir /opt/h31r8/sdk10 >/tmp/h31-di10.log 2>&1
+          bash /tmp/h31-di.sh --version 11.0.101 --install-dir /opt/h31r8/sdk11 >/tmp/h31-di11.log 2>&1
+          echo "===== SDK10 ====="; /opt/h31r8/sdk10/dotnet --version; /opt/h31r8/sdk10/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+          echo "===== SDK11 ====="; /opt/h31r8/sdk11/dotnet --version; /opt/h31r8/sdk11/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+      - name: Build data-only package and publish consumers (inert loopback only)
+        shell: bash
+        run: |
+          set +e
+          H31=/tmp/h31r8
+          mkdir -p "$H31"
+          for spec in "10 10.0.405 10.0.16 net10.0" "11 11.0.101 11.0.1 net11.0"; do
+            set -- $spec; train=$1; sdk=$2; runtime=$3; tfm=$4; dn=/opt/h31r8/sdk$train/dotnet
+            export NUGET_PACKAGES=$H31/nuget$train
+            rm -rf "$H31/pkg$train" "$H31/consumer$train" "$H31/consumerown$train" "$H31/feed$train" "$H31/platform$train"
+            mkdir -p "$H31/pkg$train" "$H31/consumer$train" "$H31/consumerown$train" "$H31/feed$train" h31-r8/feed
+            echo "########## TRAIN $train ($runtime) ##########"
+            $dn build h31-r8/KeyGen/KeyGen.csproj -c Release -p:ProbeTfm=$tfm -v minimal > "$H31/keygen-build$train.log" 2>&1
+            echo "KEYGEN_BUILD train=$train exit=$?"
+            # Build the keygen output path explicitly (avoid relative surprises)
+            if [ ! -f "$H31/pkg$train/h31-payload.txt" ]; then
+              keygen_dll=$(find h31-r8/KeyGen/bin/Release/$tfm -name KeyGen.dll | head -1)
+              echo "KEYGEN_DLL=$keygen_dll"
+              [ -n "$keygen_dll" ] && $dn "$keygen_dll" "$H31/pkg$train/keys" "$H31/pkg$train/h31-payload.txt"
+            fi
+            python3 h31-r8/create-package.py "$H31/pkg$train" "$H31/feed$train/H31.DataOnly.1.0.0.nupkg"
+            cp "$H31/feed$train/H31.DataOnly.1.0.0.nupkg" h31-r8/feed/H31.DataOnly.1.0.0.nupkg
+            python3 - "$H31/feed$train/H31.DataOnly.1.0.0.nupkg" <<'PY'
+          import sys,zipfile
+          z=zipfile.ZipFile(sys.argv[1]); names=z.namelist()
+          print("PACKAGE_ENTRIES "+";".join(names))
+          print("PACKAGE_HAS_DLL "+str(any(n.lower().endswith('.dll') for n in names)).lower())
+          PY
+            $dn restore h31-r8/H31.Consumer/H31.Consumer.csproj -p:ProbeTfm=$tfm --source "$PWD/h31-r8/feed" --force > "$H31/restore$train.log" 2>&1
+            echo "RESTORE train=$train exit=$?"
+            $dn publish h31-r8/H31.Consumer/H31.Consumer.csproj -c Release -p:ProbeTfm=$tfm --no-restore -o "$H31/consumer$train" -v minimal > "$H31/publish$train.log" 2>&1
+            echo "PUBLISH train=$train exit=$?"
+            echo "FILES train=$train"; ls "$H31/consumer$train" | tr '\n' ' '; echo
+            if [ -f "$H31/consumer$train/appsettings.Production.json" ]; then echo "PUBLISHED_PRODUCTION train=$train $(tr '\n' ' ' < "$H31/consumer$train/appsettings.Production.json")"; else echo "PUBLISHED_PRODUCTION train=$train MISSING"; fi
+            if [ -d "$H31/consumer$train/keys" ]; then echo "PUBLISHED_KEYS train=$train count=$(find "$H31/consumer$train/keys" -type f | wc -l)"; else echo "PUBLISHED_KEYS train=$train MISSING"; fi
+            echo "PUBLISHED_PAYLOAD train=$train exists=$([ -f "$H31/consumer$train/h31-payload.txt" ] && echo yes || echo no)"
+            echo "--- RUN consumer $train ---"
+            ( cd "$H31/consumer$train" && $dn H31.Consumer.dll ) > "$H31/run$train.out" 2>&1
+            grep -aE "H31_RESULT|H31_UNPROTECT|Enabling read-only" "$H31/run$train.out" | sed "s/^/RESULT B183 train=$train /"
+            echo "--- RUN consumer $train with platform-like DOTNET_ReadOnlyDataProtectionKeyDirectory ---"
+            ( cd "$H31/consumer$train" && DOTNET_ReadOnlyDataProtectionKeyDirectory="$H31/platform$train" $dn H31.Consumer.dll ) > "$H31/run-platform$train.out" 2>&1
+            grep -aE "H31_RESULT|H31_UNPROTECT|Enabling read-only" "$H31/run-platform$train.out" | sed "s/^/RESULT B183_PLATFORM train=$train /"
+            echo "--- OWN Production conflict $train ---"
+            $dn restore h31-r8/H31.ConsumerOwn/H31.ConsumerOwn.csproj -p:ProbeTfm=$tfm --source "$PWD/h31-r8/feed" --force > "$H31/restore-own$train.log" 2>&1
+            $dn publish h31-r8/H31.ConsumerOwn/H31.ConsumerOwn.csproj -c Release -p:ProbeTfm=$tfm --no-restore -o "$H31/consumerown$train" -v minimal > "$H31/publish-own$train.log" 2>&1
+            own_exit=$?
+            echo "RESULT B183_OWN train=$train publish_exit=$own_exit"
+            grep -m1 -a "NETSDK1152\|appsettings.Production.json" "$H31/publish-own$train.log" | sed "s/^/RESULT B183_OWN train=$train /"
+            dp=/opt/h31r8/sdk$train/shared/Microsoft.AspNetCore.App/$runtime/Microsoft.AspNetCore.DataProtection.dll
+            echo "SERVED_BITS train=$train runtime=$runtime dp=$dp sha256=$(sha256sum "$dp" | awk '{print $1}')"
+          done
+          echo "RESULT: B183-HARNESS-COMPLETE"
+      - name: Write summary
+        if: always()
+        shell: bash
+        run: |
+          echo '### H31 R8 B183 data-only NuGet contentFiles / DataProtection probe' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Inert loopback only; both served trains; owner gate on package trust; no real secrets.' >> "$GITHUB_STEP_SUMMARY"
