@@ -1,0 +1,51 @@
+name: H49 r8 Regex NonBacktracking differential (inert)
+run-name: H49 r8 inert Regex NonBacktracking validation differential
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  census:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            tfm: net10.0
+          - sdk: 11.0.101
+            tfm: net11.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      WORK: ${{ github.workspace }}/h49r8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: build and run Regex differential
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$WORK"
+          cd "$WORK"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > global.json
+          echo "H49R8 sdk=${{ matrix.sdk }}"
+          dotnet --version
+          mkdir -p app
+          cd app
+          sed "s/__TFM__/${{ matrix.tfm }}/" "$GITHUB_WORKSPACE/h49r8/h49-r8.csproj" > App.csproj
+          cp "$GITHUB_WORKSPACE/h49r8/Program.cs" Program.cs
+          if ! dotnet run -c Release; then
+            echo "H49R8 RUN_FAILED"
+          fi
+      - name: write summary
+        if: always()
+        shell: bash
+        run: |
+          echo "H49 r8 Regex NonBacktracking differential completed" >> "$GITHUB_STEP_SUMMARY"
