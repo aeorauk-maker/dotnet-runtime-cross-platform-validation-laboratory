@@ -1,0 +1,87 @@
+name: H48 R22 CustomAttributeData vs attribute instantiation semantics (inert)
+run-name: "H48 R22 CustomAttributeData metadata-only vs GetCustomAttribute/JsonConverter instantiation ${{ github.ref_name }}"
+
+# H48 round 22 (B133), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# Demonstrates on the served runtimes: GetCustomAttributesData() does not run an attribute constructor;
+# JsonConverterAttribute causes the converter type argument to be instantiated when serialization runs.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+            tfm: net10.0
+          - sdk: 11.0.101
+            tfm: net11.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Build and run the attribute semantics probe
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r22"
+          rm -rf "$W"; mkdir -p "$W/p"
+          cd "$W"
+          echo "H48R22 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
+          cat > "$W/p/p.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>disable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > "$W/p/Program.cs" <<'EOF'
+          using System;
+          using System.Reflection;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+          class MetaOnlyAttribute : Attribute { public MetaOnlyAttribute() { Console.WriteLine("H48R22 META_CTOR_RAN"); } }
+          class MyConverter : JsonConverter<Poco>
+          {
+              public MyConverter() { Console.WriteLine("H48R22 CONVERTER_CTOR_RAN"); }
+              public override Poco Read(ref Utf8JsonReader reader, Type t, JsonSerializerOptions o) => new Poco();
+              public override void Write(Utf8JsonWriter w, Poco v, JsonSerializerOptions o) { Console.WriteLine("H48R22 CONVERTER_WRITE_RAN"); w.WriteStartObject(); w.WriteEndObject(); }
+          }
+          [MetaOnly]
+          [JsonConverter(typeof(MyConverter))]
+          class Poco { }
+          class P
+          {
+              static void Main()
+              {
+                  Console.WriteLine("H48R22 STEP GetCustomAttributesData");
+                  foreach (CustomAttributeData cad in typeof(Poco).GetCustomAttributesData())
+                  {
+                      Console.WriteLine("H48R22 CAD " + cad.AttributeType.Name);
+                  }
+                  Console.WriteLine("H48R22 STEP GetCustomAttribute");
+                  var attr = typeof(Poco).GetCustomAttribute<MetaOnlyAttribute>();
+                  Console.WriteLine("H48R22 ATTR " + (attr != null));
+                  Console.WriteLine("H48R22 STEP Serialize");
+                  Console.WriteLine("H48R22 JSON " + JsonSerializer.Serialize(new Poco()));
+                  Console.WriteLine("H48R22 DONE");
+              }
+          }
+          EOF
+          dotnet build "$W/p/p.csproj" -nologo -v:q > "$W/build.log" 2>&1 || { echo "H48R22 BUILD_FAILED"; tail -20 "$W/build.log"; exit 1; }
+          set +e
+          dotnet "$W/p/bin/Debug/${{ matrix.tfm }}/p.dll" > "$W/run.log" 2>&1
+          rc=$?
+          set -e
+          echo "H48R22 RC=$rc"
+          grep -E "H48R22 " "$W/run.log" | sed 's/^/H48R22 /' | head -20
