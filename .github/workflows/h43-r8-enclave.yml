@@ -1,0 +1,46 @@
+name: H43 R8 live secure-enclave two-provider probe (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out live enclave branch
+        uses: actions/checkout@v4
+        with:
+          ref: h43-r8-enclave-20261215T0745Z
+          persist-credentials: false
+      - name: Install .NET 10.0.405
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Start LocalDB
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          Write-Host "whoami=$(whoami)"
+          & sqllocaldb info 2>&1
+          & sqllocaldb start MSSQLLocalDB 2>&1
+          Get-Service *sql* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "sqlsvc=$($_.Name) status=$($_.Status)" }
+      - name: Enable secure enclave type
+        shell: pwsh
+        run: |
+          Set-Location h43-r8/H43LiveEnclave
+          dotnet run -c Release -- enable 2>&1
+      - name: Restart LocalDB
+        shell: pwsh
+        run: |
+          & sqllocaldb stop MSSQLLocalDB 2>&1
+          Start-Sleep -Seconds 2
+          & sqllocaldb start MSSQLLocalDB 2>&1
+      - name: Live secure-enclave two-provider test
+        shell: pwsh
+        run: |
+          Set-Location h43-r8/H43LiveEnclave
+          dotnet run -c Release -- test 2>&1
