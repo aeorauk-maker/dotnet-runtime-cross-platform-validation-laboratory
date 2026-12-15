@@ -1,0 +1,57 @@
+name: H48 R18 served Web SDK publish task temp-pattern sibling census (inert)
+run-name: "H48 R18 shipped Microsoft.NET.Sdk.Publish temp patterns on 10.0.405 vs 11.0.101 ${{ github.ref_name }}"
+
+# H48 round 18 (fresh area after B72), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# Scans the shipped Microsoft.NET.Sdk.Publish task assemblies on both served SDKs for temp/artifact patterns:
+# GetTempFileName, GetRandomFileName, Publish{0}.zip, Publish.zip, CreateTempSubdirectory, KUDUDEPLOY.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+          - sdk: 11.0.101
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Scan the shipped publish task assemblies for temp-path patterns
+        shell: bash
+        run: |
+          set -u
+          D=$(dirname "$(command -v dotnet)")
+          echo "H48R18 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
+          python3 - "$D/sdk/${{ matrix.sdk }}" <<'PY'
+          import os, sys
+          root = sys.argv[1]
+          needles = ["GetTempFileName", "GetRandomFileName", "Publish{0}.zip", "Publish.zip",
+                     "CreateTempSubdirectory", "KUDUDEPLOY", "AppSettingsTransform", "PublishIntermediateOutputPath"]
+          hits = {n: [] for n in needles}
+          scanned = []
+          for dp, dn, fn in os.walk(os.path.join(root, "Sdks")):
+              for f in fn:
+                  if f.endswith(".dll") and "Publish" in f:
+                      p = os.path.join(dp, f)
+                      try:
+                          data = open(p, "rb").read()
+                      except Exception:
+                          continue
+                      scanned.append(os.path.relpath(p, root))
+                      for n in needles:
+                          if n.encode("utf-8") in data or n.encode("utf-16-le") in data:
+                              hits[n].append(os.path.relpath(p, root))
+          print(f"H48R18 DLLS={len(scanned)}")
+          for n in needles:
+              print(f"H48R18 STRING {n}: {len(hits[n])} files {hits[n][:3]}")
+          PY
+          echo "H48R18 DONE"
