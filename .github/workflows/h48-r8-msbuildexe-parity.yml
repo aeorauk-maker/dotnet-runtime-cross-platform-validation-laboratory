@@ -1,0 +1,89 @@
+name: H48 R8 Windows SDK MSBuild.exe vs dotnet msbuild parity probe (inert)
+run-name: H48 R8 MSBuild.exe vs dotnet msbuild property/env parity ${{ github.ref_name }}
+
+# H48 round 8 (B145), 2026-12-15. Inert, sanitized probe. No secrets/customer data.
+# Runs the SAME project with the SDK's Windows MSBuild.exe apphost and with `dotnet msbuild` on both served SDKs
+# and prints the properties formed from the environment the two launch paths provide (DOTNET_HOST_PATH,
+# MSBuildExtensionsPath, MSBuildSDKsPath, MSBUILDUSESERVER, MSBUILDENABLEMULTITHREADED). Also checks Directory.Build.rsp.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 10.0.405
+          - sdk: 11.0.101
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Pin SDK and write the inert probe
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r8"
+          rm -rf "$W"; mkdir -p "$W"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "${{ matrix.sdk }}" > "$W/global.json"
+          cd "$W"
+          echo "H48R8 RUNNER_OS=$RUNNER_OS dotnet_version=$(dotnet --version)"
+          echo "H48R8 dotnet_msbuild_version=$(dotnet msbuild -version | tr '\n' ' ')"
+          D=$(dirname "$(command -v dotnet)")
+          echo "H48R8 dotnet_dir=$D"
+          echo "H48R8 sdk_msbuild_exe_exists=$([ -f "$D/sdk/${{ matrix.sdk }}/MSBuild.exe" ] && echo yes || echo no)"
+          printf -- '-p:H48Rsp=from_directory_build_rsp\n' > "$W/Directory.Build.rsp"
+          cat > "$W/probe.proj" <<'EOF'
+          <Project DefaultTargets="Run">
+            <Target Name="Run">
+              <Message Importance="high" Text="H48R8 P_ENV DOTNET_HOST_PATH=[$(DOTNET_HOST_PATH)]" />
+              <Message Importance="high" Text="H48R8 P_ENV MSBuildExtensionsPath=[$(MSBuildExtensionsPath)]" />
+              <Message Importance="high" Text="H48R8 P_ENV MSBuildSDKsPath=[$(MSBuildSDKsPath)]" />
+              <Message Importance="high" Text="H48R8 P_ENV MSBUILDUSESERVER=[$(MSBUILDUSESERVER)]" />
+              <Message Importance="high" Text="H48R8 P_ENV MSBUILDENABLEMULTITHREADED=[$(MSBUILDENABLEMULTITHREADED)]" />
+              <Message Importance="high" Text="H48R8 P_ENV MSBuildVersion=[$(MSBuildVersion)]" />
+              <Message Importance="high" Text="H48R8 P_ENV MSBuildRuntimeType=[$(MSBuildRuntimeType)]" />
+              <Message Importance="high" Text="H48R8 P_ENV MSBuildBinPath=[$(MSBuildBinPath)]" />
+              <Message Importance="high" Text="H48R8 P_ENV H48Rsp=[$(H48Rsp)]" />
+            </Target>
+          </Project>
+          EOF
+          echo "H48R8 probe written"
+      - name: Run with the SDK MSBuild.exe apphost
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r8"
+          D=$(dirname "$(command -v dotnet)")
+          EXE="$D/sdk/${{ matrix.sdk }}/MSBuild.exe"
+          cd "$W"
+          set +e
+          "$EXE" "$W/probe.proj" -nologo -v:m > "$W/msbuildexe.log" 2>&1
+          rc=$?
+          set -e
+          echo "H48R8 HOST=msbuildexe RC=$rc"
+          grep -E "H48R8 P_ENV|error " "$W/msbuildexe.log" | sed 's/^/H48R8 [msbuildexe] /' | sed -n '1,12p' || true
+      - name: Run with dotnet msbuild
+        shell: bash
+        run: |
+          set -u
+          W="$RUNNER_TEMP/h48r8"
+          cd "$W"
+          set +e
+          dotnet msbuild "$W/probe.proj" -nologo -v:m > "$W/dotnetmsbuild.log" 2>&1
+          rc=$?
+          set -e
+          echo "H48R8 HOST=dotnetmsbuild RC=$rc"
+          grep -E "H48R8 P_ENV|error " "$W/dotnetmsbuild.log" | sed 's/^/H48R8 [dotnetmsbuild] /' | sed -n '1,12p' || true
+          echo "H48R8 DONE"
