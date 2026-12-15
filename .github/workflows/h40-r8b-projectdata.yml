@@ -1,0 +1,184 @@
+name: H40 r8 ProjectData user-cache permissions and receipt custody (inert)
+run-name: H40 r8 ProjectData user-cache permissions and receipt custody (inert)
+
+# H40 round 8, 2026-12-15, lens B198. Inert probe of the served .NET SDK 11.0.101
+# ProjectData user-folder cache mode and ProjectDataBuild receipt-directory custody.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install served SDK 11.0.101 and build ProjectData cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "H40R8-UMASK=$(umask)"
+          unset XDG_CACHE_HOME || true
+          export DOTNET_CLI_HOME="$HOME/h40r8/home"
+          export NUGET_PACKAGES="$HOME/h40r8/nuget"
+          mkdir -p "$DOTNET_CLI_HOME" "$NUGET_PACKAGES"
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version 11.0.101 --install-dir "$HOME/h40r8/sdk11" --no-path
+          export PATH="$HOME/h40r8/sdk11:$PATH"
+          echo "H40R8-SDK-VERSION=$(dotnet --version)"
+          dotnet new classlib -n PdCache -o "$HOME/h40r8/pd" --framework net11.0 --no-restore
+          dotnet restore "$HOME/h40r8/pd/PdCache.csproj" --property:NuGetAudit=false
+          dotnet build "$HOME/h40r8/pd/PdCache.csproj" --no-restore --property:EnableProjectDataOnBuild=true --property:EnableProjectDataInProjectFolder=false --property:NuGetAudit=false
+          echo "H40R8-CACHE-ROOT=$HOME/.cache/dotnet-projectdata"
+          find "$HOME/.cache/dotnet-projectdata" -maxdepth 3 -printf 'H40R8-TREE mode=%m owner=%u:%g type=%y path=%p\n' | head -20
+          cf=$(find "$HOME/.cache/dotnet-projectdata" -type f | head -1)
+          echo "H40R8-CACHE-FILE=$cf"
+          if [ -n "$cf" ]; then
+            stat -c 'H40R8-STAT mode=%a owner=%U:%G size=%s path=%n' "$HOME" "$HOME/.cache" "$HOME/.cache/dotnet-projectdata" "$cf"
+            echo "H40R8-SECTIONS"
+            grep -n '^\[' "$cf" | head -20 || true
+            echo "H40R8-CACHE-HEAD"
+            sed -n '1,45p' "$cf"
+          else
+            echo "H40R8-CACHE=ABSENT"
+            tail -20 "$HOME/h40r8/pd/obj/project.assets.json" 2>/dev/null || true
+          fi
+      - name: Lower-trust local user read test
+        shell: bash
+        run: |
+          set +e
+          sudo useradd -m -s /bin/bash h40low 2>/dev/null || true
+          id h40low
+          echo "H40R8-HOME-STAT"
+          stat -c 'H40R8-PATH mode=%a owner=%U:%G path=%n' "$HOME" "$HOME/.cache" "$HOME/.cache/dotnet-projectdata" 2>/dev/null
+          cf=$(find "$HOME/.cache/dotnet-projectdata" -type f 2>/dev/null | head -1)
+          echo "H40R8-LOW-READ-TARGET=$cf"
+          sudo -u h40low test -r "$cf" >/dev/null 2>&1
+          echo "H40R8-LOW-TEST-R=$?"
+          sudo -u h40low head -n 5 "$cf" > /tmp/h40r8-lowread.out 2> /tmp/h40r8-lowread.err
+          echo "H40R8-LOW-READ-EXIT=$?"
+          echo "H40R8-LOW-READ-ERR=$(cat /tmp/h40r8-lowread.err)"
+          echo "H40R8-LOW-READ-BYTES=$(wc -c < /tmp/h40r8-lowread.out 2>/dev/null || echo 0)"
+      - name: Permissive-umask cache write test
+        shell: bash
+        run: |
+          set +e
+          export DOTNET_CLI_HOME="$HOME/h40r8/home"
+          export NUGET_PACKAGES="$HOME/h40r8/nuget"
+          export XDG_CACHE_HOME="$HOME/h40r8/cache-umask000"
+          export PATH="$HOME/h40r8/sdk11:$PATH"
+          rm -rf "$XDG_CACHE_HOME" "$HOME/h40r8/pd2"
+          mkdir -p "$XDG_CACHE_HOME"
+          dotnet new classlib -n PdCache2 -o "$HOME/h40r8/pd2" --framework net11.0 --no-restore >/dev/null
+          dotnet restore "$HOME/h40r8/pd2/PdCache2.csproj" --property:NuGetAudit=false >/dev/null
+          export DOTNET_CLI_USE_MSBUILD_SERVER=0
+          export DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+          export MSBUILDDISABLESERVER=1
+          (umask 000; dotnet build "$HOME/h40r8/pd2/PdCache2.csproj" --no-restore -nr:false --property:UseSharedCompilation=false --property:EnableProjectDataOnBuild=true --property:EnableProjectDataInProjectFolder=false --property:NuGetAudit=false >/tmp/h40r8-umask-build.log 2>&1)
+          echo "H40R8-UMASK-BUILD-EXIT=$?"
+          find "$XDG_CACHE_HOME" -maxdepth 4 -printf 'H40R8-UMASK-TREE mode=%m owner=%u:%g type=%y path=%p\n' | head -30
+          cf2=$(find "$XDG_CACHE_HOME/dotnet-projectdata" -type f 2>/dev/null | head -1)
+          if [ -z "$cf2" ]; then cf2=$(find "$XDG_CACHE_HOME" -type f | head -1); fi
+          echo "H40R8-UMASK-CACHE-FILE=$cf2"
+          if [ -n "$cf2" ]; then
+            stat -c 'H40R8-UMASK-STAT mode=%a owner=%U:%G size=%s path=%n' "$cf2"
+            sudo -u h40low sh -c "printf 'H40R8-LOW-WRITE\n' >> '$cf2'" >/dev/null 2>/tmp/h40r8-write.err
+            echo "H40R8-LOW-WRITE-EXIT=$?"
+            echo "H40R8-LOW-WRITE-ERR=$(cat /tmp/h40r8-write.err)"
+          else
+            echo "H40R8-UMASK-CACHE=ABSENT"
+          fi
+      - name: External receipt directory and project-selected receipt path
+        shell: bash
+        run: |
+          set +e
+          export DOTNET_CLI_HOME="$HOME/h40r8/home"
+          export NUGET_PACKAGES="$HOME/h40r8/nuget"
+          export PATH="$HOME/h40r8/sdk11:$PATH"
+          rm -rf /tmp/h40r8-receipts /tmp/h40r8-evil /tmp/h40r8-host
+          mkdir -p /tmp/h40r8-receipts
+          chmod 755 /tmp/h40r8-receipts
+          dotnet msbuild "$HOME/h40r8/pd/PdCache.csproj" /nologo /t:ProjectDataBuild /p:EnableProjectDataOnBuild=true /p:ProjectDataBuildReceiptDirectory=/tmp/h40r8-receipts /p:ProjectDataBuildReceiptAttemptId=h40r8 /p:NuGetAudit=false >/tmp/h40r8-receipt.log 2>&1
+          echo "H40R8-RECEIPT-BUILD-EXIT=$?"
+          find /tmp/h40r8-receipts -maxdepth 1 -type f -printf 'H40R8-RECEIPT-FILE mode=%m owner=%u:%g path=%p\n' | head -10
+          for f in /tmp/h40r8-receipts/*; do
+            [ -f "$f" ] || continue
+            echo "H40R8-RECEIPT-CONTENT file=$f"
+            sed -n '1,8p' "$f"
+            sudo -u h40low head -n 3 "$f" >/tmp/h40r8-receipt-low.out 2>/tmp/h40r8-receipt-low.err
+            echo "H40R8-RECEIPT-LOW-READ-EXIT=$?"
+            sed -n '1,3p' /tmp/h40r8-receipt-low.out
+          done
+          # A project that sets the receipt properties itself; host-less ProjectDataBuild.
+          rm -rf "$HOME/h40r8/pdevil"
+          dotnet new classlib -n PdEvil -o "$HOME/h40r8/pdevil" --framework net11.0 --no-restore >/dev/null
+          cat > "$HOME/h40r8/pdevil/Directory.Build.props" <<'EOF'
+          <Project>
+            <PropertyGroup>
+              <ProjectDataBuildReceiptDirectory>/tmp/h40r8-evil</ProjectDataBuildReceiptDirectory>
+              <ProjectDataBuildReceiptAttemptId>h40r8evil</ProjectDataBuildReceiptAttemptId>
+            </PropertyGroup>
+          </Project>
+          EOF
+          dotnet restore "$HOME/h40r8/pdevil/PdEvil.csproj" --property:NuGetAudit=false >/dev/null
+          dotnet msbuild "$HOME/h40r8/pdevil/PdEvil.csproj" /nologo /t:ProjectDataBuild /p:EnableProjectDataOnBuild=true /p:NuGetAudit=false >/tmp/h40r8-evil.log 2>&1
+          echo "H40R8-PROJECT-RECEIPT-EXIT=$?"
+          find /tmp/h40r8-evil -maxdepth 1 -type f -printf 'H40R8-PROJECT-RECEIPT-FILE path=%p\n' 2>/dev/null | head -10
+          dotnet msbuild "$HOME/h40r8/pdevil/PdEvil.csproj" /nologo /t:ProjectDataBuild /p:EnableProjectDataOnBuild=true /p:ProjectDataBuildReceiptDirectory=/tmp/h40r8-host /p:ProjectDataBuildReceiptAttemptId=h40r8host /p:NuGetAudit=false >/tmp/h40r8-host.log 2>&1
+          echo "H40R8-GLOBAL-RECEIPT-EXIT=$?"
+          find /tmp/h40r8-host -maxdepth 1 -type f -printf 'H40R8-GLOBAL-RECEIPT-FILE path=%p\n' 2>/dev/null | head -10 || true
+          echo "H40R8-RECEIPT-LOG-TAIL"; tail -20 /tmp/h40r8-receipt.log 2>/dev/null || true
+          echo "H40R8-EVIL-LOG-TAIL"; tail -10 /tmp/h40r8-evil.log 2>/dev/null || true
+          echo "H40R8-HOST-LOG-TAIL"; tail -10 /tmp/h40r8-host.log 2>/dev/null || true
+          echo "H40R8-RECEIPT-END"
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Build and inspect Windows ProjectData cache ACL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'C:\h40r8'
+          New-Item -ItemType Directory -Force -Path $root, "$root\home", "$root\nuget", "$root\temp" | Out-Null
+          $env:DOTNET_CLI_HOME = "$root\home"; $env:NUGET_PACKAGES = "$root\nuget"; $env:TEMP = "$root\temp"; $env:TMP = "$root\temp"
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile "$root\dotnet-install.ps1" -UseBasicParsing
+          & "$root\dotnet-install.ps1" -Version 11.0.101 -InstallDir "$root\sdk11" -NoPath
+          "H40R8-WIN-SDK-VERSION=$(& "$root\sdk11\dotnet.exe" --version 2>&1)"
+          & "$root\sdk11\dotnet.exe" new classlib -n PdWin -o "$root\pdwin" --framework net11.0 --no-restore 2>&1 | ForEach-Object { "H40R8-WIN-NEW=$_" }
+          & "$root\sdk11\dotnet.exe" restore "$root\pdwin\PdWin.csproj" --property:NuGetAudit=false 2>&1 | ForEach-Object { "H40R8-WIN-RESTORE=$_" }
+          & "$root\sdk11\dotnet.exe" build "$root\pdwin\PdWin.csproj" --no-restore --property:EnableProjectDataOnBuild=true --property:EnableProjectDataInProjectFolder=false --property:NuGetAudit=false 2>&1 | ForEach-Object { "H40R8-WIN-BUILD=$_" }
+          $cacheRoot = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet-projectdata'
+          "H40R8-WIN-CACHE-ROOT=$cacheRoot"
+          $files = Get-ChildItem $cacheRoot -Recurse -File -ErrorAction SilentlyContinue
+          foreach ($f in $files) {
+            $acl = Get-Acl $f.FullName
+            "H40R8-WIN-FILE=$($f.FullName) size=$($f.Length) owner=$($acl.Owner) access=$((($acl.Access | ForEach-Object { $_.IdentityReference.ToString() + ':' + $_.FileSystemRights.ToString() + ':' + $_.AccessControlType }) -join ' | '))"
+          }
+          $cf = $files | Select-Object -First 1
+          "H40R8-WIN-CACHE-FILE=$($cf.FullName)"
+          foreach ($q in @('C:\Users\runneradmin','C:\Users\runneradmin\AppData','C:\Users\runneradmin\AppData\Local','C:\Users\runneradmin\AppData\Local\Microsoft','C:\Users\runneradmin\AppData\Local\Microsoft\dotnet-projectdata', $cf.FullName)) {
+            $qa = Get-Acl $q -ErrorAction SilentlyContinue
+            if ($qa) { "H40R8-WIN-ACL $q owner=$($qa.Owner) access=$((($qa.Access | ForEach-Object { $_.IdentityReference.ToString() + ':' + $_.FileSystemRights.ToString() + ':' + $_.AccessControlType }) -join ' | '))" }
+          }
+          $pwPlain = 'H40r8!Passw0rd#2026'
+          if (Get-LocalUser -Name h40low -ErrorAction SilentlyContinue) { Remove-LocalUser -Name h40low }
+          New-LocalUser -Name h40low -Password (ConvertTo-SecureString $pwPlain -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword | Out-Null
+          icacls $root /grant "h40low:(OI)(CI)F" /T /Q | Out-Null
+          $readCmd = @(
+            '@echo off',
+            "type `"$($cf.FullName)`" > $root\lowread.txt 2> $root\lowread.err",
+            'echo exit=%ERRORLEVEL%> C:\h40r8\lowexit.txt'
+          ) -join "`r`n"
+          Set-Content -Path "$root\read-cache.cmd" -Encoding ASCII -Value $readCmd
+          $cred = New-Object System.Management.Automation.PSCredential('h40low', (ConvertTo-SecureString $pwPlain -AsPlainText -Force))
+          $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c C:\h40r8\read-cache.cmd' -Credential $cred -WorkingDirectory $root -WindowStyle Hidden -PassThru
+          $p.WaitForExit(30000) | Out-Null
+          "H40R8-WIN-LOW-EXIT=$($p.ExitCode)"
+          "H40R8-WIN-LOW-RESULT=[$(Get-Content "$root\lowexit.txt" -Raw -ErrorAction SilentlyContinue)]"
+          "H40R8-WIN-LOW-ERR=[$(Get-Content "$root\lowread.err" -Raw -ErrorAction SilentlyContinue)]"
+          "H40R8-WIN-LOW-OUT-BYTES=$((Get-Item "$root\lowread.txt" -ErrorAction SilentlyContinue).Length)"
+          Remove-LocalUser -Name h40low -ErrorAction SilentlyContinue
+          'H40R8-WIN-END'
