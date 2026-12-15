@@ -1,0 +1,36 @@
+name: H43 R8 live SQL secure-enclave/BAG capability (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+        with:
+          ref: h43-r8-sqlcap-20261215T0725Z
+          persist-credentials: false
+      - name: Install .NET 10.0.405
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: LocalDB and Windows security inventory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          Write-Host "whoami=$(whoami)"
+          $l = Get-Command sqllocaldb -ErrorAction SilentlyContinue
+          if ($l) { Write-Host "sqllocaldb=$($l.Source)"; & sqllocaldb info 2>&1; & sqllocaldb start MSSQLLocalDB 2>&1 } else { Write-Host "sqllocaldb=NOT FOUND" }
+          Get-Service *sql* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "sqlsvc=$($_.Name) status=$($_.Status)" }
+          Get-Service ClusSvc -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "clussvc=$($_.Name) status=$($_.Status)" } 
+          Get-Service *hadr* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "hadrsvc=$($_.Name) status=$($_.Status)" }
+          try { Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard | Select-Object VirtualizationBasedSecurityStatus,SecurityServicesRunning,SecurityServicesConfigured | Format-List | Out-String | Write-Host } catch { Write-Host "deviceguard=unavailable $($_.Exception.Message)" }
+          try { Get-ComputerInfo | Select-Object HyperVisorPresent,OsName,OsVersion,WindowsProductName | Format-List | Out-String | Write-Host } catch { Write-Host "computerinfo=unavailable" }
+      - name: Run SQL capability probe
+        shell: pwsh
+        run: |
+          Set-Location h43-r8/H43SqlCap
+          dotnet run -c Release 2>&1
