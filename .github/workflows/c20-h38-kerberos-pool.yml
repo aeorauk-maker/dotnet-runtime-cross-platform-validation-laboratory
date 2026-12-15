@@ -2,6 +2,9 @@ name: C20-H38 inert SqlClient Linux Kerberos pool identity probe
 run-name: C20 H38 inert Linux Kerberos pool identity probe
 
 on:
+  push:
+    branches:
+      - c20-h38-sqlclient-kerberos-20261215T1835Z
   workflow_dispatch:
 
 permissions:
