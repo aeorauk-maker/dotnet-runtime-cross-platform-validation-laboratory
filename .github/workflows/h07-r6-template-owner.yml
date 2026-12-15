@@ -78,11 +78,11 @@ jobs:
           # Fixed Server auth (SDK 11): explicit UseRouting after UseHttpsRedirection
           cp -r bs11 bs11fix
           python3 - <<'PY'
-p='bs11fix/Program.cs'; s=open(p).read()
-s=s.replace('app.UseHttpsRedirection();', 'app.UseHttpsRedirection();\napp.UseRouting();', 1)
-open(p,'w').write(s)
-print('H07R6 FIX applied:', 'app.UseRouting();' in s)
-PY
+          p='bs11fix/Program.cs'; s=open(p).read()
+          s=s.replace('app.UseHttpsRedirection();', 'app.UseHttpsRedirection();\napp.UseRouting();', 1)
+          open(p,'w').write(s)
+          print('H07R6 FIX applied:', 'app.UseRouting();' in s)
+          PY
           test_app bs11fix 11 H07BS11 18112 18444 "fixed-server-11"
           # Stock Server auth (SDK 10 / LTS)
           test_app bs10 10 H07BS10 18115 18447 "stock-server-10"
