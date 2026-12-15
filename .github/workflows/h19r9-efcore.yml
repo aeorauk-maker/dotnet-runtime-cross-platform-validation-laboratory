@@ -1,0 +1,42 @@
+name: H19 R9 EF Core store-type follow-up evidence (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install served SDKs 11.0.101 and 10.0.405
+        run: |
+          set -euxo pipefail
+          mkdir -p /opt/h19r9
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/h19r9-di.sh
+          bash /tmp/h19r9-di.sh --version 11.0.101 --install-dir /opt/h19r9/sdk11
+          bash /tmp/h19r9-di.sh --version 10.0.405 --install-dir /opt/h19r9/sdk10
+          /opt/h19r9/sdk11/dotnet --version
+          /opt/h19r9/sdk10/dotnet --version
+      - name: Run follow-up probe (hostile/benign/repair SQLite + SQL Server provider DDL)
+        run: |
+          set -o pipefail
+          bash h19r9/run-probe.sh 2>&1 | tee /tmp/h19r9-probe.log
+      - name: Upload captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h19r9-captures
+          path: /tmp/h19r9/captures
+          if-no-files-found: warn
+      - name: Summary markers
+        if: always()
+        run: |
+          grep -E "H19R9_RESULT|H19R9_SCRIPT_HASH|H19R9_TARGETDB_HASH|H19R9_NUPKG|H19R9_EFDLL|H19R9_EFTOOL|H19R9_RUNASM|H19R9_SQLSERVER_|H19R9_MISSING_SDK" /tmp/h19r9-probe.log | head -300 || true
