@@ -1,0 +1,162 @@
+name: H31 R4 B88 OIDC-JWT identity handoff served probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out H31 r4 branch
+        uses: actions/checkout@v4
+        with:
+          ref: h31-r4-oidc-20261215T0240Z
+          persist-credentials: false
+      - name: Install exact served SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/h31-di.sh
+          bash /tmp/h31-di.sh --version 10.0.405 --install-dir /opt/h31r4/sdk10 >/tmp/h31-di10.log 2>&1
+          bash /tmp/h31-di.sh --version 11.0.101 --install-dir /opt/h31r4/sdk11 >/tmp/h31-di11.log 2>&1
+          echo "===== SDK10 ====="
+          /opt/h31r4/sdk10/dotnet --version
+          /opt/h31r4/sdk10/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+          echo "===== SDK11 ====="
+          /opt/h31r4/sdk11/dotnet --version
+          /opt/h31r4/sdk11/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+      - name: Build probes with matching served SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for spec in "10 10.0.405 10.0.16 net10.0" "11 11.0.101 11.0.1 net11.0"; do
+            set -- $spec; train=$1; sdk=$2; pkg=$3; tfm=$4; dn=/opt/h31r4/sdk$train/dotnet
+            echo "===== building train $train sdk=$sdk tfm=$tfm authpkg=$pkg ====="
+            $dn publish h31-r4/OidcProbe/OidcProbe.csproj -c Release -o /tmp/h31r4/oidc$train -p:ProbeTfm=$tfm -p:AuthPkgVersion=$pkg -v minimal
+            $dn publish h31-r4/JwtProbe/JwtProbe.csproj -c Release -o /tmp/h31r4/jwt$train -p:ProbeTfm=$tfm -p:AuthPkgVersion=$pkg -v minimal
+            ls -l /tmp/h31r4/oidc$train/Microsoft.AspNetCore.Authentication.OpenIdConnect.dll
+            ls -l /tmp/h31r4/jwt$train/Microsoft.AspNetCore.Authentication.JwtBearer.dll
+          done
+      - name: Run probes (inert loopback only)
+        shell: bash
+        run: |
+          set +e
+          H31=/tmp/h31r4
+          wait_env() {
+            local port=$1 out=$2 i
+            for i in $(seq 1 80); do
+              curl -s --max-time 2 "http://127.0.0.1:$port/env" > "$out.env" 2>/dev/null
+              if grep -q '^APP=' "$out.env"; then return 0; fi
+              sleep 0.5
+            done
+            return 1
+          }
+          kill_app() {
+            local pidfile=$1
+            [ -f "$pidfile" ] || return 0
+            kill "$(cat "$pidfile")" 2>/dev/null
+            sleep 0.4
+            kill -9 "$(cat "$pidfile")" 2>/dev/null
+            rm -f "$pidfile"
+          }
+          run_oidc() {
+            local train=$1 port=$2 scen=$3 rep=$4 tag=$5
+            local out=$H31/oidc-${train}-${tag}
+            rm -f "$out".*
+            ( H31_PORT=$port H31_SCENARIO=$scen H31_REPAIR=$rep \
+              nohup /opt/h31r4/sdk$train/dotnet /tmp/h31r4/oidc$train/OidcProbe.dll > "$out.server.log" 2>&1 & echo $! > "$out.pid" )
+            if ! wait_env "$port" "$out"; then
+              echo "RESULT OIDC train=$train tag=$tag STARTUP_FAIL"
+              tail -40 "$out.server.log"
+              kill_app "$out.pid"
+              return
+            fi
+            echo "ENV train=$train tag=$tag $(tr '\n' '|' < "$out.env" | cut -c1-1800)"
+            curl -sS --max-time 30 -L --max-redirs 12 -c "$out.jar" -b "$out.jar" -o "$out.body" -w '%{http_code}' "http://127.0.0.1:$port/login" > "$out.code" 2> "$out.curlerr"
+            echo "RESULT OIDC train=$train tag=$tag scenario=$scen repair=$rep http=$(cat "$out.code" 2>/dev/null) body=$(tr '\n' ' ' < "$out.body" 2>/dev/null | cut -c1-700)$(head -c 200 "$out.curlerr" 2>/dev/null)"
+            if ! grep -q '^ME ' "$out.body" 2>/dev/null; then tail -25 "$out.server.log"; fi
+            kill_app "$out.pid"
+          }
+          run_remote() {
+            local train=$1 port=$2 rep=$3 tag=$4
+            local out=$H31/remote-${train}-${tag}
+            local base="http://127.0.0.1:$port"
+            rm -f "$out".*
+            ( H31_PORT=$port H31_SCENARIO=remote_signout H31_REPAIR=$rep \
+              nohup /opt/h31r4/sdk$train/dotnet /tmp/h31r4/oidc$train/OidcProbe.dll > "$out.server.log" 2>&1 & echo $! > "$out.pid" )
+            if ! wait_env "$port" "$out"; then
+              echo "RESULT REMOTE train=$train tag=$tag STARTUP_FAIL"; tail -40 "$out.server.log"; kill_app "$out.pid"; return
+            fi
+            echo "ENV train=$train tag=$tag $(tr '\n' '|' < "$out.env" | cut -c1-1200)"
+            curl -sS --max-time 30 -L --max-redirs 12 -c "$out.jar" -b "$out.jar" -o "$out.login.body" -w '%{http_code}' "$base/login" > "$out.login.code" 2> "$out.curlerr"
+            echo "REMOTE_LOGIN train=$train tag=$tag http=$(cat "$out.login.code") jar_cookie_lines=$(grep -c 'AspNetCore.Cookies' "$out.jar" 2>/dev/null) body=$(tr '\n' ' ' < "$out.login.body" 2>/dev/null | cut -c1-500)"
+            curl -sS --max-time 20 -D "$out.nocookie.h" -o "$out.nocookie.b" --get --data-urlencode "sid=WRONG" --data-urlencode "iss=$base" "$base/signout-oidc"
+            echo "REMOTE_NCOOKIE train=$train tag=$tag status=$(head -1 "$out.nocookie.h" | tr -d '\r') delete=$(grep -ci '^set-cookie: .AspNetCore.Cookies=;' "$out.nocookie.h")"
+            curl -sS --max-time 20 -D "$out.wrongsid.h" -o "$out.wrongsid.b" -b "$out.jar" --get --data-urlencode "sid=WRONG" --data-urlencode "iss=$base" "$base/signout-oidc"
+            echo "REMOTE_WRONGSID train=$train tag=$tag status=$(head -1 "$out.wrongsid.h" | tr -d '\r') delete=$(grep -ci '^set-cookie: .AspNetCore.Cookies=;' "$out.wrongsid.h")"
+            curl -sS --max-time 20 -D "$out.rightsid.h" -o "$out.rightsid.b" -b "$out.jar" --get --data-urlencode "sid=session-123" --data-urlencode "iss=$base" "$base/signout-oidc"
+            echo "REMOTE_RIGHTSID train=$train tag=$tag status=$(head -1 "$out.rightsid.h" | tr -d '\r') delete=$(grep -ci '^set-cookie: .AspNetCore.Cookies=;' "$out.rightsid.h")"
+            kill_app "$out.pid"
+          }
+          run_jwt() {
+            local train=$1 port=$2 tag=$3
+            local out=$H31/jwt-${train}-${tag}
+            rm -f "$out".*
+            ( nohup env H31_PORT=$port \
+                Authentication__Schemes__Cfg__ValidateAudience=true \
+                Authentication__Schemes__Cfg__ValidateIssuer=false \
+                'Authentication__Schemes__Cfg__ValidAudiences__0=my audience' \
+                Authentication__Schemes__Tp__ValidateAudience=true \
+                Authentication__Schemes__Tp__ValidateIssuer=false \
+                'Authentication__Schemes__Tp__ValidAudiences__0=my audience' \
+                /opt/h31r4/sdk$train/dotnet /tmp/h31r4/jwt$train/JwtProbe.dll > "$out.server.log" 2>&1 & echo $! > "$out.pid" )
+            if ! wait_env "$port" "$out"; then
+              echo "RESULT JWT train=$train tag=$tag STARTUP_FAIL"; tail -40 "$out.server.log"; kill_app "$out.pid"; return
+            fi
+            echo "ENV train=$train tag=$tag $(tr '\n' '|' < "$out.env" | cut -c1-1400)"
+            local tok; tok=$(curl -sS --max-time 10 "http://127.0.0.1:$port/token")
+            echo "JWT_TOKEN train=$train len=${#tok}"
+            for s in cfg tp repair; do
+              local code; code=$(curl -sS --max-time 10 -o "$out.$s.b" -w '%{http_code}' -H "Authorization: Bearer $tok" "http://127.0.0.1:$port/jwt-$s")
+              echo "RESULT JWT train=$train tag=$tag scheme=$s http=$code body=$(tr '\n' ' ' < "$out.$s.b" | cut -c1-300)"
+            done
+            if ! grep -q 'OK' "$out.cfg.b" 2>/dev/null; then tail -25 "$out.server.log"; fi
+            kill_app "$out.pid"
+          }
+          echo "########## TRAIN 10.0.16 / 10.0.405 ##########"
+          run_oidc 10 5310 json none json-default
+          run_oidc 10 5311 attacker_jwt none attacker-default
+          run_oidc 10 5312 attacker_jwt userinfo_jwt attacker-repair
+          run_oidc 10 5313 idp_jwt userinfo_jwt idp-repair
+          run_oidc 10 5314 badsub_jwt none badsub-default
+          run_oidc 10 5315 old_auth none old-default
+          run_oidc 10 5316 old_auth auth_time old-repair
+          run_oidc 10 5317 recent_auth auth_time recent-repair
+          run_remote 10 5318 none remote-default
+          run_remote 10 5319 remote_signout remote-repair
+          run_jwt 10 5410 default
+          echo "########## TRAIN 11.0.1 / 11.0.101 ##########"
+          run_oidc 11 5320 json none json-default
+          run_oidc 11 5321 attacker_jwt none attacker-default
+          run_oidc 11 5322 attacker_jwt userinfo_jwt attacker-repair
+          run_oidc 11 5323 idp_jwt userinfo_jwt idp-repair
+          run_oidc 11 5324 badsub_jwt none badsub-default
+          run_oidc 11 5325 old_auth none old-default
+          run_oidc 11 5326 old_auth auth_time old-repair
+          run_oidc 11 5327 recent_auth auth_time recent-repair
+          run_remote 11 5328 none remote-default
+          run_remote 11 5329 remote_signout remote-repair
+          run_jwt 11 5420 default
+          echo "RESULT: B88-HARNESS-COMPLETE"
+      - name: Write summary
+        if: always()
+        shell: bash
+        run: |
+          echo '### H31 R4 B88 OIDC/JWT identity-handoff served probe' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Inert loopback only; both served trains (10.0.16/11.0.1) with matching auth packages (10.0.16/11.0.1).' >> "$GITHUB_STEP_SUMMARY"
+          echo 'See job log for ENV/ RESULT lines. Public open issues (#69895/#67462/#69630/#63891) are hard stops; this is independent confirmation + consumer repair arms.' >> "$GITHUB_STEP_SUMMARY"
