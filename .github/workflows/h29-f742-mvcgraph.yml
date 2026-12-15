@@ -1,0 +1,99 @@
+name: H29 F742 Mvc 2.3.15 family restore-graph check (inert synthetic projects)
+on:
+  push:
+    branches: [h29-f742-*]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: install dotnet SDK 10.0.405
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+      - name: toolchain identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --list-sdks
+          dotnet --version
+          echo "H29F742-GRAPH-TOOLS-PASS"
+      - name: restore-graph arms (synthetic no-code projects; inert)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p arms out
+          mk() {
+            local name="$1"; shift
+            local dir="arms/$name"
+            mkdir -p "$dir"
+            {
+              echo '<Project Sdk="Microsoft.NET.Sdk">'
+              echo '  <PropertyGroup>'
+              echo '    <OutputType>Exe</OutputType>'
+              echo '    <TargetFramework>net10.0</TargetFramework>'
+              echo '    <Nullable>disable</Nullable>'
+              echo '    <ImplicitUsings>enable</ImplicitUsings>'
+              echo '  </PropertyGroup>'
+              echo '  <ItemGroup>'
+              for ref in "$@"; do
+                local id="${ref%%|*}" ver="${ref##*|}"
+                echo "    <PackageReference Include=\"$id\" Version=\"$ver\" />"
+              done
+              echo '  </ItemGroup>'
+              echo '</Project>'
+            } > "$dir/$name.csproj"
+            echo 'Console.WriteLine("inert");' > "$dir/Program.cs"
+          }
+          mk g1_mvc2315 "Microsoft.AspNetCore.Mvc|2.3.15"
+          mk g2_viewfeatures2315 "Microsoft.AspNetCore.Mvc.ViewFeatures|2.3.15"
+          mk g3_mvc2315_plus_direct_mvccore2315 "Microsoft.AspNetCore.Mvc|2.3.15" "Microsoft.AspNetCore.Mvc.Core|2.3.15"
+          mk g4_direct_mvccore2315 "Microsoft.AspNetCore.Mvc.Core|2.3.15"
+          mk g5_mvc2314_control "Microsoft.AspNetCore.Mvc|2.3.14"
+          mk g6_mvc_and_viewfeatures_both_2315 "Microsoft.AspNetCore.Mvc|2.3.15" "Microsoft.AspNetCore.Mvc.ViewFeatures|2.3.15"
+          for A in g1_mvc2315 g2_viewfeatures2315 g3_mvc2315_plus_direct_mvccore2315 g4_direct_mvccore2315 g5_mvc2314_control g6_mvc_and_viewfeatures_both_2315; do
+            printf "=== ARM %s ===\n" "$A"
+            grep -E "PackageReference" "arms/$A/$A.csproj" | sed 's/^ *//'
+            ( cd "arms/$A" && dotnet restore --force-evaluate -v minimal > "../../out/$A.restore.log" 2>&1 ) || { echo "RESTORE-FAIL $A"; tail -30 "out/$A.restore.log"; exit 1; }
+            echo "RESTORE-OK $A"
+            echo "--- restore warnings/errors (tail) ---"
+            grep -E "warning|error|NU[0-9]+" "out/$A.restore.log" | head -12 || true
+            echo "--- resolved Microsoft.AspNetCore.Mvc.Core (assets targets) ---"
+            jq -r '.targets | to_entries[] | .key as $t | .value | to_entries[] | select(.key|startswith("Microsoft.AspNetCore.Mvc.Core/")) | "target=" + $t + " resolved=" + .key' "arms/$A/obj/project.assets.json" | tee "out/$A.resolved.txt"
+            echo "--- direct+transitive package list (grep Mvc) ---"
+            ( cd "arms/$A" && dotnet list package --include-transitive 2>/dev/null | grep -E "Microsoft.AspNetCore.Mvc" | sed 's/^ *//' ) | tee "out/$A.packages.txt" || true
+          done
+          echo "########## GRAPH SUMMARY ##########"
+          fail=0
+          check() {
+            local A="$1" WANT="$2"
+            local GOT
+            GOT=$(grep -oE "Microsoft.AspNetCore.Mvc.Core/[0-9][^ ]*" "out/$A.resolved.txt" | head -1 | cut -d/ -f2)
+            echo "GRAPH $A want-mvccore=$WANT got=$GOT"
+            [ "$GOT" = "$WANT" ] || fail=1
+          }
+          check g1_mvc2315 2.3.14
+          check g2_viewfeatures2315 2.3.14
+          check g3_mvc2315_plus_direct_mvccore2315 2.3.15
+          check g4_direct_mvccore2315 2.3.15
+          check g5_mvc2314_control 2.3.14
+          check g6_mvc_and_viewfeatures_both_2315 2.3.14
+          if [ "$fail" = "1" ]; then echo "H29F742-GRAPH-VERDICT=MISMATCH"; exit 1; fi
+          echo "H29F742-GRAPH-VERDICT=2.3.15-MVC-FAMILY-RESOLVES-MVC-CORE-2.3.14; DIRECT-MVC-CORE-2.3.15-REFERENCE-REQUIRED; SAME-PATTERN-AS-PUBLIC-70566"
+          echo "H29F742-GRAPH-ALL-PASS"
+      - name: nuspec dependency pins (public metadata)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p nuspec
+          for P in microsoft.aspnetcore.mvc microsoft.aspnetcore.mvc.viewfeatures microsoft.aspnetcore.mvc.apiexplorer microsoft.aspnetcore.mvc.formatters.json microsoft.aspnetcore.mvc.cors microsoft.aspnetcore.mvc.dataannotations microsoft.aspnetcore.mvc.core; do
+            curl -sS --fail --retry 3 --max-time 60 -L "https://api.nuget.org/v3-flatcontainer/$P/2.3.15/$P.nuspec" -o "nuspec/$P.nuspec"
+            echo "=== $P 2.3.15 ==="
+            grep -oE 'dependency id="[^"]+" version="[^"]*"' "nuspec/$P.nuspec" | grep -iE "Mvc.Core|Mvc.ViewFeatures|Mvc.ApiExplorer|Mvc.Formatters.Json|Mvc.Cors|Mvc.DataAnnotations" || echo "(no Mvc.* dependency pin in this nuspec)"
+          done
+          echo "H29F742-GRAPH-NUSPEC-PASS"
