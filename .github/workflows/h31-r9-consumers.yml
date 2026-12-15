@@ -1,0 +1,66 @@
+name: H31 R9 B247 first-party consumer and template census
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out H31 r9 branch
+        uses: actions/checkout@v4
+        with:
+          ref: h31-r9-consumers-20261215T0820Z
+          persist-credentials: false
+      - name: Install exact served SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/h31-di.sh
+          bash /tmp/h31-di.sh --version 10.0.405 --install-dir /opt/h31r9/sdk10 >/tmp/h31-di10.log 2>&1
+          bash /tmp/h31-di.sh --version 11.0.101 --install-dir /opt/h31r9/sdk11 >/tmp/h31-di11.log 2>&1
+          echo "===== SDK10 ====="; /opt/h31r9/sdk10/dotnet --version; /opt/h31r9/sdk10/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+          echo "===== SDK11 ====="; /opt/h31r9/sdk11/dotnet --version; /opt/h31r9/sdk11/dotnet --list-runtimes | grep -E "AspNetCore.App|NETCore.App"
+      - name: First-party consumer and template census
+        shell: bash
+        run: |
+          set +e
+          for spec in "10 10.0.16 net10.0" "11 11.0.1 net11.0"; do
+            set -- $spec; train=$1; runtime=$2; tfm=$3; dn=/opt/h31r9/sdk$train/dotnet
+            fw=/opt/h31r9/sdk$train/shared/Microsoft.AspNetCore.App/$runtime
+            echo "########## TRAIN $train ($runtime) ##########"
+            keyreaders=$(for f in "$fw"/*.dll; do grep -aq 'ReadOnlyDataProtectionKeyDirectory' "$f" && basename "$f"; done | sort | tr '\n' ',' )
+            echo "RESULT CONSUMER train=$train key_reader_assemblies=$keyreaders"
+            consumers=$(for f in "$fw"/*.dll; do grep -aq 'IDataProtectionProvider' "$f" && basename "$f"; done | sort | tr '\n' ',' )
+            echo "RESULT CONSUMER train=$train dp_consumers_count=$(echo "$consumers" | tr -cd ',' | wc -c) dp_consumers=$consumers"
+            dp=$fw/Microsoft.AspNetCore.DataProtection.dll
+            echo "RESULT SERVED_BITS train=$train runtime=$runtime dp=$dp sha256=$(sha256sum "$dp" | awk '{print $1}')"
+            T=/tmp/h31r9/templates$train
+            rm -rf "$T"; mkdir -p "$T"; cd "$T"
+            $dn new web -n H31TemplateWeb --no-restore --force > "$T/web.out" 2>&1; echo "RESULT TEMPLATE train=$train web_exit=$?"
+            $dn new webapp -n H31TemplateWebApp --no-restore --force > "$T/webapp.out" 2>&1; echo "RESULT TEMPLATE train=$train webapp_exit=$?"
+            $dn new webapp --auth Individual -n H31TemplateIdentity --no-restore --force > "$T/identity.out" 2>&1; echo "RESULT TEMPLATE train=$train identity_exit=$?"
+            for d in H31TemplateWeb H31TemplateWebApp H31TemplateIdentity; do
+              if [ -d "$d" ]; then
+                key=$(grep -R -a -n -E 'ReadOnlyDataProtectionKeyDirectory|autoConfigureDataProtection' "$d" 2>/dev/null | wc -l)
+                dpc=$(grep -R -a -n 'DataProtection' "$d" 2>/dev/null | wc -l)
+                echo "RESULT TEMPLATE train=$train dir=$d config_keys=$key dataprotection_mentions=$dpc"
+              else
+                echo "RESULT TEMPLATE train=$train dir=$d MISSING"
+                tail -5 "$T/web.out" "$T/webapp.out" "$T/identity.out" 2>/dev/null
+              fi
+            done
+            echo "RESULT TEMPLATE train=$train generated_appsettings=$(find H31TemplateWeb H31TemplateWebApp H31TemplateIdentity -maxdepth 2 -name 'appsettings*.json' -print 2>/dev/null | tr '\n' ',')"
+          done
+          echo "RESULT: B247-CONSUMER-CENSUS-COMPLETE"
+      - name: Write summary
+        if: always()
+        shell: bash
+        run: |
+          echo '### H31 R9 B247 first-party consumer/template census' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No package-content substitution run; owner-gate follow-up; no filing.' >> "$GITHUB_STEP_SUMMARY"
