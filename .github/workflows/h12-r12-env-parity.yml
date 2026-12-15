@@ -108,11 +108,13 @@ jobs:
           echo "MSBUILD_EXE=${MEXE:-NOT_FOUND}"
           run() { # $1 mode $2 salt $3 h12env $4 dotnetpath $5 useserver $6 proj $7 log $8 extra
             local mode="$1"; local salt="$2"; local hv="$3"; local dhp="$4"; local us="$5"; local proj="$6"; local log="$7"; local extra="${8:-}"
-            local -a ec=(env)
-            if [ -n "$salt" ]; then ec+=("MSBUILDNODEHANDSHAKESALT=$salt"); else ec+=("-u" "MSBUILDNODEHANDSHAKESALT"); fi
-            if [ -n "$hv" ]; then ec+=("H12_ENV=$hv"); else ec+=("-u" "H12_ENV"); fi
-            if [ -n "$dhp" ]; then ec+=("DOTNET_HOST_PATH=$dhp"); else ec+=("-u" "DOTNET_HOST_PATH"); fi
-            if [ -n "$us" ]; then ec+=("MSBUILDUSESERVER=$us"); else ec+=("-u" "MSBUILDUSESERVER"); fi
+            local -a ec=(env) eo=() ea=()
+            if [ -n "$salt" ]; then ea+=("MSBUILDNODEHANDSHAKESALT=$salt"); else eo+=("-u" "MSBUILDNODEHANDSHAKESALT"); fi
+            if [ -n "$hv" ]; then ea+=("H12_ENV=$hv"); else eo+=("-u" "H12_ENV"); fi
+            if [ -n "$dhp" ]; then ea+=("DOTNET_HOST_PATH=$dhp"); else eo+=("-u" "DOTNET_HOST_PATH"); fi
+            if [ -n "$us" ]; then ea+=("MSBUILDUSESERVER=$us"); else eo+=("-u" "MSBUILDUSESERVER"); fi
+            ec+=("${eo[@]}")
+            ec+=("${ea[@]}")
             case "$mode" in
               cli) "${ec[@]}" "$DB" msbuild "$proj" -t:Build -v:minimal -nr:true $extra >"$log" 2>&1 & ;;
               dll) "${ec[@]}" "$DB" exec "$SDKB/MSBuild.dll" "$proj" -t:Build -v:minimal -nr:true $extra >"$log" 2>&1 & ;;
