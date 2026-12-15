@@ -111,8 +111,9 @@ jobs:
               dotnet msbuild "$W/$mode.proj" -nologo -v:m $EXTRA > "$W/$mode.$arm.log" 2>&1
               rc=$?
               set -e
-              sev=$(grep -oE "(warning|error) H48R5" "$W/$mode.$arm.log" | head -1)
+              sev=$(grep -oE "(warning|error) H48R5" "$W/$mode.$arm.log" | head -1 || true)
               echo "H48R5 ARM=$mode/$arm RC=$rc SEV=[$sev]"
+              if [ -z "$sev" ]; then grep -E "H48R5|Build succeeded|Build FAILED|error " "$W/$mode.$arm.log" | head -4 | sed "s/^/H48R5 [$mode/$arm] /"; fi
             done
           done
           echo "H48R5 DONE"
