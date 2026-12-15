@@ -1,0 +1,106 @@
+name: H28 r6 Aspire CLI acquisition policy probe (inert)
+run-name: "H28 r6 Aspire CLI NuGet acquisition policy end-to-end probe (local channel override, inert)"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  aspire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install SDK 10.0.405 (isolated root)
+        shell: bash
+        run: |
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/dotnet-aspire" --no-path
+      - name: Aspire CLI fixture and policy arms
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          export DOTNET_ROOT="$RUNNER_TEMP/dotnet-aspire"; export PATH="$DOTNET_ROOT:$PATH"
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+          export DOTNET_NUGET_SIGNATURE_VERIFICATION=true NUGET_CERT_REVOCATION_MODE=offline
+          W="$RUNNER_TEMP/h28r6-aspire"; rm -rf "$W"
+          mkdir -p "$W/src" "$W/feed" "$W/override" "$W/tools" "$W/app" "$W/artifacts"
+          echo "##### dotnet=$(dotnet --version) #####"
+          mk_pkg() { # dir id ver withsdk outdir
+            local d="$1" id="$2" ver="$3" ws="$4" out="$5" items=""
+            mkdir -p "$d"
+            if [ "$ws" = "yes" ]; then
+              mkdir -p "$d/Sdk"
+              printf '%s\n' '<Project><PropertyGroup><H28AspireSdk>1</H28AspireSdk></PropertyGroup></Project>' > "$d/Sdk/Sdk.props"
+              printf '%s\n' '<Project><Target Name="Build"><Message Importance="high" Text="H28-ASPIRE-SDK-BUILD" /></Target></Project>' > "$d/Sdk/Sdk.targets"
+              items='<ItemGroup><None Include="Sdk/Sdk.props" Pack="true" PackagePath="Sdk/" /><None Include="Sdk/Sdk.targets" Pack="true" PackagePath="Sdk/" /></ItemGroup>'
+            fi
+            cat > "$d/pkg.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net10.0</TargetFramework><PackageId>$id</PackageId><Version>$ver</Version>
+            <Authors>H28</Authors><Description>H28 inert Aspire fixture package</Description><NuGetAudit>false</NuGetAudit>
+            <NoWarn>NU5128;NU5100;NU5104</NoWarn><SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking></PropertyGroup>
+            $items
+          </Project>
+          EOF
+            printf 'namespace H28.Canary { public static class Marker { public static string Value() => "H28-ASPIRE-FIXTURE"; } }\n' > "$d/Marker.cs"
+            dotnet pack "$d/pkg.csproj" -c Release -o "$out" -v:q > "$d/pack.log" 2>&1
+            echo "pack $id $ver rc=$?"; tail -3 "$d/pack.log"
+          }
+          mk_pkg "$W/src/sdk100" "Aspire.AppHost.Sdk" "1.0.0" yes "$W/feed"
+          mk_pkg "$W/src/sdk200" "Aspire.AppHost.Sdk" "2.0.0" yes "$W/override"
+          mk_pkg "$W/src/hap100" "Aspire.Hosting.AppHost" "1.0.0" no "$W/feed"
+          mk_pkg "$W/src/hap200" "Aspire.Hosting.AppHost" "2.0.0" no "$W/override"
+          mk_pkg "$W/src/h100" "Aspire.Hosting" "1.0.0" no "$W/feed"
+          mk_pkg "$W/src/h200" "Aspire.Hosting" "2.0.0" no "$W/override"
+          cp "$W/override"/*.nupkg "$W/feed/"
+          for f in "$W"/feed/*.nupkg; do sha256sum "$f"; done
+          echo "---- install Aspire CLI ----"
+          dotnet tool install --tool-path "$W/tools" Aspire.Cli > "$W/aspire-install.log" 2>&1; echo "tool_install_rc=$?"; tail -8 "$W/aspire-install.log"
+          "$W/tools/aspire" --version > "$W/aspire-version.log" 2>&1; echo "aspire_version_rc=$?"; cat "$W/aspire-version.log"
+          "$W/tools/aspire" update --help > "$W/aspire-update-help.txt" 2>&1
+          grep -iE "apphost|channel|dry-run|non-interactive|nuget-config" "$W/aspire-update-help.txt" | head -20
+          FSCFP=""
+          FSHARP_PKG=$(find "$DOTNET_ROOT/sdk" -path "*/FSharp/library-packs/FSharp.Core.*.nupkg" | head -1)
+          dotnet nuget verify "$FSHARP_PKG" -v detailed > "$W/fsharp-verify.log" 2>&1
+          FSCFP=$(awk '/Verifying the author primary signature with certificate/{f=1;next} f && /SHA256 hash:/{print $3; exit}' "$W/fsharp-verify.log")
+          echo "fsharp_core_pkg=$FSHARP_PKG fsharp_signer_fp=$FSCFP"
+          cat > "$W/app/AppHost.csproj" <<'EOF'
+          <Project Sdk="Aspire.AppHost.Sdk/1.0.0">
+            <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
+            <ItemGroup><PackageReference Include="Aspire.Hosting.AppHost" Version="1.0.0" /></ItemGroup>
+          </Project>
+          EOF
+          printf 'Console.WriteLine("H28-ASPIRE-APP");\n' > "$W/app/Program.cs"
+          mkcfg() { # path mode
+            local path="$1" mode="$2"
+            {
+              printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<configuration>'
+              printf '  <packageSources><clear /><add key="localfeed" value="%s" /></packageSources>\n' "$W/feed"
+              if [ -n "$FSCFP" ]; then
+                printf '  <trustedSigners><author name="Microsoft"><certificate fingerprint="%s" hashAlgorithm="SHA256" allowUntrustedRoot="false" /></author></trustedSigners>\n' "$FSCFP"
+              fi
+              if [ "$mode" = "none" ]; then :; else printf '  <config><add key="signatureValidationMode" value="%s" /></config>\n' "$mode"; fi
+              printf '%s\n' '</configuration>'
+            } > "$path"
+          }
+          mkcfg "$W/app/NuGet.config" accept
+          echo "---- pre-cache 1.0.0 SDK/packages (accept) ----"
+          ( cd "$W/app" && dotnet restore -v:m ) > "$W/precache-accept.log" 2>&1; echo "precache_rc=$?"; tail -4 "$W/precache-accept.log"
+          echo "---- arm 1: repo require, Aspire CLI update --dry-run, local stable-channel override (2.0.0 unsigned) ----"
+          mkcfg "$W/app/NuGet.config" require
+          rm -rf "$HOME/.nuget/packages/aspire.apphost.sdk/2.0.0" "$HOME/.nuget/packages/aspire.hosting.apphost/2.0.0" "$HOME/.nuget/packages/aspire.hosting/2.0.0" 2>/dev/null
+          ( cd "$W/app" && ASPIRE_CLI_CHANNEL=stable ASPIRE_CLI_PACKAGES="$W/override" "$W/tools/aspire" update --apphost "$W/app/AppHost.csproj" --dry-run --non-interactive --channel stable --debug ) > "$W/aspire-update-require.log" 2>&1; RC1=$?
+          echo "aspire_update_require_rc=$RC1"
+          grep -c "2.0.0" "$W/aspire-update-require.log" | sed 's/^/require_2.0.0_mentions=/'
+          grep -m8 -E "NU3004|NU3034|signatureValidationMode|unsigned|Aspire.AppHost.Sdk|Failed|error|Error|Preparing SDK|Acquiring|Downloading|2\.0\.0" "$W/aspire-update-require.log" | head -8
+          echo "---- arm 2: repo accept, same Aspire CLI invocation (control) ----"
+          mkcfg "$W/app/NuGet.config" accept
+          rm -rf "$HOME/.nuget/packages/aspire.apphost.sdk/2.0.0" "$HOME/.nuget/packages/aspire.hosting.apphost/2.0.0" "$HOME/.nuget/packages/aspire.hosting/2.0.0" 2>/dev/null
+          ( cd "$W/app" && ASPIRE_CLI_CHANNEL=stable ASPIRE_CLI_PACKAGES="$W/override" "$W/tools/aspire" update --apphost "$W/app/AppHost.csproj" --dry-run --non-interactive --channel stable --debug ) > "$W/aspire-update-accept.log" 2>&1; RC2=$?
+          echo "aspire_update_accept_rc=$RC2"
+          grep -m8 -E "NU3004|NU3034|signatureValidationMode|unsigned|Aspire.AppHost.Sdk|Failed|error|Error|Preparing SDK|Acquiring|Downloading|2\.0\.0" "$W/aspire-update-accept.log" | head -8
+          echo "#### H28R6 ASPIRE SUMMARY: update_require_rc=$RC1 update_accept_rc=$RC2 ####"
+          for f in "$W/aspire-update-require.log" "$W/aspire-update-accept.log"; do echo "=== $(basename "$f") tail ==="; tail -25 "$f"; done
