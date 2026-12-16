@@ -1,0 +1,70 @@
+name: H25 R7 inert archive path probe
+
+on:
+  push:
+    branches:
+      - h25-r7-archive-tripledot-20261216
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - name: Record runner and OS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Output "Runner=$env:RUNNER_OS ImageOS=$env:ImageOS ImageVersion=$env:ImageVersion"
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Output ("OS=" + $os.Caption + " Version=" + $os.Version + " Build=" + $os.BuildNumber)
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install served SDKs 10.0.405 and 11.0.101
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Version 10.0.405 -InstallDir 'C:\h25r7\sdk10' -NoPath
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Version 11.0.101 -InstallDir 'C:\h25r7\sdk11' -NoPath
+
+      - name: Record served runtime assembly SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $paths = @(
+            'C:\h25r7\sdk10\shared\Microsoft.NETCore.App\10.0.16\System.IO.Compression.ZipFile.dll',
+            'C:\h25r7\sdk10\shared\Microsoft.NETCore.App\10.0.16\System.Formats.Tar.dll',
+            'C:\h25r7\sdk11\shared\Microsoft.NETCore.App\11.0.1\System.IO.Compression.ZipFile.dll',
+            'C:\h25r7\sdk11\shared\Microsoft.NETCore.App\11.0.1\System.Formats.Tar.dll')
+          foreach ($p in $paths) {
+            $h = Get-FileHash -Algorithm SHA256 -Path $p
+            Write-Output ("sha256={0} path={1}" -f $h.Hash.ToLowerInvariant(), $p)
+          }
+          Write-Output ("runtime10_exists=" + (Test-Path 'C:\h25r7\sdk10\shared\Microsoft.NETCore.App\10.0.16'))
+          Write-Output ("runtime11_exists=" + (Test-Path 'C:\h25r7\sdk11\shared\Microsoft.NETCore.App\11.0.1'))
+
+      - name: Build and run served-bits arms
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'C:\h25r7\sdk10\dotnet.exe' build 'poc\h25-r7\probe10' -c Release --nologo -v q
+          & 'C:\h25r7\sdk11\dotnet.exe' build 'poc\h25-r7\probe11' -c Release --nologo -v q
+          Write-Output '===== served 10.0.16 (SDK 10.0.405) ====='
+          & 'C:\h25r7\sdk10\dotnet.exe' 'poc\h25-r7\probe10\bin\Release\net10.0\probe10.dll' 'C:\h25r7\work\10'
+          Write-Output '===== served 11.0.1 (SDK 11.0.101) ====='
+          & 'C:\h25r7\sdk11\dotnet.exe' 'poc\h25-r7\probe11\bin\Release\net11.0\probe11.dll' 'C:\h25r7\work\11'
+
+      - name: Teardown
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'C:\h25r7') { Remove-Item 'C:\h25r7' -Recurse -Force }
+          Write-Output 'teardown=done'
