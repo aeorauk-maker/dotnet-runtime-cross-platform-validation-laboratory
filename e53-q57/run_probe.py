@@ -220,16 +220,24 @@ class Probe:
         return rec
 
     def build_repair(self):
+        src = pathlib.Path(self.args.repair_project).resolve().parent
+        dst = self.work / "repair_probe_src"
+        shutil.rmtree(dst, ignore_errors=True)
+        dst.mkdir(parents=True, exist_ok=True)
+        for name in ("RepairProbe.csproj", "Program.cs"):
+            (dst / name).write_text((src / name).read_text(encoding="utf-8"), encoding="utf-8")
+        csproj = dst / "RepairProbe.csproj"
+        text = csproj.read_text(encoding="utf-8")
+        text = re.sub(r"<TargetFramework>[^<]+</TargetFramework>",
+                      "<TargetFramework>%s</TargetFramework>" % self.args.tfm, text, count=1)
+        csproj.write_text(text, encoding="utf-8")
         bin_dir = self.work / "repair_bin"
         rc, out = self.run_cmd(
-            [
-                self.dotnet, "build", str(self.args.repair_project), "-c", "Release",
-                "-p:TargetFramework=" + self.args.tfm, "-o", str(bin_dir), "-nologo",
-            ],
+            [self.dotnet, "build", str(csproj), "-c", "Release", "-o", str(bin_dir), "-nologo"],
             cwd=self.work,
             timeout=900,
         )
-        self.repair_build = {"rc": rc, "output_tail": out[-4000:]}
+        self.repair_build = {"rc": rc, "tfm": self.args.tfm, "output_tail": out[-4000:]}
         (self.results / "repair-build.txt").write_text(out, encoding="utf-8", errors="replace")
         print("Q57_REPAIR_BUILD rc=%s dll=%s" % (rc, self.repair_dll.exists()), flush=True)
         return rc
@@ -489,10 +497,13 @@ def main():
 
         # Windows-only: UNC include over a synthetic WSL SMB capture share.
         if args.os == "windows" and args.unc_host:
-            probe.run_arm(
-                "unc_smb_include",
-                xsl_text=include_xsl("file://%s/E53SHARE/mod.xsl" % args.unc_host),
-            )
+            host = args.unc_host
+            unc_arms = [
+                ("unc_smb_include_fileuri", "file://%s/E53SHARE/mod.xsl" % host),
+                ("unc_smb_include_raw", "\\\\%s\\E53SHARE\\mod.xsl" % host),
+            ]
+            for arm_name, href in unc_arms:
+                probe.run_arm(arm_name, xsl_text=include_xsl(href))
             time.sleep(2)
             cap = pathlib.Path(args.smb_capture)
             capture = None
@@ -501,13 +512,15 @@ def main():
                     capture = json.loads(cap.read_text(encoding="utf-8"))
                 except Exception as exc:  # noqa: BLE001
                     capture = {"parse_error": str(exc)}
-            rec = probe.records.get("unc_smb_include")
-            if rec is not None:
-                rec["smb_capture_present"] = cap.exists()
-                rec["smb_capture_records"] = capture
-                rec["smb_ntlmv2_captured"] = bool(
-                    isinstance(capture, list) and any(x.get("looks_like_ntlmv2") for x in capture)
-                )
+            for arm_name, _href in unc_arms:
+                rec = probe.records.get(arm_name)
+                if rec is not None:
+                    rec["smb_capture_present"] = cap.exists()
+                    rec["smb_capture_records"] = capture
+                    rec["smb_ntlm_record_count"] = len(capture) if isinstance(capture, list) else 0
+                    rec["smb_ntlmv2_captured"] = bool(
+                        isinstance(capture, list) and any(x.get("looks_like_ntlmv2") for x in capture)
+                    )
         elif args.os == "windows":
             print("Q57_UNC_SKIP no unc_host supplied", flush=True)
 
@@ -578,12 +591,12 @@ def main():
         ),
     }
     if args.os == "windows" and args.unc_host:
-        assertions["unc_include_success"] = (
-            ok("unc_smb_include") and r["unc_smb_include"]["rc"] == 0
-            and "included" in r["unc_smb_include"]["out_text"]
+        unc_names = ("unc_smb_include_fileuri", "unc_smb_include_raw")
+        assertions["unc_include_any_success"] = any(
+            ok(n) and r[n]["rc"] == 0 and "included" in r[n]["out_text"] for n in unc_names
         )
-        assertions["unc_ntlmv2_captured"] = bool(
-            ok("unc_smb_include") and r["unc_smb_include"].get("smb_ntlmv2_captured")
+        assertions["unc_ntlmv2_captured"] = any(
+            r.get(n, {}).get("smb_ntlmv2_captured") for n in unc_names
         )
     summary["assertions"] = assertions
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")

@@ -100,9 +100,11 @@ jobs:
           Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
           $dir = Join-Path $env:RUNNER_TEMP 'dotnet-${{ matrix.sdk }}'
           & $inst -Version '${{ matrix.sdk }}' -InstallDir $dir -NoPath
-          if ($LASTEXITCODE -ne 0) { throw "SDK install failed $LASTEXITCODE" }
-          & (Join-Path $dir 'dotnet.exe') --version
-          & (Join-Path $dir 'dotnet.exe') --list-runtimes
+          $dotnetExe = Join-Path $dir 'dotnet.exe'
+          if (-not (Test-Path -LiteralPath $dotnetExe)) { throw "SDK install did not create $dotnetExe" }
+          & $dotnetExe --version
+          if ($LASTEXITCODE -ne 0) { throw "dotnet --version failed $LASTEXITCODE" }
+          & $dotnetExe --list-runtimes
           "Q57_SDK_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install WSL2 Ubuntu and impacket capture dependencies
@@ -123,6 +125,18 @@ jobs:
           wsl -d Ubuntu-24.04 -u root -- bash "$unixRepo/e53-q57/wsl_setup.sh"
           if ($LASTEXITCODE -ne 0) { throw "wsl setup failed $LASTEXITCODE" }
 
+      - name: Disable SMB client signing for the synthetic local capture arm
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $before = Get-SmbClientConfiguration | Select-Object RequireSecuritySignature,EnableSecuritySignature,EnableInsecureGuestLogons
+          Write-Output ("Q57_SMB_CONFIG_BEFORE=" + ($before | ConvertTo-Json -Compress))
+          Set-SmbClientConfiguration -RequireSecuritySignature $false -EnableSecuritySignature $false -Force
+          try { Restart-Service LanmanWorkstation -Force -ErrorAction Stop } catch { Write-Output ("Q57_SMB_RESTART_ERR=" + $_.Exception.Message) }
+          Start-Sleep -Seconds 2
+          $after = Get-SmbClientConfiguration | Select-Object RequireSecuritySignature,EnableSecuritySignature,EnableInsecureGuestLogons
+          Write-Output ("Q57_SMB_CONFIG_AFTER=" + ($after | ConvertTo-Json -Compress))
+
       - name: Start inert WSL2 SMB capture server
         id: smb
         if: steps.wslsetup.outcome == 'success'
@@ -135,9 +149,7 @@ jobs:
           $unixTemp = '/mnt/' + $env:RUNNER_TEMP.Substring(0, 1).ToLower() + $env:RUNNER_TEMP.Substring(2).Replace('\', '/')
           $wslIp = ((((wsl -d Ubuntu-24.04 -u root -- hostname -I) -join ' ') -split '\s+') | Where-Object { $_ } | Select-Object -First 1)
           if ($wslIp -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "bad WSL IPv4 address: '$wslIp'" }
-          Add-Content -Path (Join-Path $env:SystemRoot 'System32\drivers\etc\hosts') -Value "`r`n$wslIp e53lab.local`r`n" -ErrorAction Stop
           Write-Output "Q57_WSL_IP=$wslIp"
-          Write-Output "Q57_HOST_ALIAS=e53lab.local"
 
           $sh = Join-Path $winRepo 'e53-q57\run_smb.sh'
           [IO.File]::WriteAllText($sh, ((Get-Content -LiteralPath $sh -Raw) -replace "`r`n", "`n"))
@@ -162,7 +174,7 @@ jobs:
             Write-Output '===== smb stderr ====='; Get-Content -LiteralPath $smbErr -ErrorAction SilentlyContinue
             throw 'WSL SMB capture server did not start'
           }
-          "Q57_UNC_HOST=e53lab.local" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "Q57_UNC_HOST=$wslIp" | Out-File -FilePath $env:GITHUB_ENV -Append
           "Q57_SMB_CAPTURE=$capWin" | Out-File -FilePath $env:GITHUB_ENV -Append
           "Q57_SMB_OUT=$smbOut" | Out-File -FilePath $env:GITHUB_ENV -Append
           "Q57_SMB_ERR=$smbErr" | Out-File -FilePath $env:GITHUB_ENV -Append
