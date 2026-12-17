@@ -111,34 +111,6 @@ jobs:
           $live = Get-Process -Id ([int]$srv.Id) -ErrorAction SilentlyContinue
           if ($live) { try { $live.Kill() } catch {}; Write-Output 'SERVER_STOPPED' }
 
-      - name: Run dotnet-svcutil against loopback WSDL with external NTLM import
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:DOTNET_ROOT = $env:H19_DOTNET_DIR
-          $env:DOTNET_ROLL_FORWARD = 'Major'
-          $env:DOTNET_SVCUTIL_TELEMETRY_OPTOUT = '1'
-          $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-          $env:DOTNET_NOLOGO = '1'
-          $env:DOTNET_CLI_HOME = (Join-Path $env:RUNNER_TEMP 'h19home')
-          New-Item -ItemType Directory -Force $env:DOTNET_CLI_HOME | Out-Null
-          $outDir = Join-Path $env:RUNNER_TEMP 'h19out'
-          New-Item -ItemType Directory -Force $outDir | Out-Null
-          $so = Join-Path $env:RUNNER_TEMP 'h19-svcutil.out'
-          $se = Join-Path $env:RUNNER_TEMP 'h19-svcutil.err'
-          $p = Start-Process -FilePath (Join-Path $env:H19_DOTNET_DIR 'dotnet.exe') -ArgumentList @($env:H19_SVCUTIL_DLL,'http://127.0.0.1:18580/remote-cred.wsdl','--reference','h19-r9-lab/H19Models.csproj','--targetFramework','net10.0','--outputDir',$outDir,'--noLogo','--verbosity','Verbose') -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
-          if (-not $p.WaitForExit(240000)) {
-            try { $p.Kill() } catch {}
-            Write-Output 'H19_TOOL_TIMEOUT'
-            Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 60
-          } else {
-            Write-Output "H19_TOOL_EXIT=$($p.ExitCode)"
-            Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 80
-            Write-Output '--- stderr ---'
-            Get-Content $se -ErrorAction SilentlyContinue | Select-Object -Last 20
-          }
-          Get-ChildItem $outDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ("OUT=" + $_.Name) }
-
       - name: Show capture and assert NTLMv2 response
         if: always()
         shell: pwsh
