@@ -1,0 +1,76 @@
+name: v4-h018-mailaddress-idn
+
+on:
+  push:
+    branches: [ "v4-h018-mailaddress-idn-*" ]
+    paths:
+      - "lab/v4-h018/**"
+      - ".github/workflows/v4-h018-mailaddress-idn.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    name: mailaddress-idn (ubuntu, served 10.0.16 + 11.0.1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install served SDKs (10.0.405, 11.0.101)
+        shell: bash
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/sdk10" "$RUNNER_TEMP/sdk11"
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/di.sh"
+          bash "$RUNNER_TEMP/di.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/sdk10" || exit 1
+          bash "$RUNNER_TEMP/di.sh" --version 11.0.101 --install-dir "$RUNNER_TEMP/sdk11" || exit 1
+          echo "sdk10=$("$RUNNER_TEMP/sdk10/dotnet" --version)"
+          echo "sdk11=$("$RUNNER_TEMP/sdk11/dotnet" --version)"
+          echo "runtimes10:"; "$RUNNER_TEMP/sdk10/dotnet" --list-runtimes | grep -E 'NETCore.App (10\.0\.16|11\.0\.)' || true
+          echo "runtimes11:"; "$RUNNER_TEMP/sdk11/dotnet" --list-runtimes | grep -E 'NETCore.App (11\.0\.1|10\.0\.)' || true
+
+      - name: Run net10.0 on served 10.0.16
+        shell: bash
+        run: |
+          set -u
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_ROOT="$RUNNER_TEMP/sdk10"
+          cd lab/v4-h018/Lab10
+          "$RUNNER_TEMP/sdk10/dotnet" run -c Release 2>&1 | tee "$RUNNER_TEMP/v4h018-net10.txt"
+          echo "exit=${PIPESTATUS[0]}"
+
+      - name: Run net11.0 on served 11.0.1
+        shell: bash
+        run: |
+          set -u
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_ROOT="$RUNNER_TEMP/sdk11"
+          cd lab/v4-h018/Lab11
+          "$RUNNER_TEMP/sdk11/dotnet" run -c Release 2>&1 | tee "$RUNNER_TEMP/v4h018-net11.txt"
+          echo "exit=${PIPESTATUS[0]}"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### V4-H018 MailAddress IDN -> SMTP envelope lab (synthetic, inert)"
+            echo "#### net10.0 (served 10.0.16)"
+            echo '```'
+            cat "$RUNNER_TEMP/v4h018-net10.txt" 2>/dev/null || echo "(no net10 output)"
+            echo '```'
+            echo "#### net11.0 (served 11.0.1)"
+            echo '```'
+            cat "$RUNNER_TEMP/v4h018-net11.txt" 2>/dev/null || echo "(no net11 output)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4-h018-evidence
+          path: ${{ runner.temp }}/v4h018-net*.txt
+          if-no-files-found: warn
