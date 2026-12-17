@@ -109,3 +109,17 @@ jobs:
         run: docker run --rm -v "$PWD/lab:/lab" mcr.microsoft.com/dotnet/sdk:11.0.101 bash /lab/build.sh
       - name: Test stock Fedora GDM wrapper truncation
         run: docker run --rm -v "$PWD/lab:/lab" fedora:45 bash /lab/gdm-wrapper-chain.sh
+
+  gdm-wrapper-oo7:
+    name: GDM auth-substack wrapper truncation, Fedora 45 oo7 path
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the inert probes
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build inert .NET 11 probe
+        run: docker run --rm -v "$PWD/lab:/lab" mcr.microsoft.com/dotnet/sdk:11.0.101 bash /lab/build.sh
+      - name: Test stock Fedora GDM wrapper truncation with pam_oo7
+        run: docker run --rm -e GDM_PAM_PKG=pam_oo7 -v "$PWD/lab:/lab" fedora:45 bash /lab/gdm-wrapper-chain.sh

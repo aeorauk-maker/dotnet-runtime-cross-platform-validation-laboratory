@@ -17,8 +17,8 @@ getenforce 2>/dev/null || true
 echo "== dependencies and .NET 11.0.1 =="
 dnf -y --setopt=install_weak_deps=False install \
   curl tar gzip python3 libicu openssl-libs krb5-libs zlib ca-certificates \
-  passwd util-linux gcc pam-devel dnf-plugins-core rpm cpio gnome-keyring-pam >/dev/null
-ls -l /usr/lib64/security/pam_gnome_keyring.so /usr/lib64/security/pam_selinux_permit.so /usr/lib64/security/pam_env.so 2>&1 | tee "$OUT/pam-modules.txt" || true
+  passwd util-linux gcc pam-devel dnf-plugins-core rpm cpio "${GDM_PAM_PKG:-gnome-keyring-pam}" >/dev/null
+ls -l /usr/lib64/security/pam_gnome_keyring.so /usr/lib64/security/pam_oo7.so /usr/lib64/security/pam_selinux_permit.so /usr/lib64/security/pam_env.so 2>&1 | tee "$OUT/pam-modules.txt" || true
 curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
 bash /tmp/dotnet-install.sh --channel 11.0 --version 11.0.1 --runtime dotnet --architecture x64 --install-dir /opt/dotnet --no-path | tee "$OUT/install.log"
 /opt/dotnet/dotnet --info | tee "$OUT/dotnet-info.txt"
