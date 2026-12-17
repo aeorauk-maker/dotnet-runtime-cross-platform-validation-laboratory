@@ -42,12 +42,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+UNC_HOST = "127.0.0.1"
+
+
+class HandlerWithUncHost(Handler):
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        print("WSDL_GET %s" % path, flush=True)
+        name = FILES.get(path)
+        if not name:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        with open(os.path.join(BASE, name), "rb") as f:
+            body = f.read()
+        if name == "remote-unc.wsdl":
+            body = body.replace(b"file://127.0.0.1/", ("file://%s/" % UNC_HOST).encode("ascii"))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
 def main():
+    global UNC_HOST
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=18580)
+    ap.add_argument("--unc-host", default="127.0.0.1")
     args = ap.parse_args()
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print("WSDL_READY port=%d" % args.port, flush=True)
+    UNC_HOST = args.unc_host
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), HandlerWithUncHost)
+    print("WSDL_READY port=%d unc_host=%s" % (args.port, UNC_HOST), flush=True)
     srv.serve_forever()
 
 

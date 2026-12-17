@@ -1,5 +1,5 @@
 name: svcutil UNC import NTLM probe (Windows)
-run-name: "dotnet-svcutil 8.0.0 absolute file:/UNC xsd:import SMB NTLMv2 probe (Windows 2025)"
+run-name: "dotnet-svcutil 8.0.0 absolute file:/UNC xsd:import SMB NTLMv2 probe (Windows 2025 + WSL2)"
 
 on:
   push:
@@ -18,7 +18,7 @@ env:
 jobs:
   windows-svcutil-unc-ntlm:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -64,82 +64,19 @@ jobs:
           if ($lib) { Write-Output ("SVCUTIL_LIB_SHA256=" + (Get-FileHash -Algorithm SHA256 $lib.FullName).Hash.ToLower()) }
           "H19_SVCUTIL_DLL=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Create local SMB share and configure pktmon loopback capture
+      - name: Install Ubuntu WSL2 distro and impacket capture server
         shell: pwsh
+        timeout-minutes: 15
         run: |
           $ErrorActionPreference = 'Stop'
-          $shareDir = 'C:\h19share'
-          New-Item -ItemType Directory -Force $shareDir | Out-Null
-          Copy-Item 'h19-r10-lab/share/h19-unc.xsd' (Join-Path $shareDir 'h19-unc.xsd') -Force
-          Remove-SmbShare -Name H19SHARE -Force -ErrorAction SilentlyContinue
-          New-SmbShare -Name H19SHARE -Path $shareDir -ReadAccess 'Everyone' | Out-Null
-          Get-SmbShare -Name H19SHARE | Format-List Name,Path,Description | Out-String | Write-Output
-          Get-ChildItem $shareDir | Format-Table Name,Length | Out-String | Write-Output
-          Write-Output '===== pktmon list ====='
-          pktmon list | Out-String | Write-Output
-          pktmon filter remove 2>$null | Out-Null
-          pktmon filter add -p 445 -t tcp | Out-String | Write-Output
-          Write-Output '===== pktmon filter list ====='
-          pktmon filter list | Out-String | Write-Output
+          wsl --version
+          wsl --install -d Ubuntu-24.04 --no-launch
+          if ($LASTEXITCODE -ne 0) { throw "wsl --install failed $LASTEXITCODE" }
+          wsl -l -v
+          wsl -d Ubuntu-24.04 -u root -- bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null && python3 -m venv /opt/h19venv && /opt/h19venv/bin/pip install -q --disable-pip-version-check impacket==0.13.1 && /opt/h19venv/bin/python -c 'import impacket; print(\"IMPACKET_OK\")'"
+          if ($LASTEXITCODE -ne 0) { throw "WSL capture-server setup failed $LASTEXITCODE" }
 
-      - name: Start loopback WSDL server
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $wOut = Join-Path $env:RUNNER_TEMP 'h19-wsdl.out'
-          $wErr = Join-Path $env:RUNNER_TEMP 'h19-wsdl.err'
-          $w = Start-Process -FilePath 'python' -ArgumentList @('h19-r10-lab/wsdl_server.py','--port','18580') -RedirectStandardOutput $wOut -RedirectStandardError $wErr -PassThru -NoNewWindow
-          "H19_WSDL_OUT=$wOut" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "H19_WSDL_ERR=$wErr" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "H19_WSDL_PID=$($w.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          $ready = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            Start-Sleep -Milliseconds 500
-            if (Test-Path $wOut) {
-              $t = Get-Content $wOut -Raw -ErrorAction SilentlyContinue
-              if ($t -match 'WSDL_READY') { $ready = $true; break }
-            }
-            if ($w.HasExited) { break }
-          }
-          Write-Output "WSDL_READY=$ready"
-          if (-not $ready) {
-            Get-Content $wOut -ErrorAction SilentlyContinue
-            Get-Content $wErr -ErrorAction SilentlyContinue
-            exit 1
-          }
-
-      - name: Control probe - direct local SMB access to H19SHARE under pktmon
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $etl = Join-Path $env:RUNNER_TEMP 'h19-smbprobe.etl'
-          $pcap = Join-Path $env:RUNNER_TEMP 'h19-smbprobe.pcapng'
-          $json = Join-Path $env:RUNNER_TEMP 'h19-smbprobe.json'
-          Remove-Item $etl,$pcap,$json -ErrorAction SilentlyContinue
-          pktmon stop 2>$null | Out-Null
-          pktmon start --capture --pkt-size 0 --file-name $etl | Out-String | Write-Output
-          Start-Sleep -Seconds 1
-          $probePath = '\\' + $env:COMPUTERNAME + '\H19SHARE\h19-unc.xsd'
-          Write-Output "SMBPROBE_PATH=$probePath"
-          $exists = Test-Path -LiteralPath $probePath
-          Write-Output "SMBPROBE_EXISTS=$exists"
-          if ($exists) {
-            $content = Get-Content -LiteralPath $probePath -Raw
-            Write-Output ("SMBPROBE_CONTENT_LEN=" + $content.Length)
-          }
-          pktmon stop | Out-String | Write-Output
-          Start-Sleep -Milliseconds 700
-          pktmon etl2pcap $etl --out $pcap | Out-String | Write-Output
-          if (Test-Path $pcap) {
-            python h19-r10-lab/ntlm_from_pcapng.py $pcap $json | Out-String | Write-Output
-            $j = Get-Content $json -Raw | ConvertFrom-Json
-            $v2 = @($j.type3 | Where-Object { $_.looks_like_ntlmv2 -eq $true }).Count
-            Write-Output ("SMBPROBE_TYPE3=" + $j.type3_count + " SMBPROBE_NTLMV2=" + $v2)
-          } else {
-            Write-Output 'SMBPROBE_NO_PCAP'
-          }
-
-      - name: Run negative (no import) then positive (UNC import) under pktmon loopback capture
+      - name: Run negative (no import) then positive (UNC import) against WSL2 SMB capture server
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -151,18 +88,81 @@ jobs:
           $env:DOTNET_CLI_HOME = (Join-Path $env:RUNNER_TEMP 'h19home')
           New-Item -ItemType Directory -Force $env:DOTNET_CLI_HOME | Out-Null
 
-          function Invoke-CapturedSvcutil {
+          # Paths on both sides.
+          $winTemp = $env:RUNNER_TEMP
+          $winRepo = (Get-Location).Path
+          $unixTemp = '/mnt/' + $winTemp.Substring(0, 1).ToLower() + $winTemp.Substring(2).Replace('\', '/')
+          $unixRepo = '/mnt/' + $winRepo.Substring(0, 1).ToLower() + $winRepo.Substring(2).Replace('\', '/')
+          $wslIp = ((((wsl -d Ubuntu-24.04 -u root -- hostname -I) -join ' ') -split '\s+') | Where-Object { $_ } | Select-Object -First 1)
+          if ($wslIp -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "bad WSL IPv4 address: '$wslIp'" }
+          Write-Output "H19_WSL_IP=$wslIp"
+          Write-Output "H19_UNIX_REPO=$unixRepo"
+          Write-Output "H19_UNIX_TEMP=$unixTemp"
+          "H19_WSL_IP=$wslIp" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          # The Windows SMB client must be willing to negotiate with the capture server.
+          try {
+            Set-SmbClientConfiguration -RequireSecuritySignature $false -Force | Out-Null
+            Set-SmbClientConfiguration -EnableSecuritySignature $true -Force | Out-Null
+            Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -Force | Out-Null
+            Get-SmbClientConfiguration | Select-Object RequireSecuritySignature,EnableSecuritySignature,EnableInsecureGuestLogons | Format-List | Out-String | Write-Output
+          } catch {
+            Write-Output "SMBCFG_ERR=$($_.Exception.Message)"
+          }
+
+          # Start the WSL2 SMB capture server (Linux 445; no srvnet conflict).
+          $capWin = Join-Path $winTemp 'h19-smb-capture.json'
+          Remove-Item $capWin -ErrorAction SilentlyContinue
+          $capUnix = "$unixTemp/h19-smb-capture.json"
+          $smbOut = Join-Path $winTemp 'h19-smb.out'
+          $smbErr = Join-Path $winTemp 'h19-smb.err'
+          $smb = Start-Process -FilePath 'wsl.exe' -ArgumentList @('-d','Ubuntu-24.04','-u','root','--','bash',"$unixRepo/h19-r10-lab/run_smb.sh",$capUnix) -RedirectStandardOutput $smbOut -RedirectStandardError $smbErr -PassThru -NoNewWindow
+
+          $smbReady = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 500
+            try {
+              if (Test-NetConnection -ComputerName $wslIp -Port 445 -InformationLevel Quiet -WarningAction SilentlyContinue) { $smbReady = $true; break }
+            } catch {}
+            if ($smb.HasExited) { break }
+          }
+          Write-Output "H19_WSL_SMB_READY=$smbReady"
+          if (-not $smbReady) {
+            Write-Output '===== smb stdout ====='; Get-Content $smbOut -ErrorAction SilentlyContinue
+            Write-Output '===== smb stderr ====='; Get-Content $smbErr -ErrorAction SilentlyContinue
+            exit 1
+          }
+
+          # Start the loopback WSDL server (origin A, unauthenticated).
+          $wOut = Join-Path $winTemp 'h19-wsdl.out'
+          $wErr = Join-Path $winTemp 'h19-wsdl.err'
+          $w = Start-Process -FilePath 'python' -ArgumentList @('h19-r10-lab/wsdl_server.py','--port','18580','--unc-host',$wslIp) -RedirectStandardOutput $wOut -RedirectStandardError $wErr -PassThru -NoNewWindow
+          $wsdlReady = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 500
+            if (Test-Path $wOut) {
+              $t = Get-Content $wOut -Raw -ErrorAction SilentlyContinue
+              if ($t -match 'WSDL_READY') { $wsdlReady = $true; break }
+            }
+            if ($w.HasExited) { break }
+          }
+          Write-Output "H19_WSDL_READY=$wsdlReady"
+          if (-not $wsdlReady) {
+            Write-Output '===== wsdl stdout ====='; Get-Content $wOut -ErrorAction SilentlyContinue
+            Write-Output '===== wsdl stderr ====='; Get-Content $wErr -ErrorAction SilentlyContinue
+            exit 1
+          }
+          "H19_WSDL_OUT=$wOut" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SMB_OUT=$smbOut" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SMB_ERR=$smbErr" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_WSDL_ERR=$wErr" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SMB_CAPTURE=$capWin" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          function Invoke-Svcutil {
             param([string]$Wsdl, [string]$OutDir, [string]$Tag)
             New-Item -ItemType Directory -Force $OutDir | Out-Null
-            $etl = Join-Path $env:RUNNER_TEMP ("h19-" + $Tag + ".etl")
-            $pcap = Join-Path $env:RUNNER_TEMP ("h19-" + $Tag + ".pcapng")
-            $json = Join-Path $env:RUNNER_TEMP ("h19-" + $Tag + ".json")
-            Remove-Item $etl,$pcap,$json -ErrorAction SilentlyContinue
-            pktmon stop 2>$null | Out-Null
-            pktmon start --capture --pkt-size 0 --file-name $etl | Out-String | Write-Output
-            Start-Sleep -Seconds 1
-            $so = Join-Path $env:RUNNER_TEMP ("h19-svcutil-" + $Tag + ".out")
-            $se = Join-Path $env:RUNNER_TEMP ("h19-svcutil-" + $Tag + ".err")
+            $so = Join-Path $winTemp ("h19-svcutil-" + $Tag + ".out")
+            $se = Join-Path $winTemp ("h19-svcutil-" + $Tag + ".err")
             $argList = @($env:H19_SVCUTIL_DLL, ("http://127.0.0.1:18580/" + $Wsdl), '--reference', 'h19-r10-lab/H19Models.csproj', '--targetFramework', 'net10.0', '--outputDir', $OutDir, '--noLogo', '--verbosity', 'Verbose')
             $p = Start-Process -FilePath (Join-Path $env:H19_DOTNET_DIR 'dotnet.exe') -ArgumentList $argList -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
             if (-not $p.WaitForExit(240000)) {
@@ -176,88 +176,81 @@ jobs:
             Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 60
             Write-Output ("===== svcutil " + $Tag + " stderr tail =====")
             Get-Content $se -ErrorAction SilentlyContinue | Select-Object -Last 30
-            pktmon stop | Out-String | Write-Output
-            Start-Sleep -Milliseconds 700
-            if (Test-Path $etl) {
-              pktmon etl2pcap $etl --out $pcap | Out-String | Write-Output
-            }
-            if (Test-Path $pcap) {
-              python h19-r10-lab/ntlm_from_pcapng.py $pcap $json | Out-String | Write-Output
-            } else {
-              Write-Output ("NO_PCAP_" + $Tag)
-            }
+            "H19_SVCUTIL_" + $Tag + "_OUT=$so" | Out-File -FilePath $env:GITHUB_ENV -Append
           }
 
           # --- Negative control: self-contained WSDL, no external import ---
-          $outNeg = Join-Path $env:RUNNER_TEMP 'h19out-neg'
-          Invoke-CapturedSvcutil -Wsdl 'remote-noimport.wsdl' -OutDir $outNeg -Tag 'neg'
+          $outNeg = Join-Path $winTemp 'h19out-neg'
+          Remove-Item $capWin -ErrorAction SilentlyContinue
+          Invoke-Svcutil -Wsdl 'remote-noimport.wsdl' -OutDir $outNeg -Tag 'neg'
           $negExit = $script:H19_LAST_EXIT
           $negRef = Test-Path (Join-Path $outNeg 'Reference.cs')
-          $negJson = Join-Path $env:RUNNER_TEMP 'h19-neg.json'
-          $negType3 = 0
+          $negCount = 0
           $negV2 = 0
-          if (Test-Path $negJson) {
-            $j = Get-Content $negJson -Raw | ConvertFrom-Json
-            $negType3 = [int]$j.type3_count
-            $negV2 = @($j.type3 | Where-Object { $_.looks_like_ntlmv2 -eq $true }).Count
+          if (Test-Path $capWin) {
+            $recs = @(Get-Content $capWin -Raw | ConvertFrom-Json)
+            $negCount = $recs.Count
+            $negV2 = @($recs | Where-Object { $_.looks_like_ntlmv2 -eq $true }).Count
           }
-          Write-Output "H19_NEG_TOOL_EXIT=$negExit H19_NEG_REF=$negRef H19_NEG_TYPE3=$negType3 H19_NEG_NTLMV2=$negV2"
+          Write-Output "H19_NEG_TOOL_EXIT=$negExit H19_NEG_REF=$negRef H19_NEG_SMB_RECORDS=$negCount H19_NEG_NTLMV2=$negV2"
           "H19_NEG_TOOL_EXIT=$negExit" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_NEG_REF=$negRef" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "H19_NEG_TYPE3=$negType3" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_NEG_SMB_RECORDS=$negCount" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_NEG_NTLMV2=$negV2" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "H19_NEG_JSON=$negJson" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-          # --- Positive: remote WSDL names file://127.0.0.1/H19SHARE/h19-unc.xsd (UNC) ---
-          $outPos = Join-Path $env:RUNNER_TEMP 'h19out-pos'
-          Invoke-CapturedSvcutil -Wsdl 'remote-unc.wsdl' -OutDir $outPos -Tag 'pos'
+          # --- Positive: remote WSDL names file://<WSL-IP>/H19SHARE/h19-unc.xsd (UNC) ---
+          $outPos = Join-Path $winTemp 'h19out-pos'
+          Invoke-Svcutil -Wsdl 'remote-unc.wsdl' -OutDir $outPos -Tag 'pos'
           $posExit = $script:H19_LAST_EXIT
           $posRef = Test-Path (Join-Path $outPos 'Reference.cs')
           $posRefText = if ($posRef) { Get-Content (Join-Path $outPos 'Reference.cs') -Raw } else { '' }
           $posHits = ($posRefText -match 'H19UncEcho') -and ($posRefText -match 'urn:h19:unc')
-          $posJson = Join-Path $env:RUNNER_TEMP 'h19-pos.json'
-          $posType3 = 0
+          $posCount = 0
           $posV2 = $false
           $posUser = ''
           $posDomain = ''
           $posNtLen = 0
-          $posRespType = ''
-          $posFlags = ''
-          if (Test-Path $posJson) {
-            $j = Get-Content $posJson -Raw | ConvertFrom-Json
-            $posType3 = [int]$j.type3_count
-            $hit = $j.type3 | Where-Object { $_.looks_like_ntlmv2 -eq $true } | Select-Object -First 1
+          $posResp = ''
+          if (Test-Path $capWin) {
+            $recs = @(Get-Content $capWin -Raw | ConvertFrom-Json)
+            $posCount = $recs.Count
+            $hit = $recs | Where-Object { $_.looks_like_ntlmv2 -eq $true } | Select-Object -First 1
             if ($hit) {
               $posV2 = $true
               $posUser = $hit.user
               $posDomain = $hit.domain
               $posNtLen = $hit.nt_response_len
-              $posRespType = $hit.ntlmv2_resp_type
-              $posFlags = $hit.flags
+              $posResp = $hit.ntlmv2_resp_type
             }
           }
-          Write-Output "H19_POS_TOOL_EXIT=$posExit H19_POS_REF=$posRef H19_POS_IMPORTED_TYPE=$posHits H19_POS_TYPE3=$posType3 H19_POS_NTLMV2=$posV2 user=$posUser domain=$posDomain nt_response_len=$posNtLen resp_type=$posRespType flags=$posFlags"
+          Write-Output "H19_POS_TOOL_EXIT=$posExit H19_POS_REF=$posRef H19_POS_IMPORTED_TYPE=$posHits H19_POS_SMB_RECORDS=$posCount H19_POS_NTLMV2=$posV2 user=$posUser domain=$posDomain nt_response_len=$posNtLen resp_type=$posResp"
           "H19_POS_TOOL_EXIT=$posExit" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_POS_REF=$posRef" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_POS_IMPORTED_TYPE=$posHits" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "H19_POS_TYPE3=$posType3" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_POS_SMB_RECORDS=$posCount" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_POS_NTLMV2=$posV2" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "H19_POS_JSON=$posJson" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Show captured NTLM metadata and assert negative-clean / NTLMv2
+          # Stop the capture/WSDL servers started in this step.
+          try { $w.Kill() } catch {}
+          try { $smb.Kill() } catch {}
+          wsl -d Ubuntu-24.04 -u root -- pkill -f smb_capture.py 2>$null | Out-Null
+
+      - name: Show capture and assert negative-clean / NTLMv2
         if: always()
         shell: pwsh
         run: |
           Write-Output '===== WSDL server stdout ====='
           Get-Content $env:H19_WSDL_OUT -ErrorAction SilentlyContinue
-          Write-Output '===== NEGATIVE NTLM metadata (digests only) ====='
-          Get-Content $env:H19_NEG_JSON -ErrorAction SilentlyContinue
-          Write-Output '===== POSITIVE NTLM metadata (digests only) ====='
-          Get-Content $env:H19_POS_JSON -ErrorAction SilentlyContinue
+          Write-Output '===== SMB capture server stdout (redacted) ====='
+          Get-Content $env:H19_SMB_OUT -ErrorAction SilentlyContinue
+          Write-Output '===== SMB capture server stderr ====='
+          Get-Content $env:H19_SMB_ERR -ErrorAction SilentlyContinue
+          Write-Output '===== capture JSON (digests only) ====='
+          Get-Content $env:H19_SMB_CAPTURE -ErrorAction SilentlyContinue
 
           $ok = $true
           if ($env:H19_NEG_NTLMV2 -ne '0') {
-            Write-Output "NEGATIVE_CONTAMINATED ntlmv2=$($env:H19_NEG_NTLMV2) type3=$($env:H19_NEG_TYPE3)"
+            Write-Output "NEGATIVE_CONTAMINATED ntlmv2=$($env:H19_NEG_NTLMV2) records=$($env:H19_NEG_SMB_RECORDS)"
             $ok = $false
           }
           if ($env:H19_POS_IMPORTED_TYPE -eq 'True') {
@@ -278,10 +271,4 @@ jobs:
             Write-Output 'PROOF_UNC_SMB_NTLMV2_CAPTURED'
           } else {
             exit 1
-          }
-
-          $wp = [int]([Environment]::GetEnvironmentVariable('H19_WSDL_PID'))
-          if ($wp) {
-            $live = Get-Process -Id $wp -ErrorAction SilentlyContinue
-            if ($live) { try { $live.Kill() } catch {} }
           }
