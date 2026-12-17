@@ -14,7 +14,7 @@ public sealed class H64Analyzer : DiagnosticAnalyzer
         title: "H64 probe",
         messageFormat: "H64 probe executed in process {0}",
         category: "H64",
-        defaultSeverity: DiagnosticSeverity.Info,
+        defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Rule);
