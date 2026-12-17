@@ -1,0 +1,84 @@
+name: v4-h067 fragment request-target guard
+
+on:
+  push:
+    branches: [v4-h067-fragment-target]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        tfm: [net10.0, net11.0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: dotnet --list-sdks && dotnet --list-runtimes
+      - name: Build and probe Kestrel fragment target handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/probe && mkdir -p /tmp/probe && cd /tmp/probe
+          cat > Probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > Program.cs <<'CS'
+          if (args.Contains("--allow-fragment"))
+          {
+              AppContext.SetSwitch("Microsoft.AspNetCore.Server.Kestrel.AllowFragmentInRequestTarget", true);
+          }
+          var port = args.Contains("--allow-fragment") ? "5200" : "5199";
+          var builder = WebApplication.CreateBuilder(args);
+          builder.WebHost.UseUrls("http://127.0.0.1:" + port);
+          var app = builder.Build();
+          app.MapGet("/{**path}", (HttpContext ctx) =>
+          {
+              var raw = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()!.RawTarget;
+              return Results.Text("HIT path=" + ctx.Request.Path + " raw=" + raw);
+          });
+          app.Run();
+          CS
+          dotnet build -c Release
+          (dotnet run -c Release --no-build > /tmp/probe/app-default.log 2>&1 &)
+          (dotnet run -c Release --no-build -- --allow-fragment > /tmp/probe/app-allow.log 2>&1 &)
+          sleep 12
+          python3 - <<'PY'
+          import socket
+
+          def send(port, req):
+              s = socket.create_connection(("127.0.0.1", port), 5)
+              s.sendall(req)
+              s.settimeout(3)
+              data = b""
+              try:
+                  while True:
+                      c = s.recv(4096)
+                      if not c:
+                          break
+                      data += c
+              except Exception:
+                  pass
+              s.close()
+              return data.split(b"\r\n", 1)[0].decode("latin1")
+
+          for label, port in (("default", 5199), ("allow-switch", 5200)):
+              for p in ["/a", "/a#b", "/a?q=1#f", "/a%23b"]:
+                  req = f"GET {p} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode()
+                  print("RESULT", label, p, "->", send(port, req))
+          PY
+          echo "=== default app log ==="; tail -15 /tmp/probe/app-default.log
+          echo "=== allow app log ==="; tail -15 /tmp/probe/app-allow.log
