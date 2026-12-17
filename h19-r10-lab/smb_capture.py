@@ -93,7 +93,9 @@ def main():
     args = ap.parse_args()
 
     challenge = os.urandom(8).hex()
-    server = smbserver.SimpleSMBServer(listenAddress="0.0.0.0", listenPort=args.port)
+    # Bind IPv4 loopback explicitly: the lab host's IPv6 445 listener may remain
+    # after LanmanServer is stopped, while 127.0.0.1:445 is free.
+    server = smbserver.SimpleSMBServer(listenAddress="127.0.0.1", listenPort=args.port)
     server.addShare("H19SHARE", args.share_path, "H19 inert lab", readOnly="yes")
     server.setSMB2Support(True)
     server.setSMBChallenge(challenge)

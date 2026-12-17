@@ -82,11 +82,18 @@ jobs:
           Write-Output "LANMANSERVER_STATUS=$($svc.Status)"
           $listen = Get-NetTCPConnection -LocalPort 445 -State Listen -ErrorAction SilentlyContinue
           if ($listen) {
-            Write-Output 'PORT445_BUSY'
-            $listen | Format-Table | Out-String | Write-Output
+            $listen | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table | Out-String | Write-Output
+            foreach ($l in $listen) {
+              $proc = Get-Process -Id $l.OwningProcess -ErrorAction SilentlyContinue
+              Write-Output ("PORT445_OWNER local=" + $l.LocalAddress + " pid=" + $l.OwningProcess + " name=" + $proc.ProcessName)
+            }
+          }
+          $listenV4 = $listen | Where-Object { $_.LocalAddress -notlike '*:*' }
+          if ($listenV4) {
+            Write-Output 'PORT445_IPV4_BUSY'
             exit 1
           }
-          Write-Output 'PORT445_FREE'
+          Write-Output 'PORT445_IPV4_FREE'
 
           # This lab host's SMB client must be willing to negotiate with our capture server.
           try {
