@@ -37,12 +37,20 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "11.0.101"
-      - name: Show toolchain
+      - name: Show toolchain and served-bits hashes
         shell: bash
         run: |
           set -eu
           dotnet --version
           dotnet --list-runtimes
+          if command -v sha256sum >/dev/null 2>&1; then SH=sha256sum; else SH="shasum -a 256"; fi
+          for d in "$(dirname "$(command -v dotnet)")/shared/Microsoft.NETCore.App/11.0.1" "$HOME/.dotnet/shared/Microsoft.NETCore.App/11.0.1" "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.1"; do
+            if [ -f "$d/System.IO.Compression.dll" ]; then
+              echo "served_bits_dir=$d"
+              $SH "$d/System.IO.Compression.dll"
+              ls -l "$d/System.IO.Compression.dll"
+            fi
+          done
       - name: Build and run inert lab
         shell: bash
         run: |
