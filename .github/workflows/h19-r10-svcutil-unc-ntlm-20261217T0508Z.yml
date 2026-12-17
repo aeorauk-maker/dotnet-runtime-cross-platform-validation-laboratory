@@ -75,11 +75,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
 
-          # Free port 445 by stopping the local SMB server service (this is the lab host).
+          # Free port 445 by stopping the local SMB server stack (this is the lab host).
+          # srvnet owns the listening socket; srv2 and LanmanServer sit above it.
           Stop-Service -Name LanmanServer -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 2
+          sc.exe config LanmanServer start= disabled | Out-String | Write-Output
+          sc.exe stop srv2 | Out-String | Write-Output
+          sc.exe stop srvnet | Out-String | Write-Output
+          Start-Sleep -Seconds 3
           $svc = Get-Service -Name LanmanServer
           Write-Output "LANMANSERVER_STATUS=$($svc.Status)"
+          netsh int ipv4 show excludedportrange protocol=tcp | Out-String | Write-Output
           $listen = Get-NetTCPConnection -LocalPort 445 -State Listen -ErrorAction SilentlyContinue
           if ($listen) {
             $listen | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table | Out-String | Write-Output
@@ -88,12 +93,11 @@ jobs:
               Write-Output ("PORT445_OWNER local=" + $l.LocalAddress + " pid=" + $l.OwningProcess + " name=" + $proc.ProcessName)
             }
           }
-          $listenV4 = $listen | Where-Object { $_.LocalAddress -notlike '*:*' }
-          if ($listenV4) {
-            Write-Output 'PORT445_IPV4_BUSY'
+          if ($listen) {
+            Write-Output 'PORT445_BUSY'
             exit 1
           }
-          Write-Output 'PORT445_IPV4_FREE'
+          Write-Output 'PORT445_FREE'
 
           # This lab host's SMB client must be willing to negotiate with our capture server.
           try {
