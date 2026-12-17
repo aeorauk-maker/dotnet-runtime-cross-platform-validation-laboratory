@@ -196,7 +196,7 @@ run_train() {
 
   # Peer SecCode consumer: a separate process validates the app's requirement against the hijacked PID.
   cp "$ROOT/build/libq18_peer.dylib" "$extracted"
-  req=$(sed -n 's/^designated => //p' "build/requirement-$train.txt" | head -1)
+  req=$(sed -n 's/^# designated => //p; s/^designated => //p' "build/requirement-$train.txt" | head -1)
   if [ -z "$req" ]; then say "FATAL: no designated requirement for $app"; fail=$((fail + 1)); return; fi
   say "peer_requirement=$req"
   peer_out="$ROOT/build/peer-app-$train.log"
