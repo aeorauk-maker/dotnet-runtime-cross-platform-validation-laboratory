@@ -1,6 +1,4 @@
 name: V4-H014 CORS wildcard-subdomain origin matching probe
-run-name: "V4-H014 CORS wildcard matcher (${{ matrix.sdk }})"
-
 on:
   push:
     branches: [ v4-h014-cors-20261217T1728Z ]
