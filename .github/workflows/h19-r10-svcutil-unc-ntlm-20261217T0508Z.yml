@@ -75,6 +75,8 @@ jobs:
           wsl -l -v
           $winRepo = (Get-Location).Path
           $unixRepo = '/mnt/' + $winRepo.Substring(0, 1).ToLower() + $winRepo.Substring(2).Replace('\', '/')
+          $sh = Join-Path $winRepo 'h19-r10-lab\wsl_setup.sh'
+          [IO.File]::WriteAllText($sh, ((Get-Content $sh -Raw) -replace "`r`n", "`n"))
           wsl -d Ubuntu-24.04 -u root -- bash "$unixRepo/h19-r10-lab/wsl_setup.sh"
           if ($LASTEXITCODE -ne 0) { throw "WSL capture-server setup failed $LASTEXITCODE" }
 
@@ -113,6 +115,8 @@ jobs:
           }
 
           # Start the WSL2 SMB capture server (Linux 445; no srvnet conflict).
+          $sh = Join-Path $winRepo 'h19-r10-lab\run_smb.sh'
+          [IO.File]::WriteAllText($sh, ((Get-Content $sh -Raw) -replace "`r`n", "`n"))
           $capWin = Join-Path $winTemp 'h19-smb-capture.json'
           Remove-Item $capWin -ErrorAction SilentlyContinue
           $capUnix = "$unixTemp/h19-smb-capture.json"
