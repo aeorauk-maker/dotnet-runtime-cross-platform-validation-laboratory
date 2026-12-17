@@ -1,0 +1,1 @@
+D:\a\_temp\q57-work-11.0.101\roottd_http_default\probe.proj(3,5): error MSB3704: Unable to load the specified Xslt because it contains a DTD. DTDs are prohibited by default for security reasons. Remove the DTD, or if you trust the input, set "ProhibitDtd" to "false" on the "XslTransformation" task to ignore DTDs.

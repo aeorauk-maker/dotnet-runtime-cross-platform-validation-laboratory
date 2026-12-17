@@ -1,0 +1,569 @@
+{
+  "utc": "2026-12-17T10:36:25Z",
+  "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+  "python": "3.12.16",
+  "sdk": "10.0.405",
+  "tfm": "net10.0",
+  "dotnet": "/home/runner/work/_temp/dotnet-10.0.405/dotnet",
+  "http_port": 35171,
+  "repair_build": {
+    "rc": 0,
+    "tfm": "net10.0",
+    "output_tail": "  Determining projects to restore...\n  Restored /home/runner/work/_temp/q57-work-10.0.405/repair_probe_src/RepairProbe.csproj (in 77 ms).\n  RepairProbe -> /home/runner/work/_temp/q57-work-10.0.405/repair_bin/RepairProbe.dll\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed 00:00:02.61\n"
+  },
+  "records": {
+    "baseline_noinclude": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "baseline_noinclude",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>baseline</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "include_http_default": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_default",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:17Z",
+          "method": "GET",
+          "path": "/arm-include-default/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "include_http_explicit_false": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_explicit_false",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:17Z",
+          "method": "GET",
+          "path": "/arm-include-false/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "include_http_explicit_true": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_explicit_true",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:18Z",
+          "method": "GET",
+          "path": "/arm-include-true/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "import_http_default": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "import_http_default",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:18Z",
+          "method": "GET",
+          "path": "/arm-import/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "include_http_inline_content": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_inline_content",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:18Z",
+          "method": "GET",
+          "path": "/arm-inline/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "document_http_default": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "document_http_default",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "script_msxsl_default": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "script_msxsl_default",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false,
+      "script_marker_file_exists": false
+    },
+    "roottd_http_default": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "roottd_http_default",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "remote_invalid_content": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "remote_invalid_content",
+      "rc": 1,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:20Z",
+          "method": "GET",
+          "path": "/arm-invalid/invalid.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false,
+      "remote_canary_seen_in_build_output": false
+    },
+    "remote_redirect_include": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "remote_redirect_include",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:20Z",
+          "method": "GET",
+          "path": "/arm-redirect/redir"
+        },
+        {
+          "utc": "2026-12-17T10:36:20Z",
+          "method": "GET",
+          "path": "/arm-redirect/mod.xsl"
+        }
+      ],
+      "server_hit_count": 2,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "local_relative_include": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_relative_include",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "local_absolute_file_include": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_absolute_file_include",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "local_missing_include": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_missing_include",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    "local_existing_nonstylesheet_include": {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_existing_nonstylesheet_include",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false,
+      "local_canary_seen_in_build_output": false
+    },
+    "repair_original_http": {
+      "kind": "repair-emulation",
+      "arm": "repair_original_http",
+      "mode": "original",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:24Z",
+          "method": "GET",
+          "path": "/arm-repair/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1
+    },
+    "repair_restricted_http": {
+      "kind": "repair-emulation",
+      "arm": "repair_restricted_http",
+      "mode": "repair",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0
+    },
+    "repair_original_local": {
+      "kind": "repair-emulation",
+      "arm": "repair_original_local",
+      "mode": "original",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0
+    },
+    "repair_restricted_local": {
+      "kind": "repair-emulation",
+      "arm": "repair_restricted_local",
+      "mode": "repair",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0
+    }
+  },
+  "arms": [
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "baseline_noinclude",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>baseline</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_default",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:17Z",
+          "method": "GET",
+          "path": "/arm-include-default/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_explicit_false",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:17Z",
+          "method": "GET",
+          "path": "/arm-include-false/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_explicit_true",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:18Z",
+          "method": "GET",
+          "path": "/arm-include-true/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "import_http_default",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:18Z",
+          "method": "GET",
+          "path": "/arm-import/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "include_http_inline_content",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:18Z",
+          "method": "GET",
+          "path": "/arm-inline/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "document_http_default",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "script_msxsl_default",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false,
+      "script_marker_file_exists": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "roottd_http_default",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "remote_invalid_content",
+      "rc": 1,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:20Z",
+          "method": "GET",
+          "path": "/arm-invalid/invalid.xsl"
+        }
+      ],
+      "server_hit_count": 1,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false,
+      "remote_canary_seen_in_build_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "remote_redirect_include",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:20Z",
+          "method": "GET",
+          "path": "/arm-redirect/redir"
+        },
+        {
+          "utc": "2026-12-17T10:36:20Z",
+          "method": "GET",
+          "path": "/arm-redirect/mod.xsl"
+        }
+      ],
+      "server_hit_count": 2,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_relative_include",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_absolute_file_include",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": true,
+      "out_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><out>included</out>",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_missing_include",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false
+    },
+    {
+      "kind": "msbuild-xsltransformation",
+      "arm": "local_existing_nonstylesheet_include",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0,
+      "out_exists": false,
+      "out_text": "",
+      "remote_canary_in_output": false,
+      "local_canary_in_output": false,
+      "script_marker_in_output": false,
+      "local_canary_seen_in_build_output": false
+    },
+    {
+      "kind": "repair-emulation",
+      "arm": "repair_original_http",
+      "mode": "original",
+      "rc": 0,
+      "server_hits": [
+        {
+          "utc": "2026-12-17T10:36:24Z",
+          "method": "GET",
+          "path": "/arm-repair/mod.xsl"
+        }
+      ],
+      "server_hit_count": 1
+    },
+    {
+      "kind": "repair-emulation",
+      "arm": "repair_restricted_http",
+      "mode": "repair",
+      "rc": 1,
+      "server_hits": [],
+      "server_hit_count": 0
+    },
+    {
+      "kind": "repair-emulation",
+      "arm": "repair_original_local",
+      "mode": "original",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0
+    },
+    {
+      "kind": "repair-emulation",
+      "arm": "repair_restricted_local",
+      "mode": "repair",
+      "rc": 0,
+      "server_hits": [],
+      "server_hit_count": 0
+    }
+  ],
+  "assertions": {
+    "baseline_noinclude_success_no_fetch": true,
+    "default_include_http_success_and_fetch": true,
+    "explicit_false_include_http_success_and_fetch": true,
+    "document_blocked_without_fetch": true,
+    "script_blocked_no_marker": true,
+    "roottd_blocked_without_fetch": true,
+    "remote_invalid_fetched_no_canary_reflection": true,
+    "local_relative_include_still_works": true,
+    "local_nonstylesheet_no_content_reflection": true,
+    "repair_probe_built": true,
+    "repair_original_http_fetches": true,
+    "repair_restricted_blocks_http": true,
+    "repair_preserves_local_include": true
+  }
+}
