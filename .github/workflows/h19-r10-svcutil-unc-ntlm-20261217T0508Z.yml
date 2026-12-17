@@ -73,7 +73,9 @@ jobs:
           wsl --install -d Ubuntu-24.04 --no-launch
           if ($LASTEXITCODE -ne 0) { throw "wsl --install failed $LASTEXITCODE" }
           wsl -l -v
-          wsl -d Ubuntu-24.04 -u root -- bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null && python3 -m venv /opt/h19venv && /opt/h19venv/bin/pip install -q --disable-pip-version-check impacket==0.13.1 && /opt/h19venv/bin/python -c 'import impacket; print(\"IMPACKET_OK\")'"
+          $winRepo = (Get-Location).Path
+          $unixRepo = '/mnt/' + $winRepo.Substring(0, 1).ToLower() + $winRepo.Substring(2).Replace('\', '/')
+          wsl -d Ubuntu-24.04 -u root -- bash "$unixRepo/h19-r10-lab/wsl_setup.sh"
           if ($LASTEXITCODE -ne 0) { throw "WSL capture-server setup failed $LASTEXITCODE" }
 
       - name: Run negative (no import) then positive (UNC import) against WSL2 SMB capture server
