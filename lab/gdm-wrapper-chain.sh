@@ -37,9 +37,14 @@ for pamfile in $(find /tmp/e21-gdm -path '*/pam.d/*' -type f); do
   echo "=== $pamfile ==="
   cat "$pamfile"
 done | tee "$OUT/gdm-pam-from-rpm.txt"
-install -m 0644 /tmp/e21-gdm/usr/lib/pam.d/gdm-password /etc/pam.d/gdm-password
-install -m 0644 /tmp/e21-gdm/usr/lib/pam.d/gdm-password-auth-substack /etc/pam.d/gdm-password-auth-substack
-ls -l /etc/pam.d/gdm-password /etc/pam.d/gdm-password-auth-substack | tee "$OUT/gdm-pam-installed.txt"
+# Fedora 45 stock GDM ships these in the vendor PAM directory, with no /etc/pam.d/gdm-password overlay.
+test ! -e /etc/pam.d/gdm-password
+install -d -m 0755 /usr/lib/pam.d
+install -m 0644 /tmp/e21-gdm/usr/lib/pam.d/gdm-password /usr/lib/pam.d/gdm-password
+install -m 0644 /tmp/e21-gdm/usr/lib/pam.d/gdm-password-auth-substack /usr/lib/pam.d/gdm-password-auth-substack
+rm -f /etc/pam.d/gdm-password /etc/pam.d/gdm-password-auth-substack
+ls -l /usr/lib/pam.d/gdm-password /usr/lib/pam.d/gdm-password-auth-substack | tee "$OUT/gdm-pam-installed.txt"
+sha256sum /usr/lib/pam.d/gdm-password /usr/lib/pam.d/gdm-password-auth-substack | tee "$OUT/gdm-pam.sha256"
 
 echo "== supporting stock PAM files =="
 ls -l /etc/pam.d/password-auth /etc/pam.d/postlogin /etc/pam.d/system-auth 2>&1 | tee "$OUT/pam-support.txt" || true
@@ -74,10 +79,10 @@ echo "== root .NET 11 startup probe -> truncate gdm-password-auth-substack =="
 rm -rf /tmp/e21crash
 install -d -o e21attacker -g e21attacker -m 0755 /tmp/e21crash
 runuser -u e21attacker -- mkdir -p /tmp/e21crash/.dotnet/crash-reports
-before_stat="$(stat -c 'inode=%i size=%s mode=%a owner=%u:%g' /etc/pam.d/gdm-password-auth-substack)"
+before_stat="$(stat -c 'inode=%i size=%s mode=%a owner=%u:%g' /usr/lib/pam.d/gdm-password-auth-substack)"
 echo "wrapper_before=$before_stat" | tee "$OUT/wrapper-before.txt"
 fallback_start="$(cat /proc/sys/kernel/ns_last_pid)"
-runuser -u e21attacker -- python3 /lab/plant_probes.py /etc/pam.d/gdm-password-auth-substack /tmp/e21crash/.dotnet/crash-reports 20000 "$fallback_start" | tee "$OUT/plant.txt"
+runuser -u e21attacker -- python3 /lab/plant_probes.py /usr/lib/pam.d/gdm-password-auth-substack /tmp/e21crash/.dotnet/crash-reports 20000 "$fallback_start" | tee "$OUT/plant.txt"
 DOTNET_EnableCrashReport=1 \
 DOTNET_DbgEnableMiniDump=0 \
 DOTNET_CrashReportRootPath=/tmp/e21crash \
@@ -94,11 +99,11 @@ if [ -n "$vpid" ] && [ -r "/proc/$vpid/status" ]; then
 fi
 wait "$child" || true
 echo "VICTIM_PID=${vpid:-unknown}"
-after_stat="$(stat -c 'inode=%i size=%s mode=%a owner=%u:%g' /etc/pam.d/gdm-password-auth-substack)"
+after_stat="$(stat -c 'inode=%i size=%s mode=%a owner=%u:%g' /usr/lib/pam.d/gdm-password-auth-substack)"
 echo "wrapper_after=$after_stat" | tee "$OUT/wrapper-after.txt"
 before_inode="$(sed -n 's/.*inode=\([0-9][0-9]*\).*/\1/p' "$OUT/wrapper-before.txt")"
-after_inode="$(stat -c %i /etc/pam.d/gdm-password-auth-substack)"
-if [ "$(stat -c %s /etc/pam.d/gdm-password-auth-substack)" = "0" ] && [ "$before_inode" = "$after_inode" ]; then pass "root victim truncated gdm-password-auth-substack to zero in place"; else fails "gdm wrapper was not truncated in place"; fi
+after_inode="$(stat -c %i /usr/lib/pam.d/gdm-password-auth-substack)"
+if [ "$(stat -c %s /usr/lib/pam.d/gdm-password-auth-substack)" = "0" ] && [ "$before_inode" = "$after_inode" ]; then pass "root victim truncated gdm-password-auth-substack to zero in place"; else fails "gdm wrapper was not truncated in place"; fi
 
 echo "== after wrapper truncation: PAM auth/account for root =="
 run_pamcheck after_root gdm-password root
@@ -109,7 +114,7 @@ if [ "${AFTER_ACCT}" = "0" ]; then pass "gdm-password account phase accepted roo
 run_pamcheck after_user gdm-password e21attacker
 
 echo "== restore wrapper and baseline control =="
-install -m 0644 /tmp/e21-gdm/usr/lib/pam.d/gdm-password-auth-substack /etc/pam.d/gdm-password-auth-substack
+install -m 0644 /tmp/e21-gdm/usr/lib/pam.d/gdm-password-auth-substack /usr/lib/pam.d/gdm-password-auth-substack
 run_pamcheck restored_root gdm-password root
 if [ -n "${PAMCHECK_AUTH:-}" ] && [ "${PAMCHECK_AUTH}" != "0" ]; then pass "restored GDM PAM rejects root"; else fails "restored GDM PAM unexpectedly accepts root"; fi
 
