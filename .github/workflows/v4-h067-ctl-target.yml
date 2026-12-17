@@ -1,0 +1,113 @@
+name: v4-h067 control-char request-target guard
+
+on:
+  push:
+    branches: [v4-h067-ctl-target]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        tfm: [net10.0, net11.0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: dotnet --list-sdks && dotnet --list-runtimes
+      - name: Build and probe Kestrel HTTP/1.1 request-target control bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/probe && mkdir -p /tmp/probe && cd /tmp/probe
+          cat > Probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > Program.cs <<'CS'
+          using System.Text;
+          using Microsoft.AspNetCore.Http.Features;
+
+          var port = Environment.GetEnvironmentVariable("PROBE_PORT") ?? "5199";
+          var builder = WebApplication.CreateBuilder(args);
+          builder.WebHost.UseUrls("http://127.0.0.1:" + port);
+          var app = builder.Build();
+          app.Run(async ctx =>
+          {
+              var feature = ctx.Features.Get<IHttpRequestFeature>()!;
+              var raw = feature.RawTarget ?? "";
+              var path = ctx.Request.Path.Value ?? "";
+              var query = ctx.Request.QueryString.Value ?? "";
+              string Hex(string s) => Convert.ToHexString(Encoding.UTF8.GetBytes(s));
+              ctx.Response.ContentType = "text/plain";
+              await ctx.Response.WriteAsync(
+                  "RAWHEX=" + Hex(raw) +
+                  " PATHHEX=" + Hex(path) +
+                  " QUERYHEX=" + Hex(query) +
+                  " RAWOK=" + raw.Length);
+          });
+          app.Run();
+          CS
+          dotnet build -c Release
+          (dotnet run -c Release --no-build > /tmp/probe/app.log 2>&1 &)
+          sleep 12
+          python3 - <<'PY'
+          import socket
+
+          def send(req):
+              s = socket.create_connection(("127.0.0.1", 5199), 5)
+              s.sendall(req)
+              s.settimeout(3)
+              data = b""
+              try:
+                  while True:
+                      c = s.recv(4096)
+                      if not c:
+                          break
+                      data += c
+              except Exception:
+                  pass
+              s.close()
+              head, _, body = data.partition(b"\r\n\r\n")
+              status = head.split(b"\r\n", 1)[0].decode("latin1") if head else "<no-response>"
+              return status, body.decode("latin1", "replace").strip()
+
+          H = b"Host: localhost\r\nConnection: close\r\n"
+          arms = [
+              ("benign /a", b"GET /a HTTP/1.1\r\n" + H + b"\r\n"),
+              ("negative-control NUL in path", b"GET /a\x00b HTTP/1.1\r\n" + H + b"\r\n"),
+              ("negative-control space in path", b"GET /a b HTTP/1.1\r\n" + H + b"\r\n"),
+              ("legit-adjacent percent-encoded CR", b"GET /a%0db HTTP/1.1\r\n" + H + b"\r\n"),
+              ("CR in path", b"GET /a\rb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("SOH(0x01) in path", b"GET /a\x01b HTTP/1.1\r\n" + H + b"\r\n"),
+              ("DEL(0x7f) in path", b"GET /a\x7fb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("TAB in path", b"GET /a\tb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("VT(0x0b) in path", b"GET /a\x0bb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("FF(0x0c) in path", b"GET /a\x0cb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("CR in query", b"GET /a?q=\rb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("SOH(0x01) in query", b"GET /a?q=\x01b HTTP/1.1\r\n" + H + b"\r\n"),
+              ("DEL(0x7f) in query", b"GET /a?q=\x7fb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("TAB in query", b"GET /a?q=\tb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("absolute-form CR in path", b"GET http://localhost/a\rb HTTP/1.1\r\n" + H + b"\r\n"),
+              ("absolute-form CR in query", b"GET http://localhost/a?q=\rb HTTP/1.1\r\n" + H + b"\r\n"),
+          ]
+          for label, req in arms:
+              try:
+                  status, body = send(req)
+                  print("RESULT", label, "->", status, "|", body)
+              except Exception as e:
+                  print("RESULT", label, "-> EXC", repr(e))
+          PY
+          echo "=== app log tail ==="; tail -20 /tmp/probe/app.log
