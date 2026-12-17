@@ -1,0 +1,290 @@
+name: E42 Q39 header-name served-bits and IIS pickup probe (inert)
+run-name: "E42 Q39 - HeaderCollection.Set header-name injection, served bits and IIS pickup"
+
+# Inert probe: no external target, no real mailbox, no credential. It writes
+# synthetic .eml files to the runner-local IIS SMTP pickup directory and reads
+# the resulting Drop folder. Addresses use the disposable runner hostname or
+# reserved .invalid names.
+
+on:
+  push:
+    branches:
+      - e42-q39-headername-20261217T1015Z
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  linux-served-bits:
+    name: "Linux served bits ${{ matrix.sdk }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+            expect_runtime: "10.0.16"
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+            expect_runtime: "11.0.1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served .NET SDK ${{ matrix.sdk }}
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/e42q39-dotnet-install.sh
+          bash /tmp/e42q39-dotnet-install.sh --version "${{ matrix.sdk }}" --install-dir /opt/e42q39
+
+      - name: Build inert probe and emit pickup messages
+        env:
+          DOTNET_ROOT: /opt/e42q39
+        run: |
+          set -uo pipefail
+          DOTNET=/opt/e42q39/dotnet
+          echo "E42Q39_LINUX_UTC_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "EXPECT_RUNTIME=${{ matrix.expect_runtime }}"
+          "$DOTNET" --list-sdks
+          "$DOTNET" --list-runtimes
+          echo "RUNTIME_HITS=$("$DOTNET" --list-runtimes | grep -c 'Microsoft.NETCore.App ${{ matrix.expect_runtime }}' || true)"
+          LAB=/tmp/e42q39-linux
+          rm -rf "$LAB"
+          mkdir -p "$LAB/src" "$LAB/out"
+          cp q39/Program.cs "$LAB/src/Program.cs"
+          cat > "$LAB/src/E42Q39Probe.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+              <AssemblyName>E42Q39Probe</AssemblyName>
+              <RootNamespace>E42Q39</RootNamespace>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > "$LAB/src/NuGet.Config" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration><packageSources><clear /></packageSources></configuration>
+          EOF
+          "$DOTNET" build "$LAB/src/E42Q39Probe.csproj" -c Release -v m -p:NuGetAudit=false > "$LAB/build.log" 2>&1
+          echo "BUILD_EXIT=$?"
+          tail -30 "$LAB/build.log"
+          DLL="$LAB/src/bin/Release/${{ matrix.tfm }}/E42Q39Probe.dll"
+          echo "DLL=$DLL"
+          "$DOTNET" "$DLL" env
+          DOMAIN=a.invalid
+          for arm in $("$DOTNET" "$DLL" arms); do
+            MARK="E42Q39-L-${{ matrix.sdk }}-$arm-$(date -u +%s)"
+            echo "===== LINUX_ARM=$arm MARKER=$MARK ====="
+            "$DOTNET" "$DLL" emit "$arm" "$LAB/out/$arm" "$DOMAIN" "$MARK"
+            echo "EMIT_EXIT[$arm]=$?"
+          done
+          python3 q39/parse_eml.py "$LAB/out"
+          echo "E42Q39_LINUX_UTC_END=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  windows-iis-pickup:
+    name: "Windows IIS pickup ${{ matrix.sdk }}"
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+            expect_runtime: "10.0.16"
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+            expect_runtime: "11.0.1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served .NET SDK ${{ matrix.sdk }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'e42q39-dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $dir = Join-Path $env:RUNNER_TEMP 'e42q39-dotnet'
+          & $inst -Version '${{ matrix.sdk }}' -InstallDir $dir -NoPath
+          $dotnet = Join-Path $dir 'dotnet.exe'
+          & $dotnet --list-sdks
+          & $dotnet --list-runtimes
+          "E42_DOTNET=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $hits = @(& $dotnet --list-runtimes | Select-String 'Microsoft.NETCore.App ${{ matrix.expect_runtime }}').Count
+          Write-Output "EXPECT_RUNTIME=${{ matrix.expect_runtime }}"
+          Write-Output "RUNTIME_HITS=$hits"
+
+      - name: Install and start runner-local IIS SMTP pickup service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $feature = Get-WindowsFeature -Name SMTP-Server
+          if ($null -eq $feature) { throw 'SMTP-Server feature absent' }
+          Write-Output ('SMTP_FEATURE_BEFORE=' + $feature.InstallState)
+          if (-not $feature.Installed) {
+            $result = Install-WindowsFeature -Name SMTP-Server -IncludeManagementTools
+            Write-Output ('SMTP_INSTALL_SUCCESS=' + $result.Success)
+            Write-Output ('SMTP_INSTALL_RESTART=' + $result.RestartNeeded)
+            if (-not $result.Success) { throw 'SMTP-Server installation failed' }
+          }
+          if ((Get-Service SMTPSVC).Status -ne 'Running') { Start-Service SMTPSVC }
+          Write-Output ('SMTP_SERVICE_STATUS=' + (Get-Service SMTPSVC).Status)
+          foreach ($folder in @('Pickup','Queue','Drop','Badmail')) {
+            Write-Output ('IIS_FOLDER=' + $folder + ' EXISTS=' + (Test-Path (Join-Path 'C:/inetpub/mailroot' $folder)))
+          }
+
+      - name: Build inert probe and exercise IIS pickup routing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dotnet = $env:E42_DOTNET
+          $env:DOTNET_ROOT = $dotnet
+          $exe = Join-Path $dotnet 'dotnet.exe'
+          $lab = Join-Path $env:RUNNER_TEMP 'e42q39-win'
+          Remove-Item -Recurse -Force $lab -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path (Join-Path $lab 'src') -Force | Out-Null
+          New-Item -ItemType Directory -Path (Join-Path $lab 'out') -Force | Out-Null
+          Copy-Item 'q39/Program.cs' (Join-Path $lab 'src/Program.cs') -Force
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+              <AssemblyName>E42Q39Probe</AssemblyName>
+              <RootNamespace>E42Q39</RootNamespace>
+            </PropertyGroup>
+          </Project>
+          '@ | Set-Content -Path (Join-Path $lab 'src/E42Q39Probe.csproj') -Encoding ASCII
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration><packageSources><clear /></packageSources></configuration>
+          '@ | Set-Content -Path (Join-Path $lab 'src/NuGet.Config') -Encoding ASCII
+          & $exe build (Join-Path $lab 'src/E42Q39Probe.csproj') -c Release -v m -p:NuGetAudit=false > (Join-Path $lab 'build.log') 2>&1
+          Write-Output ('BUILD_EXIT=' + $LASTEXITCODE)
+          Get-Content (Join-Path $lab 'build.log') -Tail 30
+          $dll = Join-Path $lab 'src/bin/Release/${{ matrix.tfm }}/E42Q39Probe.dll'
+          Write-Output ('DLL=' + $dll)
+          & $exe $dll env
+
+          $domain = $env:COMPUTERNAME.ToLowerInvariant()
+          $pickup = 'C:/inetpub/mailroot/Pickup'
+          $drop = 'C:/inetpub/mailroot/Drop'
+          $badmail = 'C:/inetpub/mailroot/Badmail'
+          $queue = 'C:/inetpub/mailroot/Queue'
+          Write-Output ('RUNNER_DOMAIN=' + $domain)
+          Write-Output ('UTC_START=' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
+
+          function Get-Observation {
+            param([string]$Label, [string]$Marker)
+            $deadline = (Get-Date).AddSeconds(40)
+            $hits = @()
+            while ((Get-Date) -lt $deadline) {
+              $hits = @(Get-ChildItem $drop -File -ErrorAction SilentlyContinue | Where-Object {
+                $text = Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue
+                ($null -ne $text) -and ($text.Contains($Marker))
+              })
+              if ($hits.Count -gt 0) { break }
+              Start-Sleep -Seconds 2
+            }
+            Write-Output ('OBS_LABEL=' + $Label)
+            Write-Output ('OBS_MARKER=' + $Marker)
+            Write-Output ('OBS_DROP_HITS=' + $hits.Count)
+            $index = 0
+            foreach ($hit in $hits) {
+              $raw = Get-Content $hit.FullName -Raw -ErrorAction SilentlyContinue
+              $recvRegex = '(?im)^x-receiver:.*(?:\r?\n[ \t].*)*'
+              $recv = @([regex]::Matches($raw, $recvRegex) | ForEach-Object { $_.Value })
+              $recvJoined = ($recv -join "`n")
+              Write-Output ('OBS_DROP_FILE_' + $index + '=' + $hit.Name)
+              Write-Output ('OBS_DROP_CONTAINS_VICTIM_' + $index + '=' + [bool]($raw -match ('victim@' + [regex]::Escape($domain))))
+              Write-Output ('OBS_DROP_CONTAINS_OBSERVER_' + $index + '=' + [bool]($raw -match ('observer@' + [regex]::Escape($domain))))
+              Write-Output ('OBS_DROP_XRECEIVER_BLOCKS_' + $index + '=' + $recv.Count)
+              Write-Output ('OBS_DROP_XRECEIVER_HAS_OBSERVER_' + $index + '=' + [bool]($recvJoined -match ('observer@' + [regex]::Escape($domain))))
+              foreach ($block in $recv) { Write-Output ('OBS_DROP_XRECEIVER_BLOCK_' + $index + '=' + ($block -replace "`r", '\r' -replace "`n", '\n')) }
+              Write-Output ('OBS_DROP_RAW_BEGIN_' + $index)
+              Write-Output $raw
+              Write-Output ('OBS_DROP_RAW_END_' + $index)
+              $index++
+            }
+            Write-Output ('OBS_QUEUE_MARKER_FILES=' + @(Get-ChildItem $queue -File -ErrorAction SilentlyContinue | Where-Object { (Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue) -like ('*' + $Marker + '*') }).Count)
+            Write-Output ('OBS_BADMAIL_MARKER_FILES=' + @(Get-ChildItem $badmail -File -ErrorAction SilentlyContinue | Where-Object { (Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue) -like ('*' + $Marker + '*') }).Count)
+          }
+
+          $arms = @(& $exe $dll arms)
+          Write-Output ('ARMS=' + ($arms -join ','))
+          foreach ($arm in $arms) {
+            $armOut = Join-Path $lab ('out/' + $arm)
+            New-Item -ItemType Directory -Path $armOut -Force | Out-Null
+            $marker = 'E42Q39-W-' + $arm + '-' + [guid]::NewGuid().ToString('N').Substring(0,12)
+            Write-Output ('===== WINDOWS_ARM=' + $arm + ' MARKER=' + $marker + ' =====')
+            $emitOut = & $exe $dll emit $arm $armOut $domain $marker 2>&1 | Out-String
+            Write-Output ('EMIT_EXIT[' + $arm + ']=' + $LASTEXITCODE)
+            Write-Output $emitOut
+            $files = @(Get-ChildItem $armOut -Filter '*.eml' -File -ErrorAction SilentlyContinue)
+            if ($files.Count -eq 1) {
+              $dst = Join-Path $pickup ($arm + '-' + [guid]::NewGuid().ToString('N') + '.eml')
+              Copy-Item $files[0].FullName $dst -Force
+              Write-Output ('IIS_COPY=' + $dst + ' SHA256=' + (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())
+              Get-Observation -Label $arm -Marker $marker
+            } else {
+              Write-Output ('IIS_DELIVERY=NO_EML_FILES=' + $files.Count)
+            }
+          }
+
+          function Send-RawControl {
+            param([string]$Label, [string[]]$Lines, [string]$BodyMarker)
+            $rawMarker = 'E42Q39-RAW-' + $Label + '-' + [guid]::NewGuid().ToString('N').Substring(0,12)
+            $out = @()
+            foreach ($line in $Lines) { $out += ($line -replace '\{MARK\}', $rawMarker) }
+            $path = Join-Path $lab ('raw-' + $Label + '-out.eml')
+            [IO.File]::WriteAllText($path, ($out -join "`r`n"), [Text.Encoding]::ASCII)
+            $dst = Join-Path $pickup ('raw-' + $Label + '-' + [guid]::NewGuid().ToString('N') + '.eml')
+            Copy-Item $path $dst -Force
+            Write-Output ('RAW_CONTROL=' + $Label + ' SHA256=' + (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant() + ' MARKER=' + $rawMarker)
+            Write-Output ('RAW_CONTROL_ESCAPED=' + (([IO.File]::ReadAllBytes($path) | ForEach-Object { if ($_ -eq 13) { '\r' } elseif ($_ -eq 10) { '\n' } elseif ($_ -eq 9) { '\t' } elseif ($_ -ge 32 -and $_ -lt 127) { [char]$_ } else { '\x{0:X2}' -f $_ } }) -join ''))
+            Get-Observation -Label ('raw-' + $Label) -Marker $rawMarker
+          }
+
+          Send-RawControl -Label 'simple-fold' -Lines @(
+            ('X-Sender: sender@' + $domain),
+            ('X-Receiver: victim@' + $domain),
+            (' observer@' + $domain),
+            ('From: sender@' + $domain),
+            ('To: victim@' + $domain),
+            'Subject: E42Q39 raw simple {MARK}',
+            'Content-Type: text/plain; charset=us-ascii',
+            '',
+            'E42Q39-RAW-BODY={MARK}'
+          ) -BodyMarker 'simple-fold'
+
+          Send-RawControl -Label 'comment-fold' -Lines @(
+            ('X-Sender: sender@' + $domain),
+            ('X-Receiver: victim@' + $domain),
+            "`t,observer@$domain (x: x)",
+            ('From: sender@' + $domain),
+            ('To: victim@' + $domain),
+            'Subject: E42Q39 raw comment {MARK}',
+            'Content-Type: text/plain; charset=us-ascii',
+            '',
+            'E42Q39-RAW-BODY={MARK}'
+          ) -BodyMarker 'comment-fold'
+
+          Write-Output ('UTC_END=' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
+          Write-Output ('FINAL_COUNTS Pickup=' + @(Get-ChildItem $pickup -File -ErrorAction SilentlyContinue).Count + ' Drop=' + @(Get-ChildItem $drop -File -ErrorAction SilentlyContinue).Count + ' Queue=' + @(Get-ChildItem $queue -File -ErrorAction SilentlyContinue).Count + ' Badmail=' + @(Get-ChildItem $badmail -File -ErrorAction SilentlyContinue).Count)
