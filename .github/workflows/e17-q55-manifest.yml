@@ -1,0 +1,76 @@
+name: E17 Q55 inert publish --manifest path-injection probe
+run-name: "E17 Q55 inert publish --manifest probe, served SDKs, ${{ github.ref_name }}"
+
+# Synthetic/inert laboratory probe. The runner has no real target, credential,
+# customer data, production system, or external service interaction. It only
+# builds throwaway console projects under $RUNNER_TEMP and records whether a
+# caller-supplied --manifest path (or a semicolon-containing path component)
+# becomes an MSBuild PreBuildEvent/PostBuildEvent command as the runner user.
+
+on:
+  push:
+    branches: [ e17-q55-manifest-20261217T0920Z ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  linux:
+    name: Linux served SDKs 10.0.405 and 11.0.101
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out probe payload
+        uses: actions/checkout@v4
+
+      - name: Install served SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Run inert Linux probe
+        shell: bash
+        run: bash e17-q55/linux-probe.sh
+
+      - name: Upload Linux evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e17-q55-linux-evidence
+          path: e17-q55/out
+          if-no-files-found: warn
+
+  windows:
+    name: Windows served SDKs 10.0.405 and 11.0.101
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out probe payload
+        uses: actions/checkout@v4
+
+      - name: Install served SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Run inert Windows probe
+        shell: pwsh
+        run: pwsh -NoProfile -File e17-q55/windows-probe.ps1
+
+      - name: Upload Windows evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e17-q55-windows-evidence
+          path: e17-q55/out
+          if-no-files-found: warn
