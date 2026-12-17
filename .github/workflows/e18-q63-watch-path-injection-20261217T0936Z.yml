@@ -1,0 +1,80 @@
+name: E18 Q63 dotnet-watch path option injection
+
+run-name: "E18 Q63 served-bits dotnet-watch path option -> MSBuild property injection"
+
+on:
+  push:
+    branches: [ e18-q63-watch-path-injection-20261217T0936Z ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDKs 10.0.405 and 11.0.101
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          chmod +x "$RUNNER_TEMP/dotnet-install.sh"
+          for v in 10.0.405 11.0.101; do
+            "$RUNNER_TEMP/dotnet-install.sh" --version "$v" --install-dir "$RUNNER_TEMP/e18-sdk-$v" --no-path
+          done
+
+      - name: Run served-bits arms on Linux
+        shell: bash
+        run: bash e18-q63-lab/run-linux.sh
+
+      - name: Upload Linux result files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e18-q63-linux-results
+          path: e18-q63-results
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDKs 10.0.405 and 11.0.101
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          foreach ($v in @('10.0.405', '11.0.101')) {
+            & $inst -Version $v -InstallDir (Join-Path $env:RUNNER_TEMP "e18-sdk-$v") -NoPath
+            if ($LASTEXITCODE -ne 0) { throw "dotnet SDK install failed for $v: $LASTEXITCODE" }
+          }
+
+      - name: Run served-bits arms on Windows
+        shell: pwsh
+        run: pwsh -NoProfile -File e18-q63-lab/run-windows.ps1
+
+      - name: Upload Windows result files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e18-q63-windows-results
+          path: e18-q63-results
+          if-no-files-found: ignore
