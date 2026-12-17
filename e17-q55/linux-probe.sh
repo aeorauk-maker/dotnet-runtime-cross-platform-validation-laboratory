@@ -98,6 +98,7 @@ run_arm() {
     failures=$((failures + 1))
   fi
   if [ -n "$marker_path" ]; then
+    echo "MARKER_PATH=$marker_path"
     ls -ld "$marker_path" || true
   fi
   echo "EVENT_LINES_BEGIN"
@@ -148,10 +149,16 @@ done
 
 echo "--- summary ---"
 for f in "$OUT"/*.log; do
+  if [ "$(basename "$f")" = "linux-probe.log" ]; then
+    continue
+  fi
   printf 'LOG %s %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
 done
 
-(cd "$OUT" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+# linux-probe.log is the live tee target and is excluded from the self-hash
+# manifest; its integrity comes from the GitHub artifact zip digest, and its
+# final SHA-256 is recorded after download.
+(cd "$OUT" && find . -type f ! -name SHA256SUMS.txt ! -name linux-probe.log -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
 echo "E17_Q55_LINUX_FAILURES=$failures"
 echo "E17_Q55_LINUX_END=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
