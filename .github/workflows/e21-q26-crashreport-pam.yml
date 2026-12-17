@@ -1,0 +1,73 @@
+name: E21 Q26 inert crash-report symlink and PAM chain
+run-name: "E21 Q26 - .NET 11.0.1 cross-uid probe and stock Fedora PAM chain"
+
+# Inert local laboratory probes on an Aeora public GitHub-hosted runner.
+# All effects are synthetic, in disposable containers, with no external target,
+# real credential, customer data or production system.
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  q26:
+    name: Q26 served-bits cross-uid probe and Fedora PAM chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the inert probes
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Host and Docker identity
+        run: |
+          set -euxo pipefail
+          mkdir -p lab/out
+          uname -a
+          cat /etc/os-release
+          docker --version
+          docker info --format '{{.ServerVersion}} {{.OSType}} {{.Architecture}}'
+
+      - name: Pull official .NET 11.0.101 SDK image
+        run: |
+          set -euxo pipefail
+          docker pull mcr.microsoft.com/dotnet/sdk:11.0.101
+          docker image inspect mcr.microsoft.com/dotnet/sdk:11.0.101 --format '{{json .RepoDigests}}' | tee lab/out/dotnet-image-digest.txt
+
+      - name: Pull Fedora 45 image
+        run: |
+          set -euxo pipefail
+          docker pull fedora:45
+          docker image inspect fedora:45 --format '{{json .RepoDigests}}' | tee lab/out/fedora-image-digest.txt
+
+      - name: Build inert .NET 11 crash-report probe
+        run: docker run --rm -v "$PWD/lab:/lab" mcr.microsoft.com/dotnet/sdk:11.0.101 bash /lab/build.sh
+
+      - name: Ubuntu cross-uid root truncation with official .NET 11.0.1 bits
+        run: docker run --rm -v "$PWD/lab:/lab" mcr.microsoft.com/dotnet/sdk:11.0.101 bash /lab/ubuntu-crossuid.sh
+
+      - name: Fedora 45 stock PAM chain from the root .NET 11 probe
+        run: docker run --rm -v "$PWD/lab:/lab" fedora:45 bash /lab/fedora-pam-chain.sh
+
+      - name: Print result markers
+        if: always()
+        run: |
+          set -uxo pipefail
+          find lab/out -maxdepth 3 -type f -printf '%p %s bytes\n' | sort
+          grep -R -n -E '^E21_Q26_|^PASS |^FAIL ' lab/out || true
+
+      - name: Upload receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e21-q26-receipts
+          path: lab/out
+          if-no-files-found: warn
