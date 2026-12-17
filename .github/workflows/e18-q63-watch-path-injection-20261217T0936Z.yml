@@ -64,7 +64,7 @@ jobs:
           Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
           foreach ($v in @('10.0.405', '11.0.101')) {
             & $inst -Version $v -InstallDir (Join-Path $env:RUNNER_TEMP "e18-sdk-$v") -NoPath
-            if ($LASTEXITCODE -ne 0) { throw "dotnet SDK install failed for ${v}: $LASTEXITCODE" }
+            if (-not (Test-Path (Join-Path (Join-Path $env:RUNNER_TEMP "e18-sdk-$v") 'dotnet.exe'))) { throw "dotnet SDK install did not produce dotnet.exe for ${v}" }
           }
 
       - name: Run served-bits arms on Windows

@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Continue'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
-$labdir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$labdir = $PSScriptRoot
 $repoRoot = Split-Path -Parent $labdir
 $results = Join-Path $repoRoot 'e18-q63-results'
 New-Item -ItemType Directory -Force -Path $results, (Join-Path $repoRoot 'e18-q63-out') | Out-Null
