@@ -95,3 +95,17 @@ jobs:
           persist-credentials: false
       - name: Inspect and test stock Ubuntu login/su PAM stacks
         run: docker run --rm -v "$PWD/lab:/lab" mcr.microsoft.com/dotnet/sdk:11.0.101 bash /lab/ubuntu-pam-analysis.sh
+
+  gdm-wrapper:
+    name: GDM auth-substack wrapper truncation to pam_gnome_keyring
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the inert probes
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build inert .NET 11 probe
+        run: docker run --rm -v "$PWD/lab:/lab" mcr.microsoft.com/dotnet/sdk:11.0.101 bash /lab/build.sh
+      - name: Test stock Fedora GDM wrapper truncation
+        run: docker run --rm -v "$PWD/lab:/lab" fedora:45 bash /lab/gdm-wrapper-chain.sh
