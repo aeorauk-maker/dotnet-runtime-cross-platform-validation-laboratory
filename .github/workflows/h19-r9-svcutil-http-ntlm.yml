@@ -2,6 +2,8 @@ name: svcutil external import NTLM probe (Windows)
 run-name: "dotnet-svcutil 8.0.0 cross-origin xsd:import NTLM default-credential probe (Windows 2025)"
 
 on:
+  push:
+    branches: [ h19-r9-svcutil-http-ntlm-20261217T0242Z ]
   workflow_dispatch:
 
 permissions:
