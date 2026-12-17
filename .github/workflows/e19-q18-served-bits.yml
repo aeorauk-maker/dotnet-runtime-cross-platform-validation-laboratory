@@ -1,0 +1,32 @@
+name: E19 Q18 served-bits current macOS extraction-cache identity probe
+
+on:
+  push:
+    branches:
+      - e19-q18-served-20261217T1020Z
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  served-bits:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install served .NET SDKs 10.0.405 and 11.0.101
+        shell: bash
+        run: |
+          set -eu
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.101 --install-dir "$RUNNER_TEMP/dotnet11" --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 10.0.405 --install-dir "$RUNNER_TEMP/dotnet10" --no-path
+          "$RUNNER_TEMP/dotnet11/dotnet" --list-runtimes
+          "$RUNNER_TEMP/dotnet10/dotnet" --list-runtimes
+      - name: Build and run synthetic served-bits arms
+        shell: bash
+        env:
+          DOTNET11: ${{ runner.temp }}/dotnet11/dotnet
+          DOTNET10: ${{ runner.temp }}/dotnet10/dotnet
+        run: bash lab/run-synthetic.sh
