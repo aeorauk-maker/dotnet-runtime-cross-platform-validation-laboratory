@@ -21,7 +21,7 @@ def run_su(password: str):
         os.execvp(cmd[0], cmd)
 
     output = b""
-    sent = False
+    prompts_seen = 0
     deadline = time.time() + 20.0
     status = None
     while time.time() < deadline:
@@ -33,9 +33,10 @@ def run_su(password: str):
                 chunk = b""
             if chunk:
                 output += chunk
-                if (b"Password:" in output or b"password:" in output) and not sent:
+                prompts_now = output.count(b"Password:") + output.count(b"password:")
+                if prompts_now > prompts_seen and prompts_seen < 3:
                     os.write(fd, (password + "\n").encode())
-                    sent = True
+                    prompts_seen = prompts_now
         try:
             waited_pid, raw_status = os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
@@ -67,7 +68,8 @@ def run_su(password: str):
         rc = os.waitstatus_to_exitcode(status)
 
     print(f"SU_RC={rc}")
-    print(f"SU_PROMPTED={'YES' if sent else 'NO'}")
+    print(f"SU_PROMPTED={'YES' if prompts_seen > 0 else 'NO'}")
+    print(f"SU_PASSWORD_PROMPTS={prompts_seen}")
     print("SU_OUTPUT_BEGIN")
     print(output.decode("utf-8", errors="replace"))
     print("SU_OUTPUT_END")

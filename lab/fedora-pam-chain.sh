@@ -59,9 +59,11 @@ echo "E21_Q26_FEDORA_PRECONDITION=stock su auth substack system-auth"
 useradd -m -u 1001 -s /bin/bash e21attacker
 id e21attacker
 # Ensure the baseline su path really requires a password. The value is ephemeral and synthetic.
-pw="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+set +x
+pw="E21-synthetic-$(cat /proc/sys/kernel/random/uuid)"
 echo "root:$pw" | chpasswd
 unset pw
+set -x
 
 fail=0
 pass() { echo "PASS $*"; }
