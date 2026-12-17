@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Q16Gadget/**/*.cs" />
-    <ProjectReference Include="Q16Gadget/Q16Gadget.csproj" />
+    <ProjectReference Include="../Q16Gadget/Q16Gadget.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 </Project>
