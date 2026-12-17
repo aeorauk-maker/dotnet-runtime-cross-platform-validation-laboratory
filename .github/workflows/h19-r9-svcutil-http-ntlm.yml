@@ -1,0 +1,131 @@
+name: svcutil external import NTLM probe (Windows)
+run-name: "dotnet-svcutil 8.0.0 cross-origin xsd:import NTLM default-credential probe (Windows 2025)"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_SVCUTIL_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  windows-svcutil-import-ntlm:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install served .NET SDK 10.0.405
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $dir = Join-Path $env:RUNNER_TEMP 'h19sdk-10.0.405'
+          & $inst -Version '10.0.405' -InstallDir $dir -NoPath
+          & (Join-Path $dir 'dotnet.exe') --list-sdks
+          & (Join-Path $dir 'dotnet.exe') --list-runtimes
+          "H19_DOTNET_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Record environment
+        shell: pwsh
+        run: |
+          Write-Output "RunnerOS=$env:RUNNER_OS ImageOS=$env:ImageOS ImageVersion=$env:ImageVersion"
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | Format-List | Out-String | Write-Output
+          Write-Output "USERNAME=$env:USERNAME USERDOMAIN=$env:USERDOMAIN COMPUTERNAME=$env:COMPUTERNAME"
+
+      - name: Install served dotnet-svcutil 8.0.0
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dotnet = Join-Path $env:H19_DOTNET_DIR 'dotnet.exe'
+          $tools = Join-Path $env:RUNNER_TEMP 'h19tools'
+          & $dotnet tool install dotnet-svcutil --version 8.0.0 --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { throw "tool install failed $LASTEXITCODE" }
+          $dll = Get-ChildItem -Recurse $tools -Filter dotnet-svcutil.dll | Where-Object { $_.FullName -like '*net9.0*' } | Select-Object -First 1
+          if (-not $dll) { throw 'svcutil dll not found' }
+          Write-Output ("SVCUTIL_DLL_SHA256=" + (Get-FileHash -Algorithm SHA256 $dll.FullName).Hash.ToLower())
+          $lib = Get-ChildItem -Recurse $tools -Filter dotnet-svcutil-lib.dll | Select-Object -First 1
+          if ($lib) { Write-Output ("SVCUTIL_LIB_SHA256=" + (Get-FileHash -Algorithm SHA256 $lib.FullName).Hash.ToLower()) }
+          "H19_SVCUTIL_DLL=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Start loopback WSDL and NTLM challenge servers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cap = Join-Path $env:RUNNER_TEMP 'h19-capture.json'
+          $out = Join-Path $env:RUNNER_TEMP 'h19-server.out'
+          $err = Join-Path $env:RUNNER_TEMP 'h19-server.err'
+          $p = Start-Process -FilePath 'python' -ArgumentList @('h19-r9-lab/svcutil_http_ntlm.py','--port-a','18580','--port-b','18581','--capture',$cap) -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -NoNewWindow
+          "H19_SERVER_PID=$($p.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_CAPTURE=$cap" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SERVER_OUT=$out" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SERVER_ERR=$err" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Start-Sleep -Seconds 3
+          Get-Content $out -ErrorAction SilentlyContinue
+
+      - name: Run dotnet-svcutil against loopback WSDL with external NTLM import
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DOTNET_ROOT = $env:H19_DOTNET_DIR
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          $env:DOTNET_SVCUTIL_TELEMETRY_OPTOUT = '1'
+          $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+          $env:DOTNET_NOLOGO = '1'
+          $env:DOTNET_CLI_HOME = (Join-Path $env:RUNNER_TEMP 'h19home')
+          New-Item -ItemType Directory -Force $env:DOTNET_CLI_HOME | Out-Null
+          $outDir = Join-Path $env:RUNNER_TEMP 'h19out'
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+          $so = Join-Path $env:RUNNER_TEMP 'h19-svcutil.out'
+          $se = Join-Path $env:RUNNER_TEMP 'h19-svcutil.err'
+          $p = Start-Process -FilePath (Join-Path $env:H19_DOTNET_DIR 'dotnet.exe') -ArgumentList @($env:H19_SVCUTIL_DLL,'http://127.0.0.1:18580/remote-cred.wsdl','--reference','h19-r9-lab/H19Models.csproj','--targetFramework','net10.0','--outputDir',$outDir,'--noLogo','--verbosity','Verbose') -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(240000)) {
+            try { $p.Kill() } catch {}
+            Write-Output 'H19_TOOL_TIMEOUT'
+            Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 60
+          } else {
+            Write-Output "H19_TOOL_EXIT=$($p.ExitCode)"
+            Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 80
+            Write-Output '--- stderr ---'
+            Get-Content $se -ErrorAction SilentlyContinue | Select-Object -Last 20
+          }
+          Get-ChildItem $outDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ("OUT=" + $_.Name) }
+
+      - name: Show capture and assert NTLMv2 response
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Output '===== server stdout ====='
+          Get-Content $env:H19_SERVER_OUT -ErrorAction SilentlyContinue | Select-Object -Last 40
+          Write-Output '===== server stderr ====='
+          Get-Content $env:H19_SERVER_ERR -ErrorAction SilentlyContinue | Select-Object -Last 20
+          $srv = Get-Process -Id ([int]$env:H19_SERVER_PID) -ErrorAction SilentlyContinue
+          if ($srv) { try { $srv.Kill() } catch {}; Write-Output 'SERVER_STOPPED' }
+          if (Test-Path $env:H19_CAPTURE) {
+            Write-Output '===== capture ====='
+            Get-Content $env:H19_CAPTURE
+            $c = Get-Content $env:H19_CAPTURE -Raw | ConvertFrom-Json
+            if ($c.type3 -and $c.type3.looks_like_ntlmv2 -and $c.type3.extended_session_security) {
+              Write-Output 'PROOF_NTLMV2_DEFAULT_CREDS_CAPTURED'
+            } else {
+              Write-Output 'PROOF_NO_NTLMV2'
+              exit 1
+            }
+          } else {
+            Write-Output 'PROOF_NO_CAPTURE'
+            exit 1
+          }
