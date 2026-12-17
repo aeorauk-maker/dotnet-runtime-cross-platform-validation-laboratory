@@ -1,0 +1,48 @@
+name: V4 H072 WinZip AES AE-1 header metadata lab (inert)
+run-name: V4-H072 inert WinZip AES AE-1 declared-length/CRC lab on served .NET 11.0.1
+
+# V4-H072, 2026-12-17. Inert synthetic lab. No network, no external target, no real
+# credentials, no customer data. Builds one WinZip AES-256 ZIP in memory and reads
+# header-metadata variants with the matching password. Public issue context:
+# dotnet/runtime#136787 (AE-2 metadata), PR dotnet/runtime#138582 (AE-2-only fix).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+          - os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+      - name: Show toolchain
+        shell: bash
+        run: |
+          set -eu
+          dotnet --version
+          dotnet --list-runtimes
+      - name: Build and run inert lab
+        shell: bash
+        run: |
+          set -eu
+          cd v4-h072
+          dotnet build -c Release -v q
+          dotnet bin/Release/net11.0/zip-ae1.dll | tee run-output.txt
