@@ -80,17 +80,17 @@ Show-SdkInfo $sdk10 '10.0.405'
 $out = Join-Path $repoRoot 'e18-q63-out\windows-11'
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'ctrl'), (Join-Path $out 'inj'), (Join-Path $out 'nochain') | Out-Null
 Run-Arm 'windows-11-control' $sdk11 (Join-Path $labdir 'Probe11') (Join-Path $out 'ctrl') (Join-Path $out 'ctrl\marker.txt') @('watch','build','--list','-o',(Join-Path $out 'ctrl'))
-$inj = (Join-Path $out 'inj') + ';CustomCollectWatchItems=PreBuildEvent;PreBuildEvent=whoami && cd && copy NUL marker.txt && echo E18-Q63-WIN-HIT;Z='
+$inj = (Join-Path $out 'inj') + ';CustomCollectWatchItems=PreBuildEvent;PreBuildEvent=whoami>marker.txt && cd && echo E18-Q63-WIN-HIT;Z='
 Run-Arm 'windows-11-inject' $sdk11 (Join-Path $labdir 'Probe11') (Join-Path $out 'inj') (Join-Path $out 'inj\marker.txt') @('watch','build','--list','-o',$inj)
-$nochain = (Join-Path $out 'nochain') + ';PreBuildEvent=whoami && cd && copy NUL marker.txt && echo E18-Q63-WIN-NOCHAIN-HIT;Z='
+$nochain = (Join-Path $out 'nochain') + ';PreBuildEvent=whoami>marker.txt && cd && echo E18-Q63-WIN-NOCHAIN-HIT;Z='
 Run-Arm 'windows-11-nochain' $sdk11 (Join-Path $labdir 'Probe11') (Join-Path $out 'nochain') (Join-Path $out 'nochain\marker.txt') @('watch','build','--list','-o',$nochain)
 
 $out = Join-Path $repoRoot 'e18-q63-out\windows-10'
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'ctrl'), (Join-Path $out 'inj'), (Join-Path $out 'nochain') | Out-Null
 Run-Arm 'windows-10-control' $sdk10 (Join-Path $labdir 'Probe10') (Join-Path $out 'ctrl') (Join-Path $out 'ctrl\marker.txt') @('watch','build','--list','-o',(Join-Path $out 'ctrl'))
-$inj = (Join-Path $out 'inj') + ';CustomCollectWatchItems=PreBuildEvent;PreBuildEvent=whoami && cd && copy NUL marker.txt && echo E18-Q63-WIN-HIT;Z='
+$inj = (Join-Path $out 'inj') + ';CustomCollectWatchItems=PreBuildEvent;PreBuildEvent=whoami>marker.txt && cd && echo E18-Q63-WIN-HIT;Z='
 Run-Arm 'windows-10-inject' $sdk10 (Join-Path $labdir 'Probe10') (Join-Path $out 'inj') (Join-Path $out 'inj\marker.txt') @('watch','build','--list','-o',$inj)
-$nochain = (Join-Path $out 'nochain') + ';PreBuildEvent=whoami && cd && copy NUL marker.txt && echo E18-Q63-WIN-NOCHAIN-HIT;Z='
+$nochain = (Join-Path $out 'nochain') + ';PreBuildEvent=whoami>marker.txt && cd && echo E18-Q63-WIN-NOCHAIN-HIT;Z='
 Run-Arm 'windows-10-nochain' $sdk10 (Join-Path $labdir 'Probe10') (Join-Path $out 'nochain') (Join-Path $out 'nochain\marker.txt') @('watch','build','--list','-o',$nochain)
 
 Write-Output ("E18_Q63_DONE=" + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
