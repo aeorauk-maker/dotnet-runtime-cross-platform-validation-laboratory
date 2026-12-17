@@ -108,6 +108,37 @@ jobs:
             exit 1
           }
 
+      - name: Control probe - direct local SMB access to H19SHARE under pktmon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $etl = Join-Path $env:RUNNER_TEMP 'h19-smbprobe.etl'
+          $pcap = Join-Path $env:RUNNER_TEMP 'h19-smbprobe.pcapng'
+          $json = Join-Path $env:RUNNER_TEMP 'h19-smbprobe.json'
+          Remove-Item $etl,$pcap,$json -ErrorAction SilentlyContinue
+          pktmon stop 2>$null | Out-Null
+          pktmon start --capture --pkt-size 0 --file-name $etl | Out-String | Write-Output
+          Start-Sleep -Seconds 1
+          $probePath = '\\' + $env:COMPUTERNAME + '\H19SHARE\h19-unc.xsd'
+          Write-Output "SMBPROBE_PATH=$probePath"
+          $exists = Test-Path -LiteralPath $probePath
+          Write-Output "SMBPROBE_EXISTS=$exists"
+          if ($exists) {
+            $content = Get-Content -LiteralPath $probePath -Raw
+            Write-Output ("SMBPROBE_CONTENT_LEN=" + $content.Length)
+          }
+          pktmon stop | Out-String | Write-Output
+          Start-Sleep -Milliseconds 700
+          pktmon etl2pcap $etl --out $pcap | Out-String | Write-Output
+          if (Test-Path $pcap) {
+            python h19-r10-lab/ntlm_from_pcapng.py $pcap $json | Out-String | Write-Output
+            $j = Get-Content $json -Raw | ConvertFrom-Json
+            $v2 = @($j.type3 | Where-Object { $_.looks_like_ntlmv2 -eq $true }).Count
+            Write-Output ("SMBPROBE_TYPE3=" + $j.type3_count + " SMBPROBE_NTLMV2=" + $v2)
+          } else {
+            Write-Output 'SMBPROBE_NO_PCAP'
+          }
+
       - name: Run negative (no import) then positive (UNC import) under pktmon loopback capture
         shell: pwsh
         run: |
@@ -140,6 +171,11 @@ jobs:
             } else {
               $script:H19_LAST_EXIT = $p.ExitCode
             }
+            Write-Output ("SVCUTIL_" + $Tag + "_EXIT=" + $script:H19_LAST_EXIT)
+            Write-Output ("===== svcutil " + $Tag + " stdout tail =====")
+            Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 60
+            Write-Output ("===== svcutil " + $Tag + " stderr tail =====")
+            Get-Content $se -ErrorAction SilentlyContinue | Select-Object -Last 30
             pktmon stop | Out-String | Write-Output
             Start-Sleep -Milliseconds 700
             if (Test-Path $etl) {
