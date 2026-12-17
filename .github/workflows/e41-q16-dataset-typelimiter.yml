@@ -1,0 +1,101 @@
+name: E41 Q16 inert DataSet TypeLimiter typed-null probe
+run-name: "E41 Q16 inert DataSet TypeLimiter typed-null probe, ${{ github.ref_name }}"
+
+# Synthetic/inert laboratory probe. The runner has no real target, credential,
+# customer data, production system or external service interaction. It only
+# builds throwaway projects under $RUNNER_TEMP and records the DataSet/DataTable
+# XML typed-null TypeLimiter behavior on the served runtime bits plus
+# metadata-only shared-framework and NuGet package scans.
+
+on:
+  push:
+    branches: [ e41-q16-dataset-typelimiter-20261217T1015Z ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  linux:
+    name: Linux served runtimes 10.0.16 and 11.0.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out probe payload
+        uses: actions/checkout@v4
+
+      - name: Install served SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Run inert Linux probe
+        shell: bash
+        run: bash e41-q16/run-linux.sh
+
+      - name: Upload Linux evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e41-q16-linux-evidence
+          path: e41-q16/out
+          if-no-files-found: warn
+
+  windows:
+    name: Windows served runtimes 10.0.16 and 11.0.1
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out probe payload
+        uses: actions/checkout@v4
+
+      - name: Install served SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Run inert Windows probe
+        shell: pwsh
+        run: pwsh -NoProfile -File e41-q16/run-windows.ps1
+
+      - name: Upload Windows evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e41-q16-windows-evidence
+          path: e41-q16/out
+          if-no-files-found: warn
+
+  thirdparty:
+    name: Third-party and Microsoft package metadata scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out probe payload
+        uses: actions/checkout@v4
+
+      - name: Install served SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+
+      - name: Run inert package scan
+        shell: bash
+        run: bash e41-q16/run-thirdparty.sh
+
+      - name: Upload package scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e41-q16-thirdparty-evidence
+          path: e41-q16/out-thirdparty
+          if-no-files-found: warn
