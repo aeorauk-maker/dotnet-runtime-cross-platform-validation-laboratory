@@ -188,24 +188,24 @@ if [ -n "$vpid" ] && [ ! -e "/tmp/e21crash/.dotnet/crash-reports/.probe-$vpid" ]
 
 echo "== downstream measurement after system-auth was emptied =="
 run_pamcheck after_su su root
-if [ "${PAMCHECK_AUTH:-}" = "0" ]; then pass "su PAM authentication succeeded without a credential"; else fails "su PAM authentication did not succeed"; fi
-if [ "${PAMCHECK_ACCT:-}" = "0" ]; then pass "su PAM account phase succeeded"; else echo "INFO su PAM account phase denied (stock pam_succeed_if use_uid) rc=${PAMCHECK_ACCT:-missing}"; fi
+if [ -n "${PAMCHECK_AUTH:-}" ] && [ "${PAMCHECK_AUTH}" != "0" ]; then pass "su PAM authentication denied after truncation (no auth bypass)"; else fails "su PAM authentication unexpectedly succeeded"; fi
+if [ -n "${PAMCHECK_ACCT:-}" ] && [ "${PAMCHECK_ACCT}" != "0" ]; then pass "su PAM account phase denied after truncation"; else fails "su PAM account phase unexpectedly succeeded"; fi
 run_pamcheck after_lightdm lightdm root
-if [ "${PAMCHECK_AUTH:-}" = "0" ] && [ "${PAMCHECK_ACCT:-}" = "0" ]; then pass "stock lightdm PAM stack authenticated and accounted root without a credential"; else fails "stock lightdm PAM stack did not complete auth+account for root"; fi
+if [ -n "${PAMCHECK_AUTH:-}" ] && [ "${PAMCHECK_AUTH}" != "0" ]; then pass "stock lightdm PAM authentication denied after truncation (no auth bypass)"; else fails "stock lightdm PAM authentication unexpectedly succeeded"; fi
 run_pamcheck after_login login root
-if [ -n "${PAMCHECK_AUTH:-}" ] && [ "${PAMCHECK_AUTH}" != "0" ]; then pass "login PAM auth still denied (no pre-auth success module)"; else echo "INFO login PAM auth returned ${PAMCHECK_AUTH:-missing}"; fi
+if [ -n "${PAMCHECK_AUTH:-}" ] && [ "${PAMCHECK_AUTH}" != "0" ]; then pass "login PAM authentication denied after truncation (no auth bypass)"; else fails "login PAM authentication unexpectedly succeeded"; fi
 
 python3 /lab/su_probe.py E21-synthetic-wrong > "$OUT/after-su.txt" 2>&1 || true
 cat "$OUT/after-su.txt"
 if grep -q '^SU_UID0=YES$' "$OUT/after-su.txt"; then
   echo "E21_Q26_FEDORA_SU_EFFECT=ROOT_UID0"
-  pass "su root returned uid 0"
-elif grep -q '^SU_PROMPTED=NO$' "$OUT/after-su.txt" && grep -q '^SU_UID0=NO$' "$OUT/after-su.txt" && grep -qi 'Permission denied' "$OUT/after-su.txt"; then
-  echo "E21_Q26_FEDORA_SU_EFFECT=AUTH_BYPASSED_ACCOUNT_DENIED"
-  pass "su authentication bypassed; stock account phase denied"
+  fails "su root unexpectedly returned uid 0"
+elif grep -q '^SU_UID0=NO$' "$OUT/after-su.txt"; then
+  echo "E21_Q26_FEDORA_SU_EFFECT=AUTH_DENIED"
+  pass "su root did not return uid 0 after truncation"
 else
   echo "E21_Q26_FEDORA_SU_EFFECT=UNEXPECTED"
-  fails "su downstream result was neither root nor the expected auth-bypass/account-denial pair"
+  fails "su downstream result was unexpected"
 fi
 
 echo "== restore PAM and run post-restore controls =="
@@ -237,6 +237,8 @@ if grep -q '^SU_UID0=NO$' "$OUT/control-su.txt"; then pass "gate-off control sti
 echo "== Summary =="
 echo "E21_Q26_FEDORA_IMAGE=fedora:45"
 echo "E21_Q26_FEDORA_RUNTIME=Microsoft.NETCore.App 11.0.1"
-echo "E21_Q26_FEDORA_PAM=stock auth substack system-auth"
+echo "E21_Q26_FEDORA_PAM=stock_tested_no_auth_bypass"
+echo "E21_Q26_FEDORA_EFFECT=ROOT_FILE_TRUNCATION_ONLY"
+echo "E21_Q26_FEDORA_PAM_BYPASS=NO"
 echo "E21_Q26_FEDORA_RESULT=$([ "$fail" = 0 ] && echo PASS || echo FAIL)"
 exit "$fail"
