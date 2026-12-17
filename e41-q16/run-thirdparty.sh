@@ -94,19 +94,23 @@ dotnet "$DLL" --mode scan-meta --root "$PKGS" > "$OUT/scan-packages-meta.txt" 2>
 SCAN_RC=$?
 echo "SCANMETA_RC=$SCAN_RC"
 
+echo "--- candidate inventory ---"
+grep '^NULLMEMBER' "$OUT/scan-packages-meta.txt" > "$OUT/candidates.tsv" 2>/dev/null || true
+awk -F'\t' '$1=="NULLMEMBER" {rel=$3; type=$4; p=4; if (rel ~ /\/net(10|11)\.0\//) p=0; else if (rel ~ /\/net(8|9)\.0\//) p=1; else if (rel ~ /netstandard2\.0/) p=2; else if (rel ~ /netstandard2\.1|\/net6\.0\//) p=3; print type "\t" p "\t" rel}' "$OUT/candidates.tsv" | sort -t$'\t' -k1,1 -k2,2n -k3,3 | awk -F'\t' '!seen[$1]++ {print $1 "\t" $3}' > "$OUT/candidates-unique.tsv"
+echo "CANDIDATE_LINES=$(wc -l < "$OUT/candidates.tsv") UNIQUE_TYPES=$(wc -l < "$OUT/candidates-unique.tsv")"
+
 echo "--- ILSpy decompilation of metadata Null candidates (best effort) ---"
 export DOTNET_ROLL_FORWARD=Major
 if dotnet tool install --global ilspycmd > "$OUT/ilspy-install.log" 2>&1; then
   export PATH="$PATH:$HOME/.dotnet/tools"
   mkdir -p "$OUT/decompiled"
-  count=0
-  grep '^NULLMEMBER' "$OUT/scan-packages-meta.txt" | awk -F'\t' 'NF>=6 {print $4 "\t" $3}' | sort -u | head -150 | while IFS=$'\t' read -r type rel; do
+  while IFS=$'\t' read -r type rel; do
     dll="$PKGS/$rel"
     [ -f "$dll" ] || continue
     safe=$(printf '%s' "$type" | tr '/+' '__' | tr -cd 'A-Za-z0-9_.-')
     [ -n "$safe" ] || safe="type"
-    timeout 90 ilspycmd -t "$type" "$dll" > "$OUT/decompiled/$safe.cs" 2>&1 || true
-  done
+    timeout 120 ilspycmd -t "$type" "$dll" < /dev/null > "$OUT/decompiled/$safe.cs" 2>&1 || true
+  done < "$OUT/candidates-unique.tsv"
   echo "DECOMPILED_FILES=$(find "$OUT/decompiled" -type f | wc -l)"
 else
   echo "ILSPY_INSTALL_FAIL"
