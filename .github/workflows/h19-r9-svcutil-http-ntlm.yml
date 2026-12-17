@@ -64,20 +64,52 @@ jobs:
           if ($lib) { Write-Output ("SVCUTIL_LIB_SHA256=" + (Get-FileHash -Algorithm SHA256 $lib.FullName).Hash.ToLower()) }
           "H19_SVCUTIL_DLL=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Start loopback WSDL and NTLM challenge servers
+      - name: Start server and run dotnet-svcutil against loopback WSDL with external NTLM import
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $cap = Join-Path $env:RUNNER_TEMP 'h19-capture.json'
           $out = Join-Path $env:RUNNER_TEMP 'h19-server.out'
           $err = Join-Path $env:RUNNER_TEMP 'h19-server.err'
-          $p = Start-Process -FilePath 'python' -ArgumentList @('h19-r9-lab/svcutil_http_ntlm.py','--port-a','18580','--port-b','18581','--capture',$cap) -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -NoNewWindow
-          "H19_SERVER_PID=$($p.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $srv = Start-Process -FilePath 'python' -ArgumentList @('h19-r9-lab/svcutil_http_ntlm.py','--port-a','18580','--port-b','18581','--capture',$cap) -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -NoNewWindow
           "H19_CAPTURE=$cap" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_SERVER_OUT=$out" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_SERVER_ERR=$err" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SERVER_PID=$($srv.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
           Start-Sleep -Seconds 3
+          Write-Output '===== server initial stdout ====='
           Get-Content $out -ErrorAction SilentlyContinue
+          $env:DOTNET_ROOT = $env:H19_DOTNET_DIR
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          $env:DOTNET_SVCUTIL_TELEMETRY_OPTOUT = '1'
+          $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+          $env:DOTNET_NOLOGO = '1'
+          $env:DOTNET_CLI_HOME = (Join-Path $env:RUNNER_TEMP 'h19home')
+          New-Item -ItemType Directory -Force $env:DOTNET_CLI_HOME | Out-Null
+          $outDir = Join-Path $env:RUNNER_TEMP 'h19out'
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+          $so = Join-Path $env:RUNNER_TEMP 'h19-svcutil.out'
+          $se = Join-Path $env:RUNNER_TEMP 'h19-svcutil.err'
+          $p = Start-Process -FilePath (Join-Path $env:H19_DOTNET_DIR 'dotnet.exe') -ArgumentList @($env:H19_SVCUTIL_DLL,'http://127.0.0.1:18580/remote-cred.wsdl','--reference','h19-r9-lab/H19Models.csproj','--targetFramework','net10.0','--outputDir',$outDir,'--noLogo','--verbosity','Verbose') -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(240000)) {
+            try { $p.Kill() } catch {}
+            Write-Output 'H19_TOOL_TIMEOUT'
+            Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 60
+          } else {
+            Write-Output "H19_TOOL_EXIT=$($p.ExitCode)"
+            Write-Output '===== svcutil stdout tail ====='
+            Get-Content $so -ErrorAction SilentlyContinue | Select-Object -Last 80
+            Write-Output '===== svcutil stderr tail ====='
+            Get-Content $se -ErrorAction SilentlyContinue | Select-Object -Last 20
+          }
+          Get-ChildItem $outDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ("OUT=" + $_.Name) }
+          Start-Sleep -Seconds 1
+          Write-Output '===== server stdout ====='
+          Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 40
+          Write-Output '===== server stderr ====='
+          Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 20
+          $live = Get-Process -Id ([int]$srv.Id) -ErrorAction SilentlyContinue
+          if ($live) { try { $live.Kill() } catch {}; Write-Output 'SERVER_STOPPED' }
 
       - name: Run dotnet-svcutil against loopback WSDL with external NTLM import
         shell: pwsh
