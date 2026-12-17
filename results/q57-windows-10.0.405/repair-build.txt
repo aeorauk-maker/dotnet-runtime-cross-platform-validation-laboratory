@@ -1,0 +1,9 @@
+  Determining projects to restore...
+  Restored D:\a\_temp\q57-work-10.0.405\repair_probe_src\RepairProbe.csproj (in 108 ms).
+  RepairProbe -> D:\a\_temp\q57-work-10.0.405\repair_bin\RepairProbe.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:03.38
