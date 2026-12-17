@@ -5,13 +5,13 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
 $out = Join-Path $env:GITHUB_WORKSPACE 'e17-q55\out'
-New-Item -ItemType Directory -Force -LiteralPath $out | Out-Null
+[System.IO.Directory]::CreateDirectory([string]$out) | Out-Null
 
 $lab = Join-Path $env:RUNNER_TEMP 'e17-q55'
 if (Test-Path -LiteralPath $lab) {
     Remove-Item -LiteralPath $lab -Recurse -Force
 }
-New-Item -ItemType Directory -Force -LiteralPath $lab | Out-Null
+[System.IO.Directory]::CreateDirectory([string]$lab) | Out-Null
 
 $script:failures = 0
 
@@ -65,7 +65,7 @@ $hashLines | Set-Content -LiteralPath (Join-Path $out 'sdk-hashes.txt') -Encodin
 
 function New-ProbeProject {
     param([string]$Dir, [string]$Tfm, [string]$Sdk, [string]$Extra = '')
-    New-Item -ItemType Directory -Force -LiteralPath $Dir | Out-Null
+    [System.IO.Directory]::CreateDirectory([string]$Dir) | Out-Null
     $global = '{"sdk":{"version":"' + $Sdk + '","rollForward":"disable"}}'
     Set-Content -LiteralPath (Join-Path $Dir 'global.json') -Value $global -Encoding ascii
     $csproj = @"
@@ -103,15 +103,23 @@ function Invoke-Arm {
     Pop-Location
     Set-Content -LiteralPath $log -Value $raw -Encoding utf8
     Set-Content -LiteralPath (Join-Path $out ($Name + '.sdk-version.txt')) -Value $ver -Encoding ascii
-    $present = if (Test-Path -LiteralPath (Join-Path $Dir $Marker) -PathType Container) { 'PRESENT' } else { 'ABSENT' }
+    $found = Get-ChildItem -LiteralPath $Dir -Recurse -Directory -Filter $Marker -ErrorAction SilentlyContinue | Select-Object -First 1
+    $present = if ($found) { 'PRESENT' } else { 'ABSENT' }
     $logHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $log).Hash.ToLowerInvariant()
     Write-Host "ARM=$Name SDK_VERSION=$ver RC=$rc MARKER=$present EXPECT=$Expect LOG_SHA256=$logHash"
     if ($present -ne $Expect) {
         $script:failures++
     }
-    if ($present -eq 'PRESENT') {
-        Get-Item -LiteralPath (Join-Path $Dir $Marker) | Format-List FullName, Mode | Out-Host
+    if ($found) {
+        Write-Host "MARKER_PATH=$($found.FullName)"
     }
+    Write-Host 'EVENT_LINES_BEGIN'
+    Select-String -LiteralPath $log -Pattern 'PreBuildEvent:|PostBuildEvent:' -Context 0,2 -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            Write-Host $_.Line
+            $_.Context.PostContext | ForEach-Object { Write-Host $_ }
+        }
+    Write-Host 'EVENT_LINES_END'
 }
 
 $trains = @(
@@ -170,7 +178,7 @@ $lines | ForEach-Object { Write-Host "FILE $_" }
 Write-Host "E17_Q55_WINDOWS_FAILURES=$script:failures"
 Write-Host "E17_Q55_WINDOWS_END=$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
 
-if ($lab -and ($lab -like (Join-Path $env:RUNNER_TEMP 'e17-q55'))) {
+if ($lab -and (Test-Path -LiteralPath $lab) -and ($lab -like (Join-Path $env:RUNNER_TEMP 'e17-q55'))) {
     Remove-Item -LiteralPath $lab -Recurse -Force
 }
 

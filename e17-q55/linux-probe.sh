@@ -89,15 +89,20 @@ run_arm() {
   printf '%s\n' "$ver" > "$OUT/$name.sdk-version.txt"
   (cd "$dir" && "$@") > "$log" 2>&1
   local rc=$?
+  local marker_path
+  marker_path="$(find "$dir" -type d -name "$marker" -print -quit 2>/dev/null || true)"
   local present="ABSENT"
-  if [ -d "$dir/$marker" ]; then present="PRESENT"; fi
+  if [ -n "$marker_path" ]; then present="PRESENT"; fi
   echo "ARM=$name SDK_VERSION=$ver RC=$rc MARKER=$present EXPECT=$expect LOG_SHA256=$(sha256sum "$log" | awk '{print $1}')"
   if [ "$present" != "$expect" ]; then
     failures=$((failures + 1))
   fi
-  if [ -d "$dir/$marker" ]; then
-    ls -ld "$dir/$marker" || true
+  if [ -n "$marker_path" ]; then
+    ls -ld "$marker_path" || true
   fi
+  echo "EVENT_LINES_BEGIN"
+  grep -n -A2 -E 'PreBuildEvent:|PostBuildEvent:' "$log" | head -20 || true
+  echo "EVENT_LINES_END"
 }
 
 for spec in "11.0.101 net11.0 11" "10.0.405 net10.0 10"; do
