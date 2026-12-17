@@ -72,6 +72,16 @@ def utc_now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def read_capture(path):
+    cap = pathlib.Path(path)
+    if not cap.exists():
+        return None
+    try:
+        return json.loads(cap.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return {"parse_error": str(exc)}
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -274,6 +284,29 @@ class Probe:
         self.arms.append(rec)
         self.records[name] = rec
         print("Q57_REPAIR arm=%s mode=%s rc=%s hits=%d" % (name, mode, rc, len(hits)), flush=True)
+        return rec
+
+    def run_uriprobe(self, name, uri_text):
+        start = self.mark()
+        rc, out = self.run_cmd(
+            [self.dotnet, str(self.repair_dll), "uriprobe", uri_text, str(self.work)],
+            cwd=self.work,
+            timeout=300,
+        )
+        hits = self.hits_since(start)
+        rec = {
+            "kind": "uri-probe",
+            "arm": name,
+            "uri": uri_text,
+            "rc": rc,
+            "server_hits": hits,
+            "server_hit_count": len(hits),
+            "output_tail": out[-6000:],
+        }
+        (self.arms_dir / (name + ".out")).write_text(out, encoding="utf-8", errors="replace")
+        self.arms.append(rec)
+        self.records[name] = rec
+        print("Q57_URIPROBE arm=%s rc=%s" % (name, rc), flush=True)
         return rec
 
     def write_results(self):
@@ -506,12 +539,7 @@ def main():
                 probe.run_arm(arm_name, xsl_text=include_xsl(href))
             time.sleep(2)
             cap = pathlib.Path(args.smb_capture)
-            capture = None
-            if cap.exists():
-                try:
-                    capture = json.loads(cap.read_text(encoding="utf-8"))
-                except Exception as exc:  # noqa: BLE001
-                    capture = {"parse_error": str(exc)}
+            capture = read_capture(cap)
             for arm_name, _href in unc_arms:
                 rec = probe.records.get(arm_name)
                 if rec is not None:
@@ -520,6 +548,21 @@ def main():
                     rec["smb_ntlm_record_count"] = len(capture) if isinstance(capture, list) else 0
                     rec["smb_ntlmv2_captured"] = bool(
                         isinstance(capture, list) and any(x.get("looks_like_ntlmv2") for x in capture)
+                    )
+            # Diagnostics only, after the task arms: resolve the exact URI forms and
+            # attempt the resolver/file APIs directly. Any NTLM records captured here
+            # are counted after the task arms so they cannot be attributed to the task.
+            for arm_name, href in unc_arms:
+                probe.run_uriprobe(arm_name + "_uriprobe", href)
+                capture_after = read_capture(cap)
+                rec = probe.records.get(arm_name + "_uriprobe")
+                if rec is not None:
+                    rec["smb_capture_present"] = cap.exists()
+                    rec["smb_ntlm_record_count_after"] = (
+                        len(capture_after) if isinstance(capture_after, list) else 0)
+                    rec["smb_ntlmv2_captured_after"] = bool(
+                        isinstance(capture_after, list)
+                        and any(x.get("looks_like_ntlmv2") for x in capture_after)
                     )
         elif args.os == "windows":
             print("Q57_UNC_SKIP no unc_host supplied", flush=True)
