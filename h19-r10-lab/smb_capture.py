@@ -79,6 +79,7 @@ def patched_log(self, msg, level=logging.INFO, connData=None):
                     rec["looks_like_ntlmv2"],
                 )
             )
+            print(summary, flush=True)
             return ORIG_LOG(self, summary, level, None)
     return ORIG_LOG(self, msg, level, connData)
 

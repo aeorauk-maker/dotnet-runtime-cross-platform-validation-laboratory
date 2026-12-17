@@ -191,6 +191,8 @@ jobs:
           Invoke-Svcutil -Wsdl 'remote-noimport.wsdl' -OutDir $outNeg -Tag 'neg'
           $negExit = $script:H19_LAST_EXIT
           $negRef = Test-Path (Join-Path $outNeg 'Reference.cs')
+          $negRefText = if ($negRef) { Get-Content (Join-Path $outNeg 'Reference.cs') -Raw } else { '' }
+          $negHits = ($negRefText -match 'H19UncEcho')
           $negCount = 0
           $negV2 = 0
           if (Test-Path $capWin) {
@@ -198,9 +200,10 @@ jobs:
             $negCount = $recs.Count
             $negV2 = @($recs | Where-Object { $_.looks_like_ntlmv2 -eq $true }).Count
           }
-          Write-Output "H19_NEG_TOOL_EXIT=$negExit H19_NEG_REF=$negRef H19_NEG_SMB_RECORDS=$negCount H19_NEG_NTLMV2=$negV2"
+          Write-Output "H19_NEG_TOOL_EXIT=$negExit H19_NEG_REF=$negRef H19_NEG_UNC_TYPE=$negHits H19_NEG_SMB_RECORDS=$negCount H19_NEG_NTLMV2=$negV2"
           "H19_NEG_TOOL_EXIT=$negExit" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_NEG_REF=$negRef" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_NEG_UNC_TYPE=$negHits" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_NEG_SMB_RECORDS=$negCount" | Out-File -FilePath $env:GITHUB_ENV -Append
           "H19_NEG_NTLMV2=$negV2" | Out-File -FilePath $env:GITHUB_ENV -Append
 
@@ -240,6 +243,7 @@ jobs:
           try { $w.Kill() } catch {}
           try { $smb.Kill() } catch {}
           wsl -d Ubuntu-24.04 -u root -- pkill -f smb_capture.py 2>$null | Out-Null
+          exit 0
 
       - name: Show capture and assert negative-clean / NTLMv2
         if: always()
@@ -257,6 +261,10 @@ jobs:
           $ok = $true
           if ($env:H19_NEG_NTLMV2 -ne '0') {
             Write-Output "NEGATIVE_CONTAMINATED ntlmv2=$($env:H19_NEG_NTLMV2) records=$($env:H19_NEG_SMB_RECORDS)"
+            $ok = $false
+          }
+          if ($env:H19_NEG_UNC_TYPE -eq 'True') {
+            Write-Output 'NEGATIVE_UNEXPECTED_UNC_TYPE=true'
             $ok = $false
           }
           if ($env:H19_POS_IMPORTED_TYPE -eq 'True') {
