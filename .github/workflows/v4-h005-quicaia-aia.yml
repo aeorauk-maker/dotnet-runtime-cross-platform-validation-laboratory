@@ -1,0 +1,77 @@
+name: V4-H005 QUIC server client-cert AIA download lab (inert)
+run-name: V4-H005 inert QUIC-vs-SslStream server client-cert AIA download differential
+
+# V4-H005, 2026-12-17. Synthetic/inert, loopback only, no real target, no credentials,
+# no paid-case text. Tests whether served .NET 11.0.1 / 10.0.16 QUIC server client-cert
+# validation performs AIA downloads while the SslStream server path on 11.0.1 disables them.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/v4-h005-quicaia-aia.yml"
+      - "v4-h005-quicaia/**"
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+      - name: Ensure libmsquic for QUIC
+        shell: bash
+        run: |
+          set -eu
+          if ! ldconfig -p | grep -q libmsquic; then
+            for v in 24.04 22.04 20.04; do
+              wget -q -O /tmp/packages-microsoft-prod.deb "https://packages.microsoft.com/config/ubuntu/$v/packages-microsoft-prod.deb" || continue
+              sudo dpkg -i /tmp/packages-microsoft-prod.deb || true
+              sudo apt-get update -qq || true
+              if sudo apt-get install -y libmsquic; then break; fi
+            done
+          fi
+          ldconfig -p | grep -i msquic || true
+      - name: Toolchain and served bits
+        shell: bash
+        run: |
+          set -eu
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          ls "$(dirname "$(command -v dotnet)")/shared/Microsoft.NETCore.App/11.0.1" | grep -i quic || true
+          find / -name 'libmsquic.so*' 2>/dev/null | head || true
+      - name: Build inert lab
+        shell: bash
+        run: |
+          set -eu
+          cd v4-h005-quicaia
+          dotnet build -c Release
+      - name: Run net11.0 (served .NET 11.0.1)
+        shell: bash
+        run: |
+          set -eu
+          cd v4-h005-quicaia
+          dotnet run -c Release -f net11.0 --no-build -- both | tee run-net11.txt
+      - name: Run net10.0 (served .NET 10.0.16)
+        shell: bash
+        run: |
+          set -eu
+          cd v4-h005-quicaia
+          dotnet run -c Release -f net10.0 --no-build -- both | tee run-net10.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v4-h005-quicaia-output
+          path: v4-h005-quicaia/run-net*.txt
