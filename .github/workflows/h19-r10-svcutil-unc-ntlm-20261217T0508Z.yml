@@ -1,0 +1,279 @@
+name: svcutil UNC import NTLM probe (Windows)
+run-name: "dotnet-svcutil 8.0.0 absolute file:/UNC xsd:import SMB NTLMv2 probe (Windows 2025)"
+
+on:
+  push:
+    branches: [ h19-r10-svcutil-unc-ntlm-20261217T0508Z ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_SVCUTIL_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  windows-svcutil-unc-ntlm:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install impacket 0.13.1 (inert loopback SMB capture server)
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --quiet impacket==0.13.1
+          python -m pip show impacket | Select-String -Pattern '^Name:|^Version:'
+
+      - name: Install served .NET SDK 10.0.405
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $dir = Join-Path $env:RUNNER_TEMP 'h19sdk-10.0.405'
+          & $inst -Version '10.0.405' -InstallDir $dir -NoPath
+          & (Join-Path $dir 'dotnet.exe') --list-sdks
+          & (Join-Path $dir 'dotnet.exe') --list-runtimes
+          "H19_DOTNET_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Record environment
+        shell: pwsh
+        run: |
+          Write-Output "RunnerOS=$env:RUNNER_OS ImageOS=$env:ImageOS ImageVersion=$env:ImageVersion"
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | Format-List | Out-String | Write-Output
+          Write-Output "USERNAME=$env:USERNAME USERDOMAIN=$env:USERDOMAIN COMPUTERNAME=$env:COMPUTERNAME"
+
+      - name: Install served dotnet-svcutil 8.0.0
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dotnet = Join-Path $env:H19_DOTNET_DIR 'dotnet.exe'
+          $tools = Join-Path $env:RUNNER_TEMP 'h19tools'
+          & $dotnet tool install dotnet-svcutil --version 8.0.0 --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { throw "tool install failed $LASTEXITCODE" }
+          $dll = Get-ChildItem -Recurse $tools -Filter dotnet-svcutil.dll | Where-Object { $_.FullName -like '*net9.0*' } | Select-Object -First 1
+          if (-not $dll) { throw 'svcutil dll not found' }
+          Write-Output ("SVCUTIL_DLL_SHA256=" + (Get-FileHash -Algorithm SHA256 $dll.FullName).Hash.ToLower())
+          $lib = Get-ChildItem -Recurse $tools -Filter dotnet-svcutil-lib.dll | Where-Object { $_.FullName -like '*net9.0*' } | Select-Object -First 1
+          if ($lib) { Write-Output ("SVCUTIL_LIB_SHA256=" + (Get-FileHash -Algorithm SHA256 $lib.FullName).Hash.ToLower()) }
+          "H19_SVCUTIL_DLL=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Start loopback SMB capture server (port 445) and WSDL server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # Free port 445 by stopping the local SMB server service (this is the lab host).
+          Stop-Service -Name LanmanServer -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $svc = Get-Service -Name LanmanServer
+          Write-Output "LANMANSERVER_STATUS=$($svc.Status)"
+          $listen = Get-NetTCPConnection -LocalPort 445 -State Listen -ErrorAction SilentlyContinue
+          if ($listen) {
+            Write-Output 'PORT445_BUSY'
+            $listen | Format-Table | Out-String | Write-Output
+            exit 1
+          }
+          Write-Output 'PORT445_FREE'
+
+          # This lab host's SMB client must be willing to negotiate with our capture server.
+          try {
+            Set-SmbClientConfiguration -RequireSecuritySignature $false -Force | Out-Null
+            Set-SmbClientConfiguration -EnableSecuritySignature $true -Force | Out-Null
+            Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -Force | Out-Null
+            Get-SmbClientConfiguration | Select-Object RequireSecuritySignature,EnableSecuritySignature,EnableInsecureGuestLogons | Format-List | Out-String | Write-Output
+          } catch {
+            Write-Output "SMBCFG_ERR=$($_.Exception.Message)"
+          }
+
+          $cap = Join-Path $env:RUNNER_TEMP 'h19-smb-capture.json'
+          Remove-Item $cap -ErrorAction SilentlyContinue
+          $env:H19_SMB_CAPTURE = $cap
+          "H19_SMB_CAPTURE=$cap" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $smbOut = Join-Path $env:RUNNER_TEMP 'h19-smb.out'
+          $smbErr = Join-Path $env:RUNNER_TEMP 'h19-smb.err'
+          $smb = Start-Process -FilePath 'python' -ArgumentList @('h19-r10-lab/smb_capture.py','--share-path','h19-r10-lab/share') -RedirectStandardOutput $smbOut -RedirectStandardError $smbErr -PassThru -NoNewWindow
+          "H19_SMB_OUT=$smbOut" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SMB_ERR=$smbErr" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_SMB_PID=$($smb.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $wOut = Join-Path $env:RUNNER_TEMP 'h19-wsdl.out'
+          $wErr = Join-Path $env:RUNNER_TEMP 'h19-wsdl.err'
+          $w = Start-Process -FilePath 'python' -ArgumentList @('h19-r10-lab/wsdl_server.py','--port','18580') -RedirectStandardOutput $wOut -RedirectStandardError $wErr -PassThru -NoNewWindow
+          "H19_WSDL_OUT=$wOut" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_WSDL_ERR=$wErr" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_WSDL_PID=$($w.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $smbReady = $false
+          $wsdlReady = $false
+          for ($i = 0; $i -lt 80; $i++) {
+            Start-Sleep -Milliseconds 500
+            if (-not $smbReady -and (Test-Path $smbOut)) {
+              $t = Get-Content $smbOut -Raw -ErrorAction SilentlyContinue
+              if ($t -match 'SMB_READY') { $smbReady = $true }
+            }
+            if (-not $wsdlReady -and (Test-Path $wOut)) {
+              $t = Get-Content $wOut -Raw -ErrorAction SilentlyContinue
+              if ($t -match 'WSDL_READY') { $wsdlReady = $true }
+            }
+            if ($smbReady -and $wsdlReady) { break }
+            if (($smb.HasExited) -or ($w.HasExited)) { break }
+          }
+          Write-Output "SMB_READY=$smbReady WSDL_READY=$wsdlReady"
+          if (-not $smbReady) {
+            Write-Output '===== smb stdout ====='; Get-Content $smbOut -ErrorAction SilentlyContinue
+            Write-Output '===== smb stderr ====='; Get-Content $smbErr -ErrorAction SilentlyContinue
+            exit 1
+          }
+          if (-not $wsdlReady) {
+            Write-Output '===== wsdl stdout ====='; Get-Content $wOut -ErrorAction SilentlyContinue
+            Write-Output '===== wsdl stderr ====='; Get-Content $wErr -ErrorAction SilentlyContinue
+            exit 1
+          }
+
+      - name: Run negative (no-import) then positive (UNC import) with served dotnet-svcutil
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DOTNET_ROOT = $env:H19_DOTNET_DIR
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          $env:DOTNET_SVCUTIL_TELEMETRY_OPTOUT = '1'
+          $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+          $env:DOTNET_NOLOGO = '1'
+          $env:DOTNET_CLI_HOME = (Join-Path $env:RUNNER_TEMP 'h19home')
+          New-Item -ItemType Directory -Force $env:DOTNET_CLI_HOME | Out-Null
+
+          function Invoke-Svcutil {
+            param([string]$Wsdl, [string]$OutDir, [string]$Tag)
+            New-Item -ItemType Directory -Force $OutDir | Out-Null
+            $so = Join-Path $env:RUNNER_TEMP ("h19-svcutil-" + $Tag + ".out")
+            $se = Join-Path $env:RUNNER_TEMP ("h19-svcutil-" + $Tag + ".err")
+            $argList = @($env:H19_SVCUTIL_DLL, ("http://127.0.0.1:18580/" + $Wsdl), '--reference', 'h19-r10-lab/H19Models.csproj', '--targetFramework', 'net10.0', '--outputDir', $OutDir, '--noLogo', '--verbosity', 'Verbose')
+            $p = Start-Process -FilePath (Join-Path $env:H19_DOTNET_DIR 'dotnet.exe') -ArgumentList $argList -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
+            "H19_SVCUTIL_OUT_" + $Tag + "=$so" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "H19_SVCUTIL_ERR_" + $Tag + "=$se" | Out-File -FilePath $env:GITHUB_ENV -Append
+            if (-not $p.WaitForExit(240000)) {
+              try { $p.Kill() } catch {}
+              $script:H19_LAST_EXIT = -999
+            } else {
+              $script:H19_LAST_EXIT = $p.ExitCode
+            }
+          }
+
+          $cap = $env:H19_SMB_CAPTURE
+
+          # --- Negative control: same tool/SDK/origin, self-contained WSDL, no external import ---
+          $outNeg = Join-Path $env:RUNNER_TEMP 'h19out-neg'
+          Invoke-Svcutil -Wsdl 'remote-noimport.wsdl' -OutDir $outNeg -Tag 'neg'
+          $negExit = $script:H19_LAST_EXIT
+          $negRef = Test-Path (Join-Path $outNeg 'Reference.cs')
+          $negRefText = if ($negRef) { Get-Content (Join-Path $outNeg 'Reference.cs') -Raw } else { '' }
+          $negHits = ($negRefText -match 'H19UncEcho')
+          $negCapCount = 0
+          if (Test-Path $cap) {
+            $negCapCount = @((Get-Content $cap -Raw | ConvertFrom-Json)).Count
+          }
+          Write-Output "H19_NEG_TOOL_EXIT=$negExit H19_NEG_REF=$negRef H19_NEG_UNC_TYPE=$negHits H19_NEG_SMB_RECORDS=$negCapCount"
+          "H19_NEG_TOOL_EXIT=$negExit" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_NEG_REF=$negRef" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_NEG_CAPTURE_COUNT=$negCapCount" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          # --- Positive: remote WSDL names an absolute file:/UNC import at the lab SMB share ---
+          $outPos = Join-Path $env:RUNNER_TEMP 'h19out-pos'
+          Invoke-Svcutil -Wsdl 'remote-unc.wsdl' -OutDir $outPos -Tag 'pos'
+          $posExit = $script:H19_LAST_EXIT
+          $posRef = Test-Path (Join-Path $outPos 'Reference.cs')
+          $posRefText = if ($posRef) { Get-Content (Join-Path $outPos 'Reference.cs') -Raw } else { '' }
+          $posHits = ($posRefText -match 'H19UncEcho') -and ($posRefText -match 'urn:h19:unc')
+          Write-Output "H19_POS_TOOL_EXIT=$posExit H19_POS_REF=$posRef H19_POS_IMPORTED_TYPE=$posHits"
+
+          $posCount = 0
+          $posV2 = $false
+          $posUser = ''
+          $posDomain = ''
+          $posNtLen = 0
+          $posType = ''
+          if (Test-Path $cap) {
+            $records = @(Get-Content $cap -Raw | ConvertFrom-Json)
+            $posCount = $records.Count
+            $hit = $records | Where-Object { $_.looks_like_ntlmv2 -eq $true } | Select-Object -First 1
+            if ($hit) {
+              $posV2 = $true
+              $posUser = $hit.user
+              $posDomain = $hit.domain
+              $posNtLen = $hit.nt_response_len
+              $posType = $hit.ntlmv2_resp_type
+            }
+          }
+          Write-Output "H19_POS_SMB_RECORDS=$posCount H19_POS_NTLMV2=$posV2 user=$posUser domain=$posDomain nt_response_len=$posNtLen resp_type=$posType"
+          "H19_POS_TOOL_EXIT=$posExit" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_POS_REF=$posRef" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_POS_IMPORTED_TYPE=$posHits" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_POS_CAPTURE_COUNT=$posCount" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "H19_POS_CAPTURE_NTLMV2=$posV2" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Show capture, assert negative-clean and NTLMv2 capture
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Output '===== WSDL server stdout ====='
+          Get-Content $env:H19_WSDL_OUT -ErrorAction SilentlyContinue
+          Write-Output '===== SMB server stdout (redacted) ====='
+          Get-Content $env:H19_SMB_OUT -ErrorAction SilentlyContinue
+          Write-Output '===== SMB server stderr ====='
+          Get-Content $env:H19_SMB_ERR -ErrorAction SilentlyContinue
+          if (Test-Path $env:H19_SMB_CAPTURE) {
+            Write-Output '===== capture (digests only) ====='
+            Get-Content $env:H19_SMB_CAPTURE
+          } else {
+            Write-Output 'NO_CAPTURE_FILE'
+          }
+
+          $ok = $true
+          if ($env:H19_NEG_CAPTURE_COUNT -ne '0') {
+            Write-Output "NEGATIVE_CONTAMINATED records=$($env:H19_NEG_CAPTURE_COUNT)"
+            $ok = $false
+          } elseif ($env:H19_NEG_TOOL_EXIT -ne '0') {
+            Write-Output "NEGATIVE_TOOL_NONZERO exit=$($env:H19_NEG_TOOL_EXIT)"
+          }
+          if ($env:H19_POS_IMPORTED_TYPE -eq 'True') {
+            Write-Output 'POS_IMPORTED_XSD_TYPES=true'
+          } else {
+            Write-Output 'POS_IMPORTED_XSD_TYPES=false'
+          }
+          if ($env:H19_POS_TOOL_EXIT -eq '0') {
+            Write-Output 'POS_TOOL_EXIT_ZERO=true'
+          } else {
+            Write-Output "POS_TOOL_EXIT=$($env:H19_POS_TOOL_EXIT)"
+          }
+          if ($env:H19_POS_CAPTURE_NTLMV2 -ne 'True') {
+            Write-Output 'PROOF_NO_UNC_SMB_NTLMV2'
+            $ok = $false
+          }
+          if ($ok) {
+            Write-Output 'PROOF_UNC_SMB_NTLMV2_CAPTURED'
+          } else {
+            exit 1
+          }
+
+          foreach ($v in @('H19_SMB_PID','H19_WSDL_PID')) {
+            $raw = [Environment]::GetEnvironmentVariable($v)
+            if ($raw) {
+              $procId = [int]$raw
+              $live = Get-Process -Id $procId -ErrorAction SilentlyContinue
+              if ($live) { try { $live.Kill() } catch {} }
+            }
+          }

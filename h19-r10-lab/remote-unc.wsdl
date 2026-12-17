@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+                  xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+                  xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                  xmlns:unc="urn:h19:unc"
+                  xmlns:tns="urn:h19:svc"
+                  targetNamespace="urn:h19:svc">
+  <wsdl:types>
+    <xs:schema targetNamespace="urn:h19:svc" elementFormDefault="qualified">
+      <xs:import namespace="urn:h19:unc" schemaLocation="file://127.0.0.1/H19SHARE/h19-unc.xsd"/>
+      <xs:element name="Run">
+        <xs:complexType><xs:sequence><xs:element ref="unc:H19UncEcho" minOccurs="0"/></xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="RunResponse">
+        <xs:complexType><xs:sequence><xs:element name="r" type="xs:string" minOccurs="0"/></xs:sequence></xs:complexType>
+      </xs:element>
+    </xs:schema>
+  </wsdl:types>
+  <wsdl:message name="RunIn"><wsdl:part name="p" element="tns:Run"/></wsdl:message>
+  <wsdl:message name="RunOut"><wsdl:part name="p" element="tns:RunResponse"/></wsdl:message>
+  <wsdl:portType name="IH19Unc">
+    <wsdl:operation name="Run"><wsdl:input message="tns:RunIn"/><wsdl:output message="tns:RunOut"/></wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="B" type="tns:IH19Unc">
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Run"><soap:operation soapAction="urn:R"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="P" binding="tns:B"><soap:address location="http://127.0.0.1:9/S.svc"/></wsdl:port></wsdl:service>
+</wsdl:definitions>

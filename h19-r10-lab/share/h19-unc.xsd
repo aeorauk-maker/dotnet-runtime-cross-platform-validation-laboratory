@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:tns="urn:h19:unc"
+           targetNamespace="urn:h19:unc"
+           elementFormDefault="qualified">
+  <xs:element name="H19UncEcho" type="xs:string"/>
+</xs:schema>
