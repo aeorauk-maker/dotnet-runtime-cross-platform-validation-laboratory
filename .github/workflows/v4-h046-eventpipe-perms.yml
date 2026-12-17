@@ -1,0 +1,127 @@
+name: v4-h046 eventpipe output-file permissions probe
+
+on:
+  push:
+    branches: [v4-h046-eventpipe-perms]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        tfm: [net10.0, net11.0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          uname -a
+          . /etc/os-release
+          echo "OS=$PRETTY_NAME"
+      - name: Probe EventPipe output file ownership and readability
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD=/tmp/ep046-build
+          OUT=/tmp/ep046-out
+          rm -rf "$BUILD"
+          mkdir -p "$BUILD"
+          sudo rm -rf "$OUT"
+          sudo mkdir -p "$OUT/shared" "$OUT/root"
+          sudo chmod 0755 "$OUT" "$OUT/shared"
+          sudo chmod 0700 "$OUT/root"
+          cd "$BUILD"
+          cat > probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>epmulti</AssemblyName>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > Program.cs <<'CS'
+          using System.Diagnostics.Tracing;
+          using System.Runtime.InteropServices;
+
+          [EventSource(Name = "EP046Synthetic")]
+          sealed class SyntheticEvents : EventSource
+          {
+              public static readonly SyntheticEvents Log = new();
+              [Event(1, Level = EventLevel.Informational, Keywords = Keywords.Secret)]
+              public void Secret(string value) => WriteEvent(1, value);
+              public static class Keywords { public const EventKeywords Secret = (EventKeywords)0x1; }
+          }
+
+          class Program
+          {
+              static void Main()
+              {
+                  Console.WriteLine("Runtime: " + RuntimeInformation.FrameworkDescription);
+                  Console.WriteLine("OS: " + RuntimeInformation.OSDescription);
+                  Console.WriteLine("User: " + Environment.UserName);
+                  SyntheticEvents.Log.Secret("EP046_SYNTHETIC_SECRET_9f2c1a7e");
+                  SyntheticEvents.Log.Dispose();
+                  Console.WriteLine("Emitted synthetic secret event");
+              }
+          }
+          CS
+          cat > marker.py <<'PY'
+          import sys
+          marker = b'EP046_SYNTHETIC_SECRET_9f2c1a7e'
+          utf16 = b'\x00'.join(bytes([c]) for c in marker)
+          path = sys.argv[1]
+          data = open(path, 'rb').read()
+          print('path=%s bytes=%d ascii_marker=%d utf16le_marker=%d' % (path, len(data), data.count(marker), data.count(utf16)))
+          PY
+          dotnet build -c Release -v q --nologo
+          DOTNET_BIN=$(readlink -f "$(command -v dotnet)")
+          echo "DOTNET_BIN=$DOTNET_BIN"
+          sudo "$DOTNET_BIN" --list-runtimes
+          TRACE="$OUT/shared/trace-${{ matrix.tfm }}.nettrace"
+          sudo rm -f "$TRACE"
+          sudo bash -c "umask 0022; DOTNET_EnableEventPipe=1 DOTNET_EventPipeOutputPath='$TRACE' DOTNET_EventPipeConfig='Microsoft-Windows-DotNETRuntime:4c14fccbd:4,EP046Synthetic:0x1:5' '$DOTNET_BIN' '$BUILD/bin/Release/${{ matrix.tfm }}/epmulti.dll' | tee '$BUILD/root-run.log'"
+          echo "=== root process run ==="
+          cat "$BUILD/root-run.log"
+          echo "=== trace metadata ==="
+          sudo stat -c 'mode=%a owner=%U(%u) group=%G(%g) size=%s path=%n' "$TRACE"
+          echo "=== marker check as root ==="
+          sudo python3 "$BUILD/marker.py" "$TRACE"
+          echo "=== negative control: root-owned 0600 file ==="
+          echo 'EP046_SYNTHETIC_SECRET_9f2c1a7e' | sudo tee "$OUT/shared/control-0600.txt" >/dev/null
+          sudo chmod 0600 "$OUT/shared/control-0600.txt"
+          sudo stat -c 'control mode=%a owner=%U(%u) size=%s path=%n' "$OUT/shared/control-0600.txt"
+          echo "=== second principal (nobody) reads 0644 trace ==="
+          sudo -u nobody python3 "$BUILD/marker.py" "$TRACE"
+          echo "=== second principal (nobody) reads 0600 control (must fail) ==="
+          set +e
+          sudo -u nobody cat "$OUT/shared/control-0600.txt" >/dev/null 2>"$BUILD/nobody-control.err"
+          RC=$?
+          set -e
+          echo "nobody_control_exit=$RC"
+          cat "$BUILD/nobody-control.err"
+          echo "=== additional: root follows attacker-planted output-path symlink ==="
+          sudo bash -c "echo 'ROOT_VICTIM_SENTINEL_046' > '$OUT/root/victim.txt'; chmod 0600 '$OUT/root/victim.txt'"
+          sudo -u nobody ln -sfn "$OUT/root/victim.txt" "$OUT/shared/trace-link.nettrace"
+          sudo stat -c 'symlink %N -> target' "$OUT/shared/trace-link.nettrace"
+          sudo bash -c "umask 0022; DOTNET_EnableEventPipe=1 DOTNET_EventPipeOutputPath='$OUT/shared/trace-link.nettrace' DOTNET_EventPipeConfig='Microsoft-Windows-DotNETRuntime:4c14fccbd:4,EP046Synthetic:0x1:5' '$DOTNET_BIN' '$BUILD/bin/Release/${{ matrix.tfm }}/epmulti.dll' > '$BUILD/root-link-run.log' 2>&1"
+          echo "=== victim file after root trace run through symlink ==="
+          sudo stat -c 'victim mode=%a owner=%U(%u) group=%G(%g) size=%s path=%n' "$OUT/root/victim.txt"
+          set +e
+          sudo grep -a -c 'ROOT_VICTIM_SENTINEL_046' "$OUT/root/victim.txt"
+          echo "victim_sentinel_grep_exit=$?"
+          set -e
+          sudo python3 "$BUILD/marker.py" "$OUT/root/victim.txt"
