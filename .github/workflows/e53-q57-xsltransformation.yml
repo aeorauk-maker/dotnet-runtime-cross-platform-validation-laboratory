@@ -1,0 +1,248 @@
+name: E53 Q57 XslTransformation stylesheet probe
+run-name: "E53 Q57 MSBuild XslTransformation external-stylesheet probe (served SDKs)"
+
+# Inert synthetic laboratory. No external target, real credential, customer data or
+# production system. The HTTP endpoint is loopback; the Windows arm uses a synthetic
+# WSL2-local SMB capture share and stores only NTLMv2 lengths and SHA-256 digests.
+
+"on":
+  push:
+    branches:
+      - e53-q57-xsltransformation-20261217T1016Z
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  linux:
+    name: Linux XslTransformation arms (SDK ${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install served .NET SDK ${{ matrix.sdk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version "${{ matrix.sdk }}" --install-dir "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}" --no-path
+          "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}/dotnet" --version
+          "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}/dotnet" --list-runtimes
+
+      - name: Run inert XslTransformation probe
+        shell: bash
+        run: |
+          set -u
+          python3 e53-q57/run_probe.py \
+            --os linux \
+            --sdk-version "${{ matrix.sdk }}" \
+            --tfm "${{ matrix.tfm }}" \
+            --dotnet "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}/dotnet" \
+            --repair-project "$GITHUB_WORKSPACE/e53-q57/repair_probe/RepairProbe.csproj" \
+            --workdir "$RUNNER_TEMP/q57-work-${{ matrix.sdk }}" \
+            --results "$GITHUB_WORKSPACE/results"
+
+      - name: Upload Q57 results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q57-linux-${{ matrix.sdk }}
+          path: results
+          if-no-files-found: warn
+
+  windows:
+    name: Windows XslTransformation arms (SDK ${{ matrix.sdk }})
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install served .NET SDK ${{ matrix.sdk }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $dir = Join-Path $env:RUNNER_TEMP 'dotnet-${{ matrix.sdk }}'
+          & $inst -Version '${{ matrix.sdk }}' -InstallDir $dir -NoPath
+          if ($LASTEXITCODE -ne 0) { throw "SDK install failed $LASTEXITCODE" }
+          & (Join-Path $dir 'dotnet.exe') --version
+          & (Join-Path $dir 'dotnet.exe') --list-runtimes
+          "Q57_SDK_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install WSL2 Ubuntu and impacket capture dependencies
+        id: wslsetup
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          $ErrorActionPreference = 'Stop'
+          wsl --version
+          wsl --install -d Ubuntu-24.04 --no-launch
+          if ($LASTEXITCODE -ne 0) { throw "wsl --install failed $LASTEXITCODE" }
+          wsl -l -v
+          $winRepo = (Get-Location).Path
+          $unixRepo = '/mnt/' + $winRepo.Substring(0, 1).ToLower() + $winRepo.Substring(2).Replace('\', '/')
+          $sh = Join-Path $winRepo 'e53-q57\wsl_setup.sh'
+          [IO.File]::WriteAllText($sh, ((Get-Content -LiteralPath $sh -Raw) -replace "`r`n", "`n"))
+          wsl -d Ubuntu-24.04 -u root -- bash "$unixRepo/e53-q57/wsl_setup.sh"
+          if ($LASTEXITCODE -ne 0) { throw "wsl setup failed $LASTEXITCODE" }
+
+      - name: Start inert WSL2 SMB capture server
+        id: smb
+        if: steps.wslsetup.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $winRepo = (Get-Location).Path
+          $unixRepo = '/mnt/' + $winRepo.Substring(0, 1).ToLower() + $winRepo.Substring(2).Replace('\', '/')
+          $unixTemp = '/mnt/' + $env:RUNNER_TEMP.Substring(0, 1).ToLower() + $env:RUNNER_TEMP.Substring(2).Replace('\', '/')
+          $wslIp = ((((wsl -d Ubuntu-24.04 -u root -- hostname -I) -join ' ') -split '\s+') | Where-Object { $_ } | Select-Object -First 1)
+          if ($wslIp -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "bad WSL IPv4 address: '$wslIp'" }
+          Add-Content -Path (Join-Path $env:SystemRoot 'System32\drivers\etc\hosts') -Value "`r`n$wslIp e53lab.local`r`n" -ErrorAction Stop
+          Write-Output "Q57_WSL_IP=$wslIp"
+          Write-Output "Q57_HOST_ALIAS=e53lab.local"
+
+          $sh = Join-Path $winRepo 'e53-q57\run_smb.sh'
+          [IO.File]::WriteAllText($sh, ((Get-Content -LiteralPath $sh -Raw) -replace "`r`n", "`n"))
+          $capWin = Join-Path $env:RUNNER_TEMP 'q57-smb-capture.json'
+          Remove-Item -LiteralPath $capWin -ErrorAction SilentlyContinue
+          $capUnix = "$unixTemp/q57-smb-capture.json"
+          $smbOut = Join-Path $env:RUNNER_TEMP 'q57-smb.out'
+          $smbErr = Join-Path $env:RUNNER_TEMP 'q57-smb.err'
+          $smb = Start-Process -FilePath 'wsl.exe' -ArgumentList @('-d','Ubuntu-24.04','-u','root','--','bash',"$unixRepo/e53-q57/run_smb.sh",$capUnix,"$unixRepo/e53-q57/smbshare") -RedirectStandardOutput $smbOut -RedirectStandardError $smbErr -PassThru -NoNewWindow
+
+          $smbReady = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 500
+            try {
+              if (Test-NetConnection -ComputerName $wslIp -Port 445 -InformationLevel Quiet -WarningAction SilentlyContinue) { $smbReady = $true; break }
+            } catch {}
+            if ($smb.HasExited) { break }
+          }
+          Write-Output "Q57_WSL_SMB_READY=$smbReady"
+          if (-not $smbReady) {
+            Write-Output '===== smb stdout ====='; Get-Content -LiteralPath $smbOut -ErrorAction SilentlyContinue
+            Write-Output '===== smb stderr ====='; Get-Content -LiteralPath $smbErr -ErrorAction SilentlyContinue
+            throw 'WSL SMB capture server did not start'
+          }
+          "Q57_UNC_HOST=e53lab.local" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "Q57_SMB_CAPTURE=$capWin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "Q57_SMB_OUT=$smbOut" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "Q57_SMB_ERR=$smbErr" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Run inert XslTransformation probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uncHost = $env:Q57_UNC_HOST
+          if (-not $uncHost) { $uncHost = '' }
+          $smbCap = $env:Q57_SMB_CAPTURE
+          if (-not $smbCap) { $smbCap = '' }
+          $argsList = @(
+            'e53-q57\run_probe.py',
+            '--os', 'windows',
+            '--sdk-version', '${{ matrix.sdk }}',
+            '--tfm', '${{ matrix.tfm }}',
+            '--dotnet', (Join-Path $env:Q57_SDK_DIR 'dotnet.exe'),
+            '--repair-project', (Join-Path (Get-Location) 'e53-q57\repair_probe\RepairProbe.csproj'),
+            '--workdir', (Join-Path $env:RUNNER_TEMP ('q57-work-${{ matrix.sdk }}')),
+            '--results', (Join-Path (Get-Location) 'results'),
+            ("--unc-host=" + $uncHost),
+            ("--smb-capture=" + $smbCap)
+          )
+          python @argsList
+          if ($LASTEXITCODE -ne 0) { throw "probe failed $LASTEXITCODE" }
+
+      - name: Upload Q57 results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q57-windows-${{ matrix.sdk }}
+          path: results
+          if-no-files-found: warn
+
+      - name: Show SMB capture and stop capture server
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Write-Output '===== WSL SMB server stdout (redacted) ====='
+          Get-Content -LiteralPath $env:Q57_SMB_OUT -ErrorAction SilentlyContinue
+          Write-Output '===== WSL SMB server stderr ====='
+          Get-Content -LiteralPath $env:Q57_SMB_ERR -ErrorAction SilentlyContinue
+          if ($env:Q57_SMB_CAPTURE -and (Test-Path -LiteralPath $env:Q57_SMB_CAPTURE)) {
+            Write-Output '===== capture JSON digest ====='
+            Write-Output "Q57_CAPTURE_SHA256=$((Get-FileHash -Algorithm SHA256 -LiteralPath $env:Q57_SMB_CAPTURE).Hash.ToLower())"
+            Get-Content -LiteralPath $env:Q57_SMB_CAPTURE -Raw
+          }
+          try { wsl -d Ubuntu-24.04 -u root -- pkill -f smb_capture.py 2>$null | Out-Null } catch {}
+          try { wsl --terminate Ubuntu-24.04 2>$null | Out-Null } catch {}
+          Write-Output "Q57_TEARDOWN=clean run=$env:GITHUB_RUN_ID sdk=${{ matrix.sdk }}"
+
+  collect:
+    name: Publish Q57 results branch
+    needs: [linux, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: collected
+
+      - name: Publish results branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p collected
+          find collected -maxdepth 4 -type f | sort
+          git checkout -b "e53-q57-results-${GITHUB_RUN_ID}"
+          rm -rf results
+          cp -r collected results
+          printf 'run_id=%s\nhead=%s\nutc=%s\n' "${GITHUB_RUN_ID}" "${GITHUB_SHA}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > results/RUN.txt
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add results
+          git commit -m "E53 Q57 results run ${GITHUB_RUN_ID}"
+          git push origin "e53-q57-results-${GITHUB_RUN_ID}"
