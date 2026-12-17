@@ -1,5 +1,4 @@
 name: h64 compiler-server socket cross-container probe
-run-name: "h64 compiler-server socket cross-container probe (${{ matrix.image }})"
 
 # Synthetic, inert laboratory probe. Two local containers on one GitHub-hosted runner,
 # sharing a bind-mounted /tmp, same UID and same SDK path. No real target, credential,
