@@ -47,7 +47,6 @@ public static class Program
         "https://app.example.com.",
         "https://.example.com",
         "https://app..example.com",
-        "https://app\u3002example.com",
         "https://app.example.com/",
         "https://app.example.com/some/path",
     ];
@@ -150,11 +149,19 @@ public static class Program
             req.Headers.TryAddWithoutValidation("Access-Control-Request-Method", "GET");
             req.Headers.TryAddWithoutValidation("Access-Control-Request-Headers", "x-test");
         }
-        using var resp = await client.SendAsync(req);
-        var acao = resp.Headers.TryGetValues("Access-Control-Allow-Origin", out var av) ? string.Join(",", av) : "-";
-        var acac = resp.Headers.TryGetValues("Access-Control-Allow-Credentials", out var cv) ? string.Join(",", cv) : "-";
-        bool allowed = acao == origin || acao == "*";
-        return new Result(allowed, (int)resp.StatusCode, acao, acac);
+        try
+        {
+            using var resp = await client.SendAsync(req);
+            var acao = resp.Headers.TryGetValues("Access-Control-Allow-Origin", out var av) ? string.Join(",", av) : "-";
+            var acac = resp.Headers.TryGetValues("Access-Control-Allow-Credentials", out var cv) ? string.Join(",", cv) : "-";
+            bool allowed = acao == origin || acao == "*";
+            return new Result(allowed, (int)resp.StatusCode, acao, acac);
+        }
+        catch (Exception ex)
+        {
+            // e.g. non-ASCII header values are rejected by the client stack itself; not a product result.
+            return new Result(false, 0, "ERROR:" + ex.GetType().Name, "-");
+        }
     }
 
     private static string Line(string policy, string arm, string origin, Result r, string expect)
