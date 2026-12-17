@@ -1,0 +1,30 @@
+name: H19 r10 WSL probe
+on:
+  push:
+    branches: [ h19-r10-wslprobe-20261217T0600Z ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wsl:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: WSL status
+        shell: pwsh
+        run: |
+          wsl --version
+          wsl --status
+          wsl -l -v
+          wsl --list --online
+      - name: Install Ubuntu (no launch)
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          wsl --install -d Ubuntu-24.04 --no-launch
+          wsl -l -v
+      - name: Start Ubuntu and query
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -c "uname -a; hostname -I; python3 --version || true; cat /etc/os-release | head -3"
