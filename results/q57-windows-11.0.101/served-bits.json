@@ -1,0 +1,31 @@
+{
+  "dotnet_version": {
+    "rc": 0,
+    "text": "11.0.101"
+  },
+  "dotnet_list_sdks": {
+    "rc": 0,
+    "text": "11.0.101 [D:\\a\\_temp\\dotnet-11.0.101\\sdk]"
+  },
+  "dotnet_list_runtimes": {
+    "rc": 0,
+    "text": "Microsoft.AspNetCore.App 11.0.1 [D:\\a\\_temp\\dotnet-11.0.101\\shared\\Microsoft.AspNetCore.App]\nMicrosoft.NETCore.App 11.0.1 [D:\\a\\_temp\\dotnet-11.0.101\\shared\\Microsoft.NETCore.App]\nMicrosoft.WindowsDesktop.App 11.0.1 [D:\\a\\_temp\\dotnet-11.0.101\\shared\\Microsoft.WindowsDesktop.App]"
+  },
+  "msbuild_version": {
+    "rc": 0,
+    "text": "18.12.4.57004"
+  },
+  "assemblies": [
+    {
+      "path": "sdk\\11.0.101\\Microsoft.Build.Tasks.Core.dll",
+      "size": 2582312,
+      "sha256": "c31d4bf2c909f47e12cd3273002b58f24f08eab7250818085766a573db753e1c"
+    },
+    {
+      "path": "sdk\\11.0.101\\Microsoft.Build.dll",
+      "size": 6485800,
+      "sha256": "5279bc4480b5dd0d1eb8ab4a12ea02223f1d59d7da68466760eddc25bf400800"
+    }
+  ],
+  "sdk_dir": "D:\\a\\_temp\\dotnet-11.0.101"
+}

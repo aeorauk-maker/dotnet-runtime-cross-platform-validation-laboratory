@@ -1,0 +1,7 @@
+/home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/probe.proj(3,5): error MSB3703: XslTransformException: Execution of scripts was prohibited. Use the XsltSettings.EnableScript property to enable it. An error occurred at /home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/main.xsl, (0, 0).
+/home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/probe.proj(3,5): error MSB3703:    at System.Xml.Xsl.Runtime.XmlQueryRuntime.ThrowException(String text)
+/home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/probe.proj(3,5): error MSB3703:    at <xsl:template match="/">(XmlQueryRuntime)
+/home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/probe.proj(3,5): error MSB3703:    at Root(XmlQueryRuntime)
+/home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/probe.proj(3,5): error MSB3703:    at System.Xml.Xsl.XmlILCommand.Execute(Object defaultDocument, XmlResolver dataSources, XsltArgumentList argumentList, XmlWriter writer)
+/home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/probe.proj(3,5): error MSB3703:    at Microsoft.Build.Tasks.XslTransformation.Execute()
+/home/runner/work/_temp/q57-work-10.0.405/script_msxsl_default/probe.proj(3,5): error MSB3703: 

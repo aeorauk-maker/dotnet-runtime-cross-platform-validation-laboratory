@@ -1,0 +1,2 @@
+Q57_REPAIR_RESULT mode=repair xsl=repair_http.xsl load=blocked exception=XslLoadException
+Q57_REPAIR_MESSAGE XSLT compile error.
