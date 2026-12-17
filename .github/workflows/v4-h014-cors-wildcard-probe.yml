@@ -1,0 +1,66 @@
+name: V4-H014 CORS wildcard-subdomain origin matching probe
+run-name: "V4-H014 CORS wildcard matcher (${{ matrix.sdk }})"
+
+on:
+  push:
+    branches: [ v4-h014-cors-20261217T1728Z ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  cors-wildcard:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served .NET SDK ${{ matrix.sdk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version "${{ matrix.sdk }}" --install-dir "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}" --no-path
+          echo "DOTNET_ROOT=$RUNNER_TEMP/dotnet-${{ matrix.sdk }}" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}" >> "$GITHUB_PATH"
+
+      - name: Record environment
+        shell: bash
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          uname -a
+
+      - name: Build and run CORS origin-matching probe
+        env:
+          ProbeTfm: ${{ matrix.tfm }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project lab/cors-wildcard-probe -c Release --nologo 2>&1 | tee "run-${{ matrix.tfm }}.log"
+          echo "--- key lines ---"
+          grep -E "^(ENV|SERVER|SUMMARY|BYPASS|UNEXPECTED|RESULT)" "run-${{ matrix.tfm }}.log" || true
+
+      - name: Upload receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4-h014-cors-${{ matrix.tfm }}
+          path: run-${{ matrix.tfm }}.log
