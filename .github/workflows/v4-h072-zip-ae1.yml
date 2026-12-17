@@ -8,6 +8,10 @@ run-name: V4-H072 inert WinZip AES AE-1 declared-length/CRC lab on served .NET 1
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/v4-h072-zip-ae1.yml"
+      - "v4-h072/**"
 
 permissions:
   contents: read
