@@ -1,0 +1,62 @@
+name: V4 E006 WinZip AES AE-1 ultra-max lab (inert)
+run-name: V4-E006 inert AE-1 ultra-max lab on served .NET 11.0.1
+
+# V4-E006, 2026-12-17. Inert synthetic lab. No network, no external target, no real
+# credentials, no customer data. Builds WinZip AES ZIPs in memory and exercises
+# header-metadata variants with the matching password. Extends V4-E003 with central-
+# header-minimal edits, AES-192, and a synthetic known-prefix script decision.
+# Public issue context: dotnet/runtime#136787 (AE-2 metadata), PR dotnet/runtime#138582
+# (AE-2-only fix), dotnet/runtime#136207 (HMAC drain, open).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/v4-e006-zip-ae1.yml"
+      - "v4-e006/**"
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+          - os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+      - name: Show toolchain and served-bits hashes
+        shell: bash
+        run: |
+          set -eu
+          dotnet --version
+          dotnet --list-runtimes
+          if command -v sha256sum >/dev/null 2>&1; then SH=sha256sum; else SH="shasum -a 256"; fi
+          for d in "$(dirname "$(command -v dotnet)")/shared/Microsoft.NETCore.App/11.0.1" "$HOME/.dotnet/shared/Microsoft.NETCore.App/11.0.1" "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.1"; do
+            if [ -f "$d/System.IO.Compression.dll" ]; then
+              echo "served_bits_dir=$d"
+              $SH "$d/System.IO.Compression.dll"
+              ls -l "$d/System.IO.Compression.dll"
+            fi
+          done
+      - name: Build and run V4-E006 inert lab
+        shell: bash
+        run: |
+          set -eu
+          cd v4-e006/zip-ae1
+          dotnet build -c Release -v q
+          dotnet bin/Release/net11.0/zip-ae1.dll baseline | tee run-output.txt
