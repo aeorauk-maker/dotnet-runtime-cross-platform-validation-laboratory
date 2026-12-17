@@ -73,7 +73,7 @@ def run_su(password: str):
     print("SU_OUTPUT_BEGIN")
     print(output.decode("utf-8", errors="replace"))
     print("SU_OUTPUT_END")
-    return rc, output.decode("utf-8", errors="replace"), sent
+    return rc, output.decode("utf-8", errors="replace"), prompts_seen > 0
 
 if __name__ == "__main__":
     password = sys.argv[1] if len(sys.argv) > 1 else "E21-synthetic-wrong"

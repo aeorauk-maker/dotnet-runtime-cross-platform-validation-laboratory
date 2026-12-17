@@ -71,3 +71,27 @@ jobs:
           name: e21-q26-receipts
           path: lab/out
           if-no-files-found: warn
+
+  pam-survey:
+    name: Stock Fedora PAM service-config survey
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the inert probes
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Survey packaged PAM stacks (no installs, no service starts)
+        run: docker run --rm -v "$PWD/lab:/lab" fedora:45 bash /lab/pam-survey.sh
+
+  ubuntu-pam:
+    name: Ubuntu PAM stack analysis after common-auth truncation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the inert probes
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect and test stock Ubuntu login/su PAM stacks
+        run: docker run --rm -v "$PWD/lab:/lab" mcr.microsoft.com/dotnet/sdk:11.0.101 bash /lab/ubuntu-pam-analysis.sh
