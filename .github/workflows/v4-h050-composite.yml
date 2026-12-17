@@ -39,20 +39,20 @@ jobs:
           uname -a
           openssl version || true
 
-      - name: Build and run net11.0 (11.0.1)
-        working-directory: v4-h050/composite-probe
+      - name: Build and run net11.0 (served 11.0.1)
+        working-directory: v4-h050/composite-probe/p11
         run: |
           set -euo pipefail
           export PATH="$HOME/dotnet11:$PATH"
           export DOTNET_ROOT="$HOME/dotnet11"
-          dotnet build -c Release -f net11.0
-          dotnet run -c Release -f net11.0 --no-build
+          dotnet build -c Release
+          dotnet run -c Release --no-build
 
-      - name: Build and run net10.0 (10.0.16)
-        working-directory: v4-h050/composite-probe
+      - name: Build and run net10.0 (served 10.0.16)
+        working-directory: v4-h050/composite-probe/p10
         run: |
           set -euo pipefail
           export PATH="$HOME/dotnet10:$PATH"
           export DOTNET_ROOT="$HOME/dotnet10"
-          dotnet build -c Release -f net10.0
-          dotnet run -c Release -f net10.0 --no-build
+          dotnet build -c Release
+          dotnet run -c Release --no-build
