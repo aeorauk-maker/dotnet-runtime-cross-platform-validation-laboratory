@@ -1,0 +1,81 @@
+# V4-H100 inert loopback lab: QUIC server vs SslStream server client-certificate AIA guard.
+# Loopback only, synthetic certificates, no real target, no credentials, no customer data.
+name: V4-H100 QUIC vs SslStream client-cert AIA guard lab (inert)
+run-name: V4-H100 inert loopback client-certificate AIA guard lab on served .NET 10.0.16 / 11.0.1
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ v4-h100-quic-aia-20261218T0010Z ]
+    paths:
+      - ".github/workflows/v4-h100-quic-aia.yml"
+      - "v4-h100/**"
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+            runtime: "10.0.16"
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+            runtime: "11.0.1"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: Ensure msquic native library is present
+        shell: bash
+        run: |
+          set -u
+          echo "--- existing libmsquic ---"
+          find /usr/share/dotnet /usr/lib /opt "$HOME" -name 'libmsquic.so*' 2>/dev/null | head -20 || true
+          if ! find /usr/share/dotnet /usr/lib /opt "$HOME" -name 'libmsquic.so*' 2>/dev/null | grep -q .; then
+            sudo apt-get update -qq || true
+            sudo apt-get install -y libmsquic || true
+            find /usr/lib /usr/share/dotnet /opt -name 'libmsquic.so*' 2>/dev/null | head -20 || true
+          fi
+
+      - name: Toolchain and served-bits hashes
+        shell: bash
+        run: |
+          set -eu
+          dotnet --version
+          dotnet --list-runtimes
+          DOTDIR="$(dirname "$(command -v dotnet)")"
+          echo "dotdir=$DOTDIR"
+          RDIR="$DOTDIR/shared/Microsoft.NETCore.App/${{ matrix.runtime }}"
+          ls -l "$RDIR/System.Net.Quic.dll" "$RDIR/System.Net.Security.dll"
+          sha256sum "$RDIR/System.Net.Quic.dll" "$RDIR/System.Net.Security.dll"
+
+      - name: Build and run inert loopback lab
+        shell: bash
+        run: |
+          set -u
+          cd v4-h100
+          dotnet build -c Release -f "${{ matrix.tfm }}" -v q
+          DLL="bin/Release/${{ matrix.tfm }}/quic-aia.dll"
+          for arm in quic ssl chain-on chain-off quic-complete; do
+            echo "########## ${TFM:-${{ matrix.tfm }}} arm=$arm ##########"
+            HOME="$PWD/homes/${{ matrix.sdk }}-$arm" dotnet "$DLL" --arm "$arm" 2>&1 || true
+          done
+          echo "########## ${{ matrix.tfm }} arm=ssl optout ##########"
+          HOME="$PWD/homes/${{ matrix.sdk }}-ssl-optout" dotnet "$DLL" --arm ssl --optout 2>&1 || true
+          echo "########## ${{ matrix.tfm }} arm=quic optout ##########"
+          HOME="$PWD/homes/${{ matrix.sdk }}-quic-optout" dotnet "$DLL" --arm quic --optout 2>&1 || true
