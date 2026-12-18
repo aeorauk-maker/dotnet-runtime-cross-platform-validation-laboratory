@@ -1,0 +1,219 @@
+# V2MS02 synthetic macOS CoreCLR debug-pipe root proof.
+# Dispatch-only. The runner is ephemeral; /etc/paths is backed up and restored,
+# and the second local user is synthetic.
+name: V2MS02 macOS CoreCLR debug-pipe root proof (synthetic)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  rootproof:
+    name: rootproof (macos-latest, arm64)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Preflight (host, sudo, SIP, /etc/paths backup)
+        shell: bash
+        run: |
+          set -uo pipefail
+          EVID="$RUNNER_TEMP/v2ms02-evidence"
+          mkdir -p "$EVID"
+          echo "V2MS02_PRECHECK utc=$(date -u +%Y-%m-%dT%H:%M:%SZ) run=${{ github.run_id }} sha=${{ github.sha }}"
+          echo "ref=${{ github.ref }} arch=$(uname -m)"
+          uname -a
+          sw_vers
+          whoami
+          id
+          /usr/bin/sudo -n true
+          echo "sudo_nopass_rc=$?"
+          /usr/bin/sudo -n /usr/bin/id
+          csrutil status || true
+          echo "zsh=$(/bin/zsh --version 2>&1)"
+          echo "python3=$(/usr/bin/python3 --version 2>&1)"
+          echo "paths_stat=$(stat -f '%Lp:%Su:%Sg:%z' /etc/paths)"
+          ls -lO /etc/paths
+          echo "paths_sha_before=$(shasum -a 256 /etc/paths | awk '{print $1}')"
+          echo "paths_head_before=$(head -c 16 /etc/paths | od -An -tx1 | tr -d ' \n')"
+          grep -n 'locale' /etc/zshrc || true
+          grep -n 'path_helper' /etc/zprofile || true
+          /usr/bin/sudo -n /bin/cp -p /etc/paths "$RUNNER_TEMP/v2ms02-paths.orig"
+          echo "paths_backup_sha=$(shasum -a 256 "$RUNNER_TEMP/v2ms02-paths.orig" | awk '{print $1}')"
+          if [ "$(uname -m)" != "arm64" ]; then echo "V2MS02_FATAL_ARCH_NOT_ARM64"; exit 1; fi
+          if ! /usr/bin/sudo -n true; then echo "V2MS02_FATAL_NO_SUDO"; exit 1; fi
+          echo "V2MS02_PRECHECK_OK"
+
+      - name: Install served SDK/runtime trains (11.0.101/11.0.1 and 10.0.405/10.0.16)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          for spec in "11.0.101:$HOME/dotnet11" "10.0.405:$HOME/dotnet10"; do
+            ver="${spec%%:*}"
+            dir="${spec##*:}"
+            echo "V2MS02_INSTALL version=$ver dir=$dir"
+            bash "$RUNNER_TEMP/dotnet-install.sh" --version "$ver" --architecture arm64 --install-dir "$dir" --no-path
+            "$dir/dotnet" --version
+            "$dir/dotnet" --list-sdks
+            "$dir/dotnet" --list-runtimes
+          done
+          echo "DOTNET11=$HOME/dotnet11/dotnet" >> "$GITHUB_ENV"
+          echo "DOTNET10=$HOME/dotnet10/dotnet" >> "$GITHUB_ENV"
+          L11="$HOME/dotnet11/shared/Microsoft.NETCore.App/11.0.1/libcoreclr.dylib"
+          L10="$HOME/dotnet10/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.dylib"
+          H11=$(shasum -a 256 "$L11" | awk '{print $1}')
+          H10=$(shasum -a 256 "$L10" | awk '{print $1}')
+          echo "V2MS02_SERVED_BITS libcoreclr_11_0_1=$H11"
+          echo "V2MS02_SERVED_BITS libcoreclr_10_0_16=$H10"
+          echo "V2MS02_SERVED_BITS hostfxr_11_0_1=$(shasum -a 256 "$HOME/dotnet11/host/fxr/11.0.1/libhostfxr.dylib" | awk '{print $1}')"
+          echo "V2MS02_SERVED_BITS hostfxr_10_0_16=$(shasum -a 256 "$HOME/dotnet10/host/fxr/10.0.16/libhostfxr.dylib" | awk '{print $1}')"
+          echo "V2MS02_SERVED_BITS dotnet11=$(shasum -a 256 "$HOME/dotnet11/dotnet" | awk '{print $1}')"
+          echo "V2MS02_SERVED_BITS dotnet10=$(shasum -a 256 "$HOME/dotnet10/dotnet" | awk '{print $1}')"
+          [ "$H11" = "df7b6dd8158992518b8f5af045f36b0d9d9ba376d690d05ba95e21fdf7620866" ] || { echo "V2MS02_SERVED_HASH_11_MISMATCH"; exit 1; }
+          [ "$H10" = "95feb3edb7e5d377cf09886164efa79eb6756494291214e91ea63aed206b9256" ] || { echo "V2MS02_SERVED_HASH_10_MISMATCH"; exit 1; }
+          echo "V2MS02_SERVED_HASH_MATCH=yes"
+
+      - name: Create unprivileged second local user (v2attacker)
+        shell: bash
+        run: |
+          set -uo pipefail
+          RAND_PW="V2Ms02@$(/usr/bin/openssl rand -hex 8)Aa1"
+          if ! id v2attacker >/dev/null 2>&1; then
+            /usr/bin/sudo -n /usr/sbin/sysadminctl -addUser v2attacker -fullName "V2MS02 Attacker" \
+              -password "$RAND_PW" -home /Users/v2attacker -shell /bin/zsh \
+              > "$RUNNER_TEMP/v2ms02-useradd.log" 2>&1
+            echo "sysadminctl_rc=$?"
+            if ! id v2attacker >/dev/null 2>&1; then
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker UserShell /bin/zsh
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker RealName "V2MS02 Attacker"
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker UniqueID 1002
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker PrimaryGroupID 20
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker NFSHomeDirectory /Users/v2attacker
+              /usr/bin/sudo -n /usr/bin/dscl . -passwd /Users/v2attacker "$RAND_PW" || true
+              /usr/bin/sudo -n /usr/sbin/createhomedir -c -u v2attacker >/dev/null 2>&1 || true
+              echo "dscl_fallback_used=yes"
+            fi
+          fi
+          /usr/bin/sudo -n /bin/mkdir -p /Users/v2attacker
+          /usr/bin/sudo -n /usr/sbin/chown v2attacker:staff /Users/v2attacker || true
+          /usr/bin/sudo -n /bin/chmod 755 /Users/v2attacker || true
+          if ! id v2attacker >/dev/null 2>&1; then
+            echo "V2MS02_FATAL_ATTACKER_CREATE_FAILED"
+            exit 1
+          fi
+          echo "V2MS02_ATTACKER id=$(id v2attacker)"
+          echo "V2MS02_ATTACKER uid=$(id -u v2attacker)"
+          echo "V2MS02_ATTACKER groups=$(id -Gn v2attacker)"
+          case " $(id -Gn v2attacker) " in *" admin "*) echo "V2MS02_FATAL_ATTACKER_IS_ADMIN"; exit 1 ;; esac
+          /usr/bin/sudo -n -u v2attacker /usr/bin/id
+          /usr/bin/sudo -n -u v2attacker /usr/bin/sudo -n true >/dev/null 2>&1
+          rc=$?
+          echo "V2MS02_ATTACKER_SUDO_RC=$rc"
+          if [ "$rc" -eq 0 ]; then echo "V2MS02_FATAL_ATTACKER_HAS_SUDO"; exit 1; fi
+
+      - name: Prepare lab directories, monitor binary, root launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          LAB=/tmp/v2ms02-lab
+          rm -rf "$LAB"
+          mkdir -p "$LAB/bin" "$LAB/root" "$LAB/victims" "$LAB/attacker-cwd"
+          clang -O2 -o "$LAB/bin/monitor" poc/v2-ms02-rootproof/monitor.c
+          cp poc/v2-ms02-rootproof/root-launcher.sh "$LAB/root/root-launcher.sh"
+          chmod 755 "$LAB" "$LAB/bin" "$LAB/root" "$LAB/victims" "$LAB/bin/monitor" "$LAB/root/root-launcher.sh"
+          chown v2attacker:staff "$LAB/attacker-cwd"
+          chmod 755 "$LAB/attacker-cwd"
+          echo "V2MS02_LAB_READY monitor=$(shasum -a 256 "$LAB/bin/monitor" | awk '{print $1}')"
+
+      - name: Build inert CoreCLR victim apps (net11.0 and net10.0)
+        shell: bash
+        run: |
+          set -euo pipefail
+          LAB=/tmp/v2ms02-lab
+          "$DOTNET11" build poc/v2-ms02-rootproof/victim11/victim11.csproj -c Release \
+            -o "$LAB/victims/victim11" --nologo -v q
+          "$DOTNET10" build poc/v2-ms02-rootproof/victim10/victim10.csproj -c Release \
+            -o "$LAB/victims/victim10" --nologo -v q
+          echo "V2MS02_VICTIM11_DLL=$LAB/victims/victim11/v2victim11.dll"
+          echo "V2MS02_VICTIM10_DLL=$LAB/victims/victim10/v2victim10.dll"
+          ls -l "$LAB/victims/victim11" "$LAB/victims/victim10"
+          echo "VICTIM11=$LAB/victims/victim11/v2victim11.dll" >> "$GITHUB_ENV"
+          echo "VICTIM10=$LAB/victims/victim10/v2victim10.dll" >> "$GITHUB_ENV"
+
+      - name: Run root proof and controls
+        shell: bash
+        env:
+          V2MS02_RUN_ID: ${{ github.run_id }}
+          V2MS02_PATHS_ORIG: ${{ runner.temp }}/v2ms02-paths.orig
+        run: |
+          set -o pipefail
+          bash -x poc/v2-ms02-rootproof/run-proof.sh 2>&1 | tee "$RUNNER_TEMP/v2ms02-proof-transcript.txt"
+          exit ${PIPESTATUS[0]}
+
+      - name: Restore /etc/paths and record final state
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          EVID="$RUNNER_TEMP/v2ms02-evidence"
+          mkdir -p "$EVID"
+          if [ -f "$RUNNER_TEMP/v2ms02-paths.orig" ]; then
+            /usr/bin/sudo -n /bin/cp -p "$RUNNER_TEMP/v2ms02-paths.orig" /etc/paths
+            echo "V2MS02_TEARDOWN_RESTORE=yes"
+          else
+            echo "V2MS02_TEARDOWN_RESTORE=no-backup"
+          fi
+          /usr/bin/sudo -n /bin/rm -f /tmp/clr-debug-pipe-* 2>/dev/null || true
+          echo "V2MS02_TEARDOWN_PATHS_STAT=$(stat -f '%Lp:%Su:%Sg:%z' /etc/paths)"
+          echo "V2MS02_TEARDOWN_PATHS_HEAD=$(head -c 16 /etc/paths | od -An -tx1 | tr -d ' \n')"
+          echo "V2MS02_TEARDOWN_PATHS_SHA=$(shasum -a 256 /etc/paths | awk '{print $1}')"
+          {
+            echo "V2MS02_TEARDOWN"
+            echo "paths_stat=$(stat -f '%Lp:%Su:%Sg:%z' /etc/paths)"
+            echo "paths_head=$(head -c 16 /etc/paths | od -An -tx1 | tr -d ' \n')"
+            echo "paths_sha=$(shasum -a 256 /etc/paths | awk '{print $1}')"
+            echo "backup_sha=$(shasum -a 256 "$RUNNER_TEMP/v2ms02-paths.orig" | awk '{print $1}')"
+          } > "$EVID/teardown.txt"
+          /usr/bin/sudo -n -l >/dev/null 2>&1
+          echo "V2MS02_TEARDOWN_SUDO_RC=$?"
+
+      - name: Add workflow and scripts to evidence
+        if: always()
+        shell: bash
+        run: |
+          EVID="$RUNNER_TEMP/v2ms02-evidence"
+          mkdir -p "$EVID/workflow"
+          cp .github/workflows/v2-ms02-rootproof.yml "$EVID/workflow/" 2>/dev/null || true
+          cp -R poc/v2-ms02-rootproof "$EVID/workflow/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/v2ms02-proof-transcript.txt" "$EVID/" 2>/dev/null || true
+          ls -la "$EVID"
+
+      - name: Upload proof evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2ms02-rootproof-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/v2ms02-evidence
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          EVID="$RUNNER_TEMP/v2ms02-evidence"
+          {
+            echo "### V2MS02 macOS CoreCLR debug-pipe root proof (synthetic)"
+            echo '```'
+            cat "$EVID/result.txt" 2>/dev/null || echo "no result.txt"
+            echo '--- root markers / shell lines ---'
+            grep -aE 'V2MS02_ROOT_MARKER|V2MS02_ROOT_SHELL|V2MS02_ATTACKER_READ_ROOT_MARKER|V2MS02_ROOT_PROOF_RESULT' \
+              "$EVID"/*.out "$EVID"/root-marker-*.txt 2>/dev/null | head -80 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
