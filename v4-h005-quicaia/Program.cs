@@ -202,6 +202,8 @@ async Task RunQuicArm(string label)
             {
                 var opts = new QuicServerConnectionOptions
                 {
+                    DefaultCloseErrorCode = 0,
+                    DefaultStreamErrorCode = 0,
                     ServerAuthenticationOptions = new SslServerAuthenticationOptions
                     {
                         ServerCertificate = serverCert,
