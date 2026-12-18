@@ -1,6 +1,8 @@
 name: V4-E204 AddValidation constructor-cache inert lab
 
 on:
+  push:
+    branches: [v4-e204-addvalidation-20261218]
   workflow_dispatch:
 
 permissions:
