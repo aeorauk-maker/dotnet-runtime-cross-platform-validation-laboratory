@@ -24,6 +24,8 @@ internal static class Program
             AppContext.SetSwitch("System.Net.Security.EnableServerAiaDownloads", true);
         }
 
+        bool hangAia = args.Contains("--hang-aia", StringComparer.Ordinal);
+
         string arm = "all";
         int armIndex = Array.IndexOf(args, "--arm");
         if (armIndex >= 0 && armIndex + 1 < args.Length) arm = args[armIndex + 1];
@@ -31,10 +33,12 @@ internal static class Program
         Console.WriteLine($"RUNTIME={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
         Console.WriteLine($"ARM={arm}");
         Console.WriteLine($"OPT_OUT_SWITCH={optOut}");
+        Console.WriteLine($"HANG_AIA={hangAia}");
         Console.WriteLine($"HOME={Environment.GetEnvironmentVariable("HOME")}");
         Console.WriteLine($"PROCESS_ID={Environment.ProcessId}");
 
         using var aia = new AiaServer();
+        aia.Hang = hangAia;
         await aia.StartAsync();
         Console.WriteLine($"AIA_ENDPOINT=http://127.0.0.1:{aia.Port}/ca.der");
 
@@ -182,6 +186,7 @@ internal static class Program
                 var additional = sendIntermediate ? new X509Certificate2Collection { certs.Intermediate } : null;
                 var clientContext = SslStreamCertificateContext.Create(certs.Client, additional, offline: true);
 
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 await using var client = await QuicConnection.ConnectAsync(new QuicClientConnectionOptions
                 {
                     RemoteEndPoint = listener.LocalEndPoint,
@@ -197,12 +202,14 @@ internal static class Program
                     },
                 });
 
-                await using var server = await acceptTask.WaitAsync(TimeSpan.FromSeconds(15));
-                await Task.WhenAny(callbackTcs.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+                long connectMs = sw.ElapsedMilliseconds;
+                await using var server = await acceptTask.WaitAsync(TimeSpan.FromSeconds(90));
+                await Task.WhenAny(callbackTcs.Task, Task.Delay(TimeSpan.FromSeconds(90)));
+                sw.Stop();
 
                 // Give the local AIA endpoint a moment to record any fetch.
                 await Task.Delay(500);
-                return $"CALLBACK={callbackTcs.Task.IsCompleted} DISABLE_DOWNLOADS={observedDisableDownloads} ERRORS={observedErrors}";
+                return $"CALLBACK={callbackTcs.Task.IsCompleted} DISABLE_DOWNLOADS={observedDisableDownloads} ERRORS={observedErrors} CONNECT_ELAPSED_MS={connectMs} TOTAL_ELAPSED_MS={sw.ElapsedMilliseconds}";
             }
             catch (Exception ex)
             {
@@ -246,6 +253,7 @@ internal static class Program
         {
             using var clientTcp = new TcpClient();
             await clientTcp.ConnectAsync(IPAddress.Loopback, port);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             using var sslClient = new SslStream(clientTcp.GetStream(), leaveInnerStreamOpen: false, (_, _, _, _) => true);
             var clientContext = SslStreamCertificateContext.Create(certs.Client, additionalCertificates: null, offline: true);
             await sslClient.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -255,10 +263,11 @@ internal static class Program
                 ClientCertificateContext = clientContext,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             });
-            await Task.WhenAny(callbackTcs.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-            await serverTask.WaitAsync(TimeSpan.FromSeconds(15));
+            await Task.WhenAny(callbackTcs.Task, Task.Delay(TimeSpan.FromSeconds(90)));
+            await serverTask.WaitAsync(TimeSpan.FromSeconds(90));
+            sw.Stop();
             await Task.Delay(500);
-            return $"CALLBACK={callbackTcs.Task.IsCompleted} DISABLE_DOWNLOADS={observedDisableDownloads} ERRORS={observedErrors}";
+            return $"CALLBACK={callbackTcs.Task.IsCompleted} DISABLE_DOWNLOADS={observedDisableDownloads} ERRORS={observedErrors} TOTAL_ELAPSED_MS={sw.ElapsedMilliseconds}";
         }
         catch (Exception ex)
         {
@@ -299,6 +308,7 @@ internal sealed class AiaServer : IDisposable
     private readonly object _gate = new();
     private byte[]? _intermediateDer;
     public int Port { get; private set; }
+    public bool Hang { get; set; }
     public int HitCount { get { lock (_gate) return _hits.Count; } }
 
     public async Task StartAsync()
@@ -330,6 +340,13 @@ internal sealed class AiaServer : IDisposable
                 lock (_gate)
                 {
                     _hits.Add($"{DateTime.UtcNow:O} {ctx.Request.HttpMethod} {path}");
+                }
+                if (Hang && path == "/ca.der")
+                {
+                    // Do-not-respond arm: hold the connection open so the caller's URL-retrieval timeout is exercised.
+                    await Task.Delay(TimeSpan.FromMinutes(5));
+                    try { ctx.Response.Abort(); } catch { }
+                    continue;
                 }
                 if (path == "/ca.der" && _intermediateDer is not null)
                 {

@@ -72,8 +72,12 @@ jobs:
           dotnet build -c Release -f "${{ matrix.tfm }}" -v q
           DLL="bin/Release/${{ matrix.tfm }}/quic-aia.dll"
           for arm in quic ssl chain-on chain-off quic-complete; do
-            echo "########## ${TFM:-${{ matrix.tfm }}} arm=$arm ##########"
+            echo "########## ${{ matrix.tfm }} arm=$arm ##########"
             HOME="$PWD/homes/${{ matrix.sdk }}-$arm" dotnet "$DLL" --arm "$arm" 2>&1 || true
+          done
+          for arm in quic ssl; do
+            echo "########## ${{ matrix.tfm }} arm=$arm hang-aia ##########"
+            HOME="$PWD/homes/${{ matrix.sdk }}-$arm-hang" dotnet "$DLL" --arm "$arm" --hang-aia 2>&1 || true
           done
           echo "########## ${{ matrix.tfm }} arm=ssl optout ##########"
           HOME="$PWD/homes/${{ matrix.sdk }}-ssl-optout" dotnet "$DLL" --arm ssl --optout 2>&1 || true
