@@ -1,0 +1,164 @@
+name: v4-h067 managed HttpListener authentication scheme guard
+
+on:
+  push:
+    branches: [v4-h067-httplistener-auth]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tfm: net10.0
+            sdk: 10.0.405
+            root: /tmp/dotnet10
+          - tfm: net11.0
+            sdk: 11.0.101
+            root: /tmp/dotnet11
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install served SDK ${{ matrix.sdk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version ${{ matrix.sdk }} --install-dir ${{ matrix.root }} --no-path
+          ${{ matrix.root }}/dotnet --list-sdks
+          ${{ matrix.root }}/dotnet --list-runtimes
+      - name: Build and probe managed HttpListener authentication schemes
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="${{ matrix.root }}:$PATH"
+          export DOTNET_ROOT="${{ matrix.root }}"
+          rm -rf /tmp/probe && mkdir -p /tmp/probe && cd /tmp/probe
+          cat > Probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > Program.cs <<'CS'
+          using System.Net;
+          using System.Net.Sockets;
+          using System.Runtime.InteropServices;
+          using System.Text;
+
+          Console.WriteLine($"RUNTIME={RuntimeInformation.FrameworkDescription} OS={RuntimeInformation.OSDescription}");
+
+          static int GetFreePort()
+          {
+              var l = new TcpListener(IPAddress.Loopback, 0);
+              l.Start();
+              int p = ((IPEndPoint)l.LocalEndpoint).Port;
+              l.Stop();
+              return p;
+          }
+
+          static async Task<string> SendRawAsync(int port, string path, string? auth)
+          {
+              using var client = new TcpClient();
+              await client.ConnectAsync(IPAddress.Loopback, port);
+              var sb = new StringBuilder();
+              sb.Append($"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+              if (auth != null) sb.Append($"Authorization: {auth}\r\n");
+              sb.Append("\r\n");
+              await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()));
+              await client.GetStream().FlushAsync();
+              using var ms = new MemoryStream();
+              var buf = new byte[4096];
+              using var cts = new CancellationTokenSource(4000);
+              try
+              {
+                  int n;
+                  while ((n = await client.GetStream().ReadAsync(buf, cts.Token)) > 0)
+                      ms.Write(buf, 0, n);
+              }
+              catch (OperationCanceledException) { }
+              return Encoding.UTF8.GetString(ms.ToArray());
+          }
+
+          async Task RunArm(string id, AuthenticationSchemes schemes, string path, string? auth)
+          {
+              int port = GetFreePort();
+              var listener = new HttpListener();
+              listener.AuthenticationSchemes = schemes;
+              listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+              listener.Start();
+              var ctxTask = listener.GetContextAsync();
+              var clientTask = SendRawAsync(port, path, auth);
+              string? user = null; bool isAuth = false; string? authType = null; bool reqIsAuth = false; bool gotCtx = false;
+              var completed = await Task.WhenAny(ctxTask, Task.Delay(2500));
+              if (completed == ctxTask)
+              {
+                  gotCtx = true;
+                  var ctx = await ctxTask;
+                  user = ctx.User?.Identity?.Name;
+                  isAuth = ctx.User?.Identity?.IsAuthenticated ?? false;
+                  authType = ctx.User?.Identity?.AuthenticationType;
+                  reqIsAuth = ctx.Request.IsAuthenticated;
+                  string resp;
+                  if (path == "/gate") resp = "PROTECTED-GATE-RAN";
+                  else if (path == "/admin") resp = (isAuth && user == "admin") ? "PROTECTED-ADMIN-RAN" : "DENIED";
+                  else resp = "OTHER";
+                  ctx.Response.StatusCode = 200;
+                  ctx.Response.ContentType = "text/plain";
+                  var rb = Encoding.UTF8.GetBytes($"{resp}|user={user ?? "<null>"}|isAuth={isAuth}|type={authType ?? "<null>"}");
+                  ctx.Response.ContentLength64 = rb.Length;
+                  await ctx.Response.OutputStream.WriteAsync(rb);
+                  ctx.Response.Close();
+              }
+              string clientResp;
+              try { clientResp = await clientTask; }
+              catch (Exception ex) { clientResp = "<client-exc:" + ex.GetType().Name + ">"; }
+              string firstLine = clientResp.Split("\r\n")[0];
+              string body = clientResp.Contains("\r\n\r\n") ? clientResp[(clientResp.IndexOf("\r\n\r\n") + 4)..].Trim() : "";
+              string authSeen = auth == null ? "<none>" : (auth.StartsWith("Basic ") ? "Basic" : auth.Split(' ')[0]);
+              string userShown = gotCtx ? (user ?? "<null>") : "<no-context>";
+              Console.WriteLine($"ARM {id} schemes={schemes} path={path} auth={authSeen} | gotCtx={gotCtx} | client={firstLine} | listenerUser={userShown} | isAuth={isAuth} | reqIsAuth={reqIsAuth} | body={body.Replace("\r", " ").Replace("\n", " ")}");
+              try { listener.Stop(); } catch { }
+              try { listener.Close(); } catch { }
+              await Task.Delay(120);
+          }
+
+          string admin = "Basic " + Convert.ToBase64String(Encoding.ASCII.GetBytes("admin:synthetic"));
+          await RunArm("A1", AuthenticationSchemes.Anonymous, "/gate", null);
+          await RunArm("A2", AuthenticationSchemes.Anonymous, "/admin", admin);
+          await RunArm("A3", AuthenticationSchemes.Basic, "/gate", null);
+          await RunArm("A4", AuthenticationSchemes.Basic, "/admin", admin);
+          await RunArm("A5", AuthenticationSchemes.Negotiate, "/gate", null);
+          await RunArm("A6", AuthenticationSchemes.Negotiate | AuthenticationSchemes.Anonymous, "/admin", null);
+          await RunArm("A7", AuthenticationSchemes.Negotiate | AuthenticationSchemes.Anonymous, "/admin", admin);
+          await RunArm("A8", AuthenticationSchemes.Ntlm | AuthenticationSchemes.Anonymous, "/admin", admin);
+          await RunArm("A9", AuthenticationSchemes.IntegratedWindowsAuthentication | AuthenticationSchemes.Anonymous, "/admin", admin);
+          await RunArm("A10", AuthenticationSchemes.Digest | AuthenticationSchemes.Anonymous, "/admin", admin);
+          await RunArm("A11", AuthenticationSchemes.Basic | AuthenticationSchemes.Negotiate, "/gate", null);
+          await RunArm("A12", AuthenticationSchemes.Basic | AuthenticationSchemes.Ntlm, "/gate", null);
+          await RunArm("A13", AuthenticationSchemes.Basic | AuthenticationSchemes.Digest, "/gate", null);
+          await RunArm("A14", AuthenticationSchemes.Basic | AuthenticationSchemes.Negotiate, "/admin", admin);
+          await RunArm("A15", AuthenticationSchemes.Basic | AuthenticationSchemes.Anonymous, "/gate", null);
+          await RunArm("A16", AuthenticationSchemes.None, "/admin", admin);
+          await RunArm("A17", AuthenticationSchemes.None, "/admin", null);
+          await RunArm("A18", AuthenticationSchemes.Basic | AuthenticationSchemes.Negotiate, "/gate", "Basic !!!not-base64!!!");
+          await RunArm("A19", AuthenticationSchemes.Negotiate | AuthenticationSchemes.Anonymous, "/admin", "Basic !!!not-base64!!!");
+          await RunArm("A20", AuthenticationSchemes.Negotiate | AuthenticationSchemes.Anonymous, "/admin", "Negotiate TlRMTVNTUAABAAAABzIAAAYABgArAAAACwALACAAAABXT1JLU1RBVElPTkRPTUFJTg==");
+          await RunArm("A21", AuthenticationSchemes.Basic | AuthenticationSchemes.Ntlm, "/admin", admin);
+          await RunArm("A22", AuthenticationSchemes.Ntlm, "/gate", null);
+          Console.WriteLine("DONE");
+          CS
+          ${{ matrix.root }}/dotnet build -c Release
+          ${{ matrix.root }}/dotnet run -c Release --no-build
+          echo "=== done ==="
