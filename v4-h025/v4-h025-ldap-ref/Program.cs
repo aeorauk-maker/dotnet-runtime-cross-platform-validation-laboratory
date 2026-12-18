@@ -133,20 +133,21 @@ internal static class Program
         bool none = arm.EndsWith("-none", StringComparison.Ordinal);
         bool noReferral = arm == "noref";
         bool ref10 = arm.EndsWith("-ref10", StringComparison.Ordinal);
+        bool refLdaps = arm.Contains("-refldaps", StringComparison.Ordinal);
 
         X509Certificate2? serverCert = null;
-        if (tlsPrimary)
+        if (tlsPrimary || refLdaps)
         {
             if (certDir == null) throw new ArgumentException("--certdir is required for tls arms");
             serverCert = new X509Certificate2(Path.Combine(certDir, "server.pfx"), PfxPassword, X509KeyStorageFlags.Exportable);
         }
 
         var events = new ConcurrentQueue<Dictionary<string, object?>>();
-        using MiniLdapServer serverB = new MiniLdapServer(isPrimary: false, tls: false, cert: null, events: events, referralPort: 0, returnReference: false, referralResult: false);
-        using MiniLdapServer serverA = new MiniLdapServer(isPrimary: true, tls: tlsPrimary, cert: serverCert, events: events, referralPort: serverB.Port, returnReference: !noReferral, referralResult: ref10);
+        using MiniLdapServer serverB = new MiniLdapServer(isPrimary: false, tls: refLdaps, cert: refLdaps ? serverCert : null, events: events, referralPort: 0, returnReference: false, referralResult: false, referralLdaps: false);
+        using MiniLdapServer serverA = new MiniLdapServer(isPrimary: true, tls: tlsPrimary, cert: tlsPrimary ? serverCert : null, events: events, referralPort: serverB.Port, returnReference: !noReferral, referralResult: ref10, referralLdaps: refLdaps);
 
         Dictionary<string, object?> client;
-        Task<Dictionary<string, object?>> clientTask = Task.Run(() => RunClient(tlsPrimary, none, trustedDir, serverA.Port, arm, ref10, !noReferral));
+        Task<Dictionary<string, object?>> clientTask = Task.Run(() => RunClient(tlsPrimary, none, trustedDir, serverA.Port, arm, ref10, !noReferral, refLdaps));
         if (clientTask.Wait(TimeSpan.FromSeconds(12)))
         {
             client = clientTask.Result;
@@ -160,6 +161,7 @@ internal static class Program
                 ["requestedReferralChasingNone"] = none,
                 ["primaryReturnsReferral"] = !noReferral,
                 ["primaryReturnsReferralResultCode"] = ref10,
+                ["referralTargetLdaps"] = refLdaps,
                 ["searchOutcome"] = "timeout-after-12s",
             };
         }
@@ -230,7 +232,7 @@ internal static class Program
         return 0;
     }
 
-    private static Dictionary<string, object?> RunClient(bool tlsPrimary, bool none, string? trustedDir, int portA, string arm, bool ref10, bool returnsReferral)
+    private static Dictionary<string, object?> RunClient(bool tlsPrimary, bool none, string? trustedDir, int portA, string arm, bool ref10, bool returnsReferral, bool refLdaps)
     {
         var client = new Dictionary<string, object?>
         {
@@ -239,6 +241,7 @@ internal static class Program
             ["requestedReferralChasingNone"] = none,
             ["primaryReturnsReferral"] = returnsReferral,
             ["primaryReturnsReferralResultCode"] = ref10,
+            ["referralTargetLdaps"] = refLdaps,
         };
         try
         {
@@ -247,13 +250,16 @@ internal static class Program
             conn.Timeout = TimeSpan.FromSeconds(12);
             conn.SessionOptions.ProtocolVersion = 3;
             client["referralChasingDefault"] = conn.SessionOptions.ReferralChasing.ToString();
-            if (tlsPrimary)
+            if (tlsPrimary || refLdaps)
             {
                 if (trustedDir != null)
                 {
                     conn.SessionOptions.TrustedCertificatesDirectory = trustedDir;
                     conn.SessionOptions.StartNewTlsSessionContext();
                 }
+            }
+            if (tlsPrimary)
+            {
                 conn.SessionOptions.SecureSocketLayer = true;
             }
             if (none)
@@ -312,8 +318,8 @@ internal static class Program
         int seconds = args.Length >= 3 ? int.Parse(args[2]) : 45;
         var events = new ConcurrentQueue<Dictionary<string, object?>>();
         bool ref10 = args.Length >= 4 && args[3] == "ref10";
-        using MiniLdapServer serverB = new MiniLdapServer(false, false, null, events, 0, false, false);
-        using MiniLdapServer serverA = new MiniLdapServer(true, tls, null, events, serverB.Port, true, ref10);
+        using MiniLdapServer serverB = new MiniLdapServer(false, false, null, events, 0, false, false, false);
+        using MiniLdapServer serverA = new MiniLdapServer(true, tls, null, events, serverB.Port, true, ref10, false);
         Console.WriteLine($"SERVE a={serverA.Port} b={serverB.Port}");
         Console.Out.Flush();
         Thread.Sleep(seconds * 1000);
@@ -369,10 +375,11 @@ internal sealed class MiniLdapServer : IDisposable
     private readonly int _referralPort;
     private readonly bool _returnReference;
     private readonly bool _referralResult;
+    private readonly bool _referralLdaps;
 
     public int Port { get; }
 
-    public MiniLdapServer(bool isPrimary, bool tls, X509Certificate2? cert, ConcurrentQueue<Dictionary<string, object?>> events, int referralPort, bool returnReference, bool referralResult)
+    public MiniLdapServer(bool isPrimary, bool tls, X509Certificate2? cert, ConcurrentQueue<Dictionary<string, object?>> events, int referralPort, bool returnReference, bool referralResult, bool referralLdaps)
     {
         _isPrimary = isPrimary;
         _tls = tls;
@@ -381,6 +388,7 @@ internal sealed class MiniLdapServer : IDisposable
         _referralPort = referralPort;
         _returnReference = returnReference;
         _referralResult = referralResult;
+        _referralLdaps = referralLdaps;
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -490,7 +498,7 @@ internal sealed class MiniLdapServer : IDisposable
                         });
                         if (sendReference)
                         {
-                            string url = $"ldap://127.0.0.1:{_referralPort}/{Program.ReferralBaseDn}";
+                            string url = $"{( _referralLdaps ? "ldaps" : "ldap")}://127.0.0.1:{_referralPort}/{Program.ReferralBaseDn}";
                             if (_referralResult)
                             {
                                 WriteAll(stream, Message(messageId, OpResult(0x65, 10, url)));

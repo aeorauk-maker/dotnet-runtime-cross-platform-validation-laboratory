@@ -121,7 +121,7 @@ jobs:
           RESULTDIR="$RUNNER_TEMP/v4h025-results"
           rm -rf "$RESULTDIR"
           mkdir -p "$RESULTDIR"
-          ARMS="plain-default plain-default-ref10 plain-none noref tls-default tls-none"
+          ARMS="plain-default plain-default-ref10 plain-none noref tls-default tls-none plain-refldaps-default plain-refldaps-none tls-refldaps-default tls-refldaps-none"
           for tfm in net10 net11; do
             for arm in $ARMS; do
               out="$RESULTDIR/${tfm}-${arm}.json"
