@@ -38,7 +38,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $pw = ConvertTo-SecureString 'V4E312-Synthetic-Passw0rd!' -AsPlainText -Force
+          $pw = ConvertTo-SecureString 'J7v#Quartz!Lumen-4821' -AsPlainText -Force
           if (-not (Get-LocalUser -Name 'v4e312attacker' -ErrorAction SilentlyContinue)) {
             New-LocalUser -Name 'v4e312attacker' -Password $pw -FullName 'V4E312 Attacker' -AccountNeverExpires -PasswordNeverExpires | Out-Null
           }
@@ -124,7 +124,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $user = 'v4e312attacker'
-          $pass = 'V4E312-Synthetic-Passw0rd!'
+          $pass = 'J7v#Quartz!Lumen-4821'
           $task = 'V4E312AttackerTask'
           function Invoke-AsAttacker([string]$script) {
             $tr = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`""
@@ -176,7 +176,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $user = 'v4e312attacker'
-          $pass = 'V4E312-Synthetic-Passw0rd!'
+          $pass = 'J7v#Quartz!Lumen-4821'
           $task = 'V4E312AttackerTask'
           $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\v4e312\attacker-probe.ps1"'
           & schtasks.exe /Create /TN $task /TR $tr /SC ONCE /ST 23:59 /RU $user /RP $pass /F | Out-Null
@@ -196,7 +196,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $user = 'v4e312attacker'
-          $pass = 'V4E312-Synthetic-Passw0rd!'
+          $pass = 'J7v#Quartz!Lumen-4821'
           $task = 'V4E312AttackerTask'
           $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\v4e312\attacker-remove.ps1"'
           & schtasks.exe /Create /TN $task /TR $tr /SC ONCE /ST 23:59 /RU $user /RP $pass /F | Out-Null
