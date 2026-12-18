@@ -1,0 +1,11 @@
+[req]
+distinguished_name=dn
+x509_extensions=v3
+prompt=no
+[dn]
+CN=evilkeys.localhost
+[v3]
+subjectAltName=DNS:evilkeys.localhost
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
