@@ -83,12 +83,22 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           Write-Host ("PHASE_STOP_SERVER utc=" + (Get-Date).ToUniversalTime().ToString('o'))
-          Stop-Service LanmanServer -Force -ErrorAction SilentlyContinue
+          $svc = Get-Service LanmanServer -ErrorAction SilentlyContinue
+          Write-Host ("LANMANSERVER_BEFORE status=" + $svc.Status)
+          try { Stop-Service LanmanServer -Force -ErrorAction Stop; Write-Host 'STOP_OK' } catch { Write-Host ("STOP_ERR " + $_.Exception.Message) }
+          Start-Sleep -Seconds 3
+          $svc = Get-Service LanmanServer -ErrorAction SilentlyContinue
+          Write-Host ("LANMANSERVER_AFTER status=" + $svc.Status)
+          try { (Get-NetTCPConnection -LocalPort 445 -ErrorAction Stop | Format-Table LocalAddress,LocalPort,State,OwningProcess | Out-String) | Write-Host } catch { Write-Host ("GET_NETTCP_445_ERR " + $_.Exception.Message) }
+          netsh interface ipv4 show excludedportrange protocol=tcp
+          Remove-Item C:\v4h046\listener-445.log,C:\v4h046\listener-139.log,C:\v4h046\l445.err,C:\v4h046\l445.out,C:\v4h046\l139.err,C:\v4h046\l139.out -ErrorAction SilentlyContinue
+          $l445 = Start-Process -FilePath 'python' -ArgumentList @('C:\v4h046\listener.py','445','C:\v4h046\listener-445.log','420') -PassThru -WindowStyle Hidden -RedirectStandardOutput C:\v4h046\l445.out -RedirectStandardError C:\v4h046\l445.err
+          $l139 = Start-Process -FilePath 'python' -ArgumentList @('C:\v4h046\listener.py','139','C:\v4h046\listener-139.log','420') -PassThru -WindowStyle Hidden -RedirectStandardOutput C:\v4h046\l139.out -RedirectStandardError C:\v4h046\l139.err
           Start-Sleep -Seconds 2
-          Remove-Item C:\v4h046\listener-445.log,C:\v4h046\listener-139.log -ErrorAction SilentlyContinue
-          $l445 = Start-Process -FilePath 'python' -ArgumentList @('C:\v4h046\listener.py','445','C:\v4h046\listener-445.log','420') -PassThru -WindowStyle Hidden
-          $l139 = Start-Process -FilePath 'python' -ArgumentList @('C:\v4h046\listener.py','139','C:\v4h046\listener-139.log','420') -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 2
+          Write-Host ("L445_ALIVE=" + (-not $l445.HasExited))
+          Write-Host ("L139_ALIVE=" + (-not $l139.HasExited))
+          if (Test-Path C:\v4h046\l445.err) { Write-Host '--- l445.err ---'; Get-Content C:\v4h046\l445.err }
+          if (Test-Path C:\v4h046\l139.err) { Write-Host '--- l139.err ---'; Get-Content C:\v4h046\l139.err }
           Write-Host ("PHASE_HOSTILE_REPORT utc=" + (Get-Date).ToUniversalTime().ToString('o'))
           $rp = Start-Process -FilePath 'C:\v4h046\tools\dotnet-trace.exe' -ArgumentList @('report','C:\v4h046\trace-unc.nettrace','topN','-n','6') -PassThru -RedirectStandardOutput C:\v4h046\report-unc.txt -RedirectStandardError C:\v4h046\report-unc.err
           if (-not $rp.WaitForExit(180000)) { Write-Host 'REPORT_UNC_TIMEOUT_180S'; try { $rp.Kill() } catch {} }
@@ -105,10 +115,16 @@ jobs:
           & C:\v4h046\tools\dotnet-trace.exe convert C:\v4h046\trace-local.nettrace --format Speedscope -o C:\v4h046\out-local.json 2>&1 | Tee-Object C:\v4h046\convert-local.txt
           Start-Sleep -Seconds 2
           Write-Host ("PHASE_LISTENER_LOGS utc=" + (Get-Date).ToUniversalTime().ToString('o'))
+          Write-Host '=== listener-445.log ==='
           if (Test-Path C:\v4h046\listener-445.log) { Get-Content C:\v4h046\listener-445.log } else { Write-Host 'NO_445_LOG' }
+          Write-Host '=== listener-139.log ==='
           if (Test-Path C:\v4h046\listener-139.log) { Get-Content C:\v4h046\listener-139.log } else { Write-Host 'NO_139_LOG' }
-          try { Stop-Process -Id $l445.Id -Force } catch {}
-          try { Stop-Process -Id $l139.Id -Force } catch {}
+          Write-Host '=== l445.err ==='
+          if (Test-Path C:\v4h046\l445.err) { Get-Content C:\v4h046\l445.err }
+          Write-Host '=== l139.err ==='
+          if (Test-Path C:\v4h046\l139.err) { Get-Content C:\v4h046\l139.err }
+          try { Stop-Process -Id $l445.Id -Force -ErrorAction SilentlyContinue } catch {}
+          try { Stop-Process -Id $l139.Id -Force -ErrorAction SilentlyContinue } catch {}
 
       - name: Upload evidence
         if: always()
