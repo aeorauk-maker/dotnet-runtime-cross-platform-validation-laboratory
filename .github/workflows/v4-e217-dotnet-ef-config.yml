@@ -1,0 +1,173 @@
+name: V4-E217 dotnet-ef ancestor config injection (inert)
+
+on:
+  push:
+    branches: [v4-e217-dotnet-ef-config-20261218T0920Z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v4-e217-dotnet-ef-config
+  cancel-in-progress: false
+
+jobs:
+  linux-two-principal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      V4E217_SYNTHETIC_CI_TOKEN: "V4-E217-SYNTHETIC-TOKEN-NOT-A-REAL-SECRET"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain and environment
+        run: |
+          set -euo pipefail
+          date -u
+          uname -a
+          id
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          head -3 /etc/os-release
+          echo "DOTNET=$(command -v dotnet)"
+          dotnet_root="$(dirname "$(readlink -f "$(command -v dotnet)")")"
+          echo "DOTNET_ROOT=$dotnet_root" >> "$GITHUB_ENV"
+          echo "resolved_DOTNET_ROOT=$dotnet_root"
+          ls -ld /tmp /var/tmp
+          if [ -e /tmp/.config ]; then ls -ld /tmp/.config; else echo "TMP_DOTCONFIG_ABSENT"; fi
+
+      - name: Create second (lower-privileged) principal
+        run: |
+          set -euo pipefail
+          sudo useradd -m -s /bin/bash v4e217attacker
+          id v4e217attacker
+
+      - name: Create victim checkout under /tmp and synthetic secret
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/v4e217-ci /tmp/e217-out
+          mkdir -p /tmp/v4e217-ci/repo /tmp/e217-out
+          cp v4-e217/fixture/Trusted.csproj /tmp/v4e217-ci/repo/
+          cp v4-e217/fixture/TrustedDbContext.cs /tmp/v4e217-ci/repo/
+          printf 'V4-E217-SYNTHETIC-VICTIM-SECRET-MARKER\n' > /tmp/v4e217-ci/repo/synthetic-victim-secret.txt
+          chmod 600 /tmp/v4e217-ci/repo/synthetic-victim-secret.txt
+          chmod 777 /tmp/e217-out
+          chmod 755 /tmp/v4e217-ci
+          cp v4-e217/fixture/attacker-write.sh /tmp/e217-attacker-write.sh
+          chmod 644 /tmp/e217-attacker-write.sh
+          ls -la /tmp/v4e217-ci/repo /tmp/e217-out
+
+      - name: Restore and build victim project
+        working-directory: /tmp/v4e217-ci/repo
+        run: |
+          set -euo pipefail
+          dotnet restore
+          dotnet build -c Debug --no-restore
+
+      - name: Install dotnet-ef 11.0.1
+        run: |
+          set -euo pipefail
+          dotnet tool install dotnet-ef --tool-path /home/runner/e217-tool --version 11.0.1
+          /home/runner/e217-tool/dotnet-ef --version
+          sha256sum /home/runner/e217-tool/.store/dotnet-ef/11.0.1/dotnet-ef/11.0.1/tools/net10.0/any/dotnet-ef.dll
+          sha256sum /home/runner/e217-tool/.store/dotnet-ef/11.0.1/dotnet-ef/11.0.1/tools/net10.0/any/tools/net/ef.dll
+
+      - name: "Arm A - benign config written by the lower-privileged user; victim runs stock dotnet ef"
+        working-directory: /tmp/v4e217-ci/repo
+        run: |
+          set -euo pipefail
+          sudo -u v4e217attacker bash /tmp/e217-attacker-write.sh benign
+          rm -f /tmp/e217-out/*
+          set +e
+          /home/runner/e217-tool/dotnet-ef dbcontext list
+          rc=$?
+          set -e
+          echo "ARM_A_BENIGN_EXIT=$rc"
+          echo "ARM_A_FILES:"
+          ls -la /tmp/e217-out
+          test ! -e /tmp/e217-out/marker.txt
+          test ! -e /tmp/e217-out/leaked-victim-secret.txt
+          echo "ARM_A_RESULT=NO_INJECTION"
+
+      - name: "Arm B - hostile framework config written by the lower-privileged user; victim runs stock dotnet ef"
+        working-directory: /tmp/v4e217-ci/repo
+        run: |
+          set -euo pipefail
+          sudo -u v4e217attacker bash /tmp/e217-attacker-write.sh hostile-framework
+          ls -ld /tmp/.config
+          stat -c 'CONFIG_OWNER=%U:%G MODE=%a' /tmp/.config/dotnet-ef.json
+          rm -f /tmp/e217-out/*
+          set +e
+          /home/runner/e217-tool/dotnet-ef dbcontext list
+          rc=$?
+          set -e
+          echo "ARM_B_HOSTILE_EXIT=$rc"
+          echo "ARM_B_MARKER=$(cat /tmp/e217-out/marker.txt)"
+          echo "ARM_B_EXEC_ID=$(cat /tmp/e217-out/exec-id.txt)"
+          echo "ARM_B_CI_ENV=$(cat /tmp/e217-out/ci-env.txt)"
+          echo "ARM_B_LEAK=$(cat /tmp/e217-out/leaked-victim-secret.txt)"
+          echo "ARM_B_ATTACKER_READ_LEAK:"
+          sudo -u v4e217attacker cat /tmp/e217-out/leaked-victim-secret.txt
+          sudo -u v4e217attacker id
+          if sudo -u v4e217attacker cat /tmp/v4e217-ci/repo/synthetic-victim-secret.txt >/dev/null 2>&1; then
+            echo "ARM_B_DIRECT_READ_UNEXPECTED"
+            exit 1
+          else
+            echo "ARM_B_DIRECT_READ_DENIED"
+          fi
+          test -e /tmp/e217-out/marker.txt
+          echo "ARM_B_RESULT=INJECTED"
+
+      - name: "Arm C - same hostile config, victim adds --no-build"
+        working-directory: /tmp/v4e217-ci/repo
+        run: |
+          set -euo pipefail
+          sudo -u v4e217attacker bash /tmp/e217-attacker-write.sh hostile-framework
+          rm -f /tmp/e217-out/*
+          set +e
+          /home/runner/e217-tool/dotnet-ef dbcontext list --no-build
+          rc=$?
+          set -e
+          echo "ARM_C_HOSTILE_NOBUILD_EXIT=$rc"
+          echo "ARM_C_MARKER=$(cat /tmp/e217-out/marker.txt)"
+          echo "ARM_C_EXEC_ID=$(cat /tmp/e217-out/exec-id.txt)"
+          test -e /tmp/e217-out/marker.txt
+          echo "ARM_C_RESULT=INJECTED"
+
+      - name: "Arm D - hostile configuration field (second injection field)"
+        working-directory: /tmp/v4e217-ci/repo
+        run: |
+          set -euo pipefail
+          sudo -u v4e217attacker bash /tmp/e217-attacker-write.sh hostile-configuration
+          rm -f /tmp/e217-out/*
+          set +e
+          /home/runner/e217-tool/dotnet-ef dbcontext list
+          rc=$?
+          set -e
+          echo "ARM_D_HOSTILE_CONFIGURATION_EXIT=$rc"
+          echo "ARM_D_MARKER=$(cat /tmp/e217-out/marker.txt)"
+          echo "ARM_D_EXEC_ID=$(cat /tmp/e217-out/exec-id.txt)"
+          test -e /tmp/e217-out/marker.txt
+          echo "ARM_D_RESULT=INJECTED"
+
+      - name: "Arm E - no config; negative control"
+        working-directory: /tmp/v4e217-ci/repo
+        run: |
+          set -euo pipefail
+          sudo -u v4e217attacker bash /tmp/e217-attacker-write.sh remove
+          rm -f /tmp/e217-out/*
+          set +e
+          /home/runner/e217-tool/dotnet-ef dbcontext list
+          rc=$?
+          set -e
+          echo "ARM_E_NOCONFIG_EXIT=$rc"
+          echo "ARM_E_FILES:"
+          ls -la /tmp/e217-out
+          test ! -e /tmp/e217-out/marker.txt
+          test ! -e /tmp/e217-out/leaked-victim-secret.txt
+          echo "ARM_E_RESULT=NO_INJECTION"
