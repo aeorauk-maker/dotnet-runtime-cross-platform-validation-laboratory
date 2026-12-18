@@ -240,14 +240,15 @@ internal static class Program
             allEvents.Where(e => (string?)e["role"] == role && (kind == null || (string?)e["event"] == kind)).ToList();
 
         List<Dictionary<string, object?>> bBinds = EventsFor("B", "bind");
-        bool bAnyPasswordBytes = bBinds.Any(e => ((int?)e["passwordLength"] ?? 0) > 0);
+        bool bAnyPasswordBytes = bBinds.Any(e => ((int?)e.GetValueOrDefault("passwordLength") ?? 0) > 0);
         bool bSyntheticCredential = bBinds.Any(e =>
-            (bool?)e["dnMatches"] == true && (bool?)e["passwordMatches"] == true && ((int?)e["passwordLength"] ?? 0) > 0);
-        bool bSaslBind = bBinds.Any(e => ((int?)e["authTag"] ?? 0) == 0xA3);
-        List<Dictionary<string, object?>> bSicily = bBinds.Where(e => ((string?)e["bindKind"] ?? "").StartsWith("sicily", StringComparison.Ordinal)).ToList();
-        List<Dictionary<string, object?>> bType3 = bSicily.Where(e => (string?)e["bindKind"] == "sicily-response").ToList();
+            (bool?)e.GetValueOrDefault("dnMatches") == true && (bool?)e.GetValueOrDefault("passwordMatches") == true && ((int?)e.GetValueOrDefault("passwordLength") ?? 0) > 0);
+        bool bSaslBind = bBinds.Any(e => ((int?)e.GetValueOrDefault("authTag") ?? 0) == 0xA3);
+        List<Dictionary<string, object?>> bType3 = bBinds.Where(e => (int?)e.GetValueOrDefault("ntlmType") == 3).ToList();
+        List<Dictionary<string, object?>> bNtlmBinds = bBinds.Where(e => e.GetValueOrDefault("ntlmType") != null).ToList();
         List<Dictionary<string, object?>> aBinds = EventsFor("A", "bind");
-        List<Dictionary<string, object?>> aType3 = aBinds.Where(e => (string?)e["bindKind"] == "sicily-response").ToList();
+        List<Dictionary<string, object?>> aType3 = aBinds.Where(e => (int?)e.GetValueOrDefault("ntlmType") == 3).ToList();
+        List<Dictionary<string, object?>> aNtlmBinds = aBinds.Where(e => e.GetValueOrDefault("ntlmType") != null).ToList();
 
         var summary = new Dictionary<string, object?>
         {
@@ -259,22 +260,22 @@ internal static class Program
             ["aReceivedBind"] = aBinds.Count > 0,
             ["aBindKinds"] = aBinds.Select(e => (string?)e["bindKind"] ?? "other").ToArray(),
             ["aReceivedSimpleBind"] = aBinds.Any(e => (string?)e["bindKind"] == "simple"),
-            ["aReceivedNtlm"] = aBinds.Any(e => ((string?)e["bindKind"] ?? "").StartsWith("sicily", StringComparison.Ordinal)),
+            ["aReceivedNtlm"] = aNtlmBinds.Count > 0,
             ["aReceivedNtlmType3"] = aType3.Count,
             ["aNtlmUser"] = aType3.Select(e => (string?)e["ntlmUser"]).FirstOrDefault(u => !string.IsNullOrEmpty(u)),
             ["aNtlmDomain"] = aType3.Select(e => (string?)e["ntlmDomain"]).FirstOrDefault(u => !string.IsNullOrEmpty(u)),
             ["aNtlmV2VerifiedWithSynthetic"] = aType3.Any(e => (bool?)e["ntlmV2VerifiedWithSynthetic"] == true),
-            ["aReceivedSaslBind"] = aBinds.Any(e => ((int?)e["authTag"] ?? 0) == 0xA3),
+            ["aReceivedSaslBind"] = aBinds.Any(e => ((int?)e.GetValueOrDefault("authTag") ?? 0) == 0xA3),
             ["aSearchRequests"] = EventsFor("A", "search").Count,
             ["bAcceptedConnection"] = EventsFor("B", "accept").Count > 0,
             ["bBindRequests"] = bBinds.Count,
             ["bBindKinds"] = bBinds.Select(e => (string?)e["bindKind"] ?? "other").ToArray(),
-            ["bReceivedSyntheticDn"] = bBinds.Any(e => (bool?)e["dnMatches"] == true),
+            ["bReceivedSyntheticDn"] = bBinds.Any(e => (bool?)e.GetValueOrDefault("dnMatches") == true),
             ["bReceivedSyntheticCredential"] = bSyntheticCredential,
             ["bReceivedAnyPasswordBytes"] = bAnyPasswordBytes,
-            ["bReceivedAnonymousBind"] = bBinds.Any(e => (string?)e["bindKind"] == "simple" && ((string?)e["dn"] ?? "").Length == 0 && ((int?)e["passwordLength"] ?? 0) == 0),
+            ["bReceivedAnonymousBind"] = bBinds.Any(e => (string?)e.GetValueOrDefault("bindKind") == "simple" && ((string?)e.GetValueOrDefault("dn") ?? "").Length == 0 && ((int?)e.GetValueOrDefault("passwordLength") ?? 0) == 0),
             ["bReceivedSaslBind"] = bSaslBind,
-            ["bReceivedNtlm"] = bSicily.Count > 0,
+            ["bReceivedNtlm"] = bNtlmBinds.Count > 0,
             ["bReceivedNtlmType3"] = bType3.Count,
             ["bNtlmUser"] = bType3.Select(e => (string?)e["ntlmUser"]).FirstOrDefault(u => !string.IsNullOrEmpty(u)),
             ["bNtlmDomain"] = bType3.Select(e => (string?)e["ntlmDomain"]).FirstOrDefault(u => !string.IsNullOrEmpty(u)),
@@ -779,9 +780,9 @@ internal static class Program
         List<Dictionary<string, object?>> EventsFor(string role, string? kind = null) =>
             allEvents.Where(e => (string?)e["role"] == role && (kind == null || (string?)e["event"] == kind)).ToList();
         List<Dictionary<string, object?>> bBinds = EventsFor("B", "bind");
-        bool bAnyPasswordBytes = bBinds.Any(e => ((int?)e["passwordLength"] ?? 0) > 0);
+        bool bAnyPasswordBytes = bBinds.Any(e => ((int?)e.GetValueOrDefault("passwordLength") ?? 0) > 0);
         bool bSyntheticCredential = bBinds.Any(e =>
-            (bool?)e["dnMatches"] == true && (bool?)e["passwordMatches"] == true && ((int?)e["passwordLength"] ?? 0) > 0);
+            (bool?)e.GetValueOrDefault("dnMatches") == true && (bool?)e.GetValueOrDefault("passwordMatches") == true && ((int?)e.GetValueOrDefault("passwordLength") ?? 0) > 0);
 
         var summary = new Dictionary<string, object?>
         {
@@ -789,11 +790,11 @@ internal static class Program
             ["syntheticPasswordSha256"] = Sha256Hex(SyntheticPasswordBytes),
             ["bAcceptedConnection"] = EventsFor("B", "accept").Count > 0,
             ["bBindRequests"] = bBinds.Count,
-            ["bReceivedSyntheticDn"] = bBinds.Any(e => (bool?)e["dnMatches"] == true),
+            ["bReceivedSyntheticDn"] = bBinds.Any(e => (bool?)e.GetValueOrDefault("dnMatches") == true),
             ["bReceivedSyntheticCredential"] = bSyntheticCredential,
             ["bReceivedAnyPasswordBytes"] = bAnyPasswordBytes,
-            ["bReceivedAnonymousBind"] = bBinds.Any(e => ((string?)e["dn"] ?? "").Length == 0 && ((int?)e["passwordLength"] ?? 0) == 0),
-            ["bReceivedSaslBind"] = bBinds.Any(e => ((int?)e["authTag"] ?? 0) == 0xA3),
+            ["bReceivedAnonymousBind"] = bBinds.Any(e => ((string?)e.GetValueOrDefault("dn") ?? "").Length == 0 && ((int?)e.GetValueOrDefault("passwordLength") ?? 0) == 0),
+            ["bReceivedSaslBind"] = bBinds.Any(e => ((int?)e.GetValueOrDefault("authTag") ?? 0) == 0xA3),
             ["bSearchRequests"] = EventsFor("B", "search").Count,
             ["bEntryReturnedToClient"] = client.TryGetValue("entryDns", out object? ed) && ed is string[] arr && arr.Any(s => s.Contains("from-B", StringComparison.Ordinal)),
         };
@@ -1134,11 +1135,15 @@ internal sealed class MiniLdapServer : IDisposable
                                 sFields["ntlmType3Length"] = authValue.Length;
                                 sFields["ntlmV2Present"] = t3.HasNtlmV2;
                                 sFields["ntlmType3Sha256"] = Convert.ToHexString(SHA256.HashData(authValue)).ToLowerInvariant();
+                                sFields["ntlmNtResponseLength"] = t3.NtResponse.Length;
+                                sFields["ntlmNtResponseSha256"] = t3.NtResponse.Length > 0 ? Convert.ToHexString(SHA256.HashData(t3.NtResponse)).ToLowerInvariant() : null;
+                                sFields["ntlmNtResponseBase64"] = t3.NtResponse.Length > 0 ? Convert.ToBase64String(t3.NtResponse) : null;
+                                sFields["ntlmChallengeHex"] = ntlmChallenge != null ? Convert.ToHexString(ntlmChallenge).ToLowerInvariant() : null;
                                 bool verified = false;
                                 if (ntlmChallenge != null && t3.HasNtlmV2 && _expectedNtlmPassword.Length > 0
                                     && string.Equals(t3.User, _expectedNtlmUser, StringComparison.OrdinalIgnoreCase))
                                 {
-                                    verified = Ntlm.VerifyNtlmV2(t3.NtResponse, ntlmChallenge, _expectedNtlmPassword, out string detail);
+                                    verified = Ntlm.VerifyNtlmV2(t3.NtResponse, ntlmChallenge, t3.User, t3.Domain, _expectedNtlmPassword, out string detail);
                                     sFields["ntlmV2VerifyDetail"] = detail;
                                 }
                                 sFields["ntlmV2VerifiedWithSynthetic"] = verified;
@@ -1157,6 +1162,76 @@ internal sealed class MiniLdapServer : IDisposable
                                 if (authValue.Length >= 8) sFields["tokenPrefix"] = Convert.ToBase64String(authValue.Take(Math.Min(authValue.Length, 32)).ToArray());
                                 Record("bind", sFields);
                                 WriteAll(stream, Message(messageId, OpSicilyBindResponse(49, Array.Empty<byte>(), "inert lab: unexpected sicily token")));
+                            }
+                            break;
+                        }
+                        if (authTag == 0xA3)
+                        {
+                            var saslFields = new Dictionary<string, object?>
+                            {
+                                ["messageId"] = messageId,
+                                ["dn"] = dn,
+                                ["authTag"] = authTag,
+                                ["bindKind"] = "sasl",
+                                ["saslMechanism"] = saslMech,
+                                ["saslCredentialLength"] = saslCreds.Length,
+                                ["saslCredentialSha256"] = saslCreds.Length > 0 ? Convert.ToHexString(SHA256.HashData(saslCreds)).ToLowerInvariant() : null,
+                                ["saslCredentialBase64Prefix"] = saslCreds.Length > 0 ? Convert.ToBase64String(saslCreds.Take(Math.Min(saslCreds.Length, 96)).ToArray()) : null,
+                                ["saslHasNtlmssp"] = saslCreds.Length > 0 && IndexOfBytes(saslCreds, Encoding.ASCII.GetBytes("NTLMSSP\0")) >= 0,
+                            };
+                            int ntlmIndex = saslCreds.Length > 0 ? IndexOfBytes(saslCreds, Encoding.ASCII.GetBytes("NTLMSSP\0")) : -1;
+                            if (ntlmIndex >= 0)
+                            {
+                                byte[] token = saslCreds[ntlmIndex..];
+                                if (Ntlm.HasSignature(token, 1))
+                                {
+                                    uint cflags = Ntlm.Type1Flags(token);
+                                    byte[] challenge = RandomNumberGenerator.GetBytes(8);
+                                    ntlmChallenge = challenge;
+                                    byte[] type2 = Ntlm.BuildType2(cflags, challenge, "SRV-E302", "EXAMPLE", "srv-e302.example.test", "example.test");
+                                    saslFields["ntlmType"] = 1;
+                                    saslFields["ntlmFlags"] = "0x" + cflags.ToString("x8");
+                                    saslFields["challengeSha256"] = Convert.ToHexString(SHA256.HashData(challenge)).ToLowerInvariant();
+                                    saslFields["type2Length"] = type2.Length;
+                                    saslFields["type2Sha256"] = Convert.ToHexString(SHA256.HashData(type2)).ToLowerInvariant();
+                                    Record("bind", saslFields);
+                                    WriteAll(stream, Message(messageId, OpSaslBindResponse(14, type2)));
+                                }
+                                else if (Ntlm.HasSignature(token, 3))
+                                {
+                                    var t3 = Ntlm.ParseType3(token);
+                                    saslFields["ntlmType"] = 3;
+                                    saslFields["ntlmUser"] = t3.User;
+                                    saslFields["ntlmDomain"] = t3.Domain;
+                                    saslFields["ntlmWorkstation"] = t3.Workstation;
+                                    saslFields["ntlmType3Length"] = token.Length;
+                                    saslFields["ntlmV2Present"] = t3.HasNtlmV2;
+                                    saslFields["ntlmNtResponseLength"] = t3.NtResponse.Length;
+                                    saslFields["ntlmNtResponseSha256"] = t3.NtResponse.Length > 0 ? Convert.ToHexString(SHA256.HashData(t3.NtResponse)).ToLowerInvariant() : null;
+                                    saslFields["ntlmNtResponseBase64"] = t3.NtResponse.Length > 0 ? Convert.ToBase64String(t3.NtResponse) : null;
+                                    saslFields["ntlmChallengeHex"] = ntlmChallenge != null ? Convert.ToHexString(ntlmChallenge).ToLowerInvariant() : null;
+                                    bool verified = false;
+                                    if (ntlmChallenge != null && t3.HasNtlmV2 && _expectedNtlmPassword.Length > 0
+                                        && string.Equals(t3.User, _expectedNtlmUser, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        verified = Ntlm.VerifyNtlmV2(t3.NtResponse, ntlmChallenge, t3.User, t3.Domain, _expectedNtlmPassword, out string detail);
+                                        saslFields["ntlmV2VerifyDetail"] = detail;
+                                    }
+                                    saslFields["ntlmV2VerifiedWithSynthetic"] = verified;
+                                    Record("bind", saslFields);
+                                    WriteAll(stream, Message(messageId, OpSaslBindResponse(0, Array.Empty<byte>())));
+                                }
+                                else
+                                {
+                                    saslFields["saslNtlmUnexpected"] = true;
+                                    Record("bind", saslFields);
+                                    WriteAll(stream, Message(messageId, OpBindResponse(7)));
+                                }
+                            }
+                            else
+                            {
+                                Record("bind", saslFields);
+                                WriteAll(stream, Message(messageId, OpBindResponse(7)));
                             }
                             break;
                         }
@@ -1495,6 +1570,30 @@ internal sealed class MiniLdapServer : IDisposable
 
     private static byte[] OpSicilyBindResponse(int resultCode, byte[] serverCreds, string errorMessage) =>
         Tlv(0x61, Tlv(0x0A, new[] { (byte)resultCode }), Tlv(0x04, serverCreds), Tlv(0x04, Encoding.UTF8.GetBytes(errorMessage ?? "")));
+
+    private static byte[] OpSaslBindResponse(int resultCode, byte[] serverCreds)
+    {
+        if (serverCreds.Length == 0)
+        {
+            return Tlv(0x61, Tlv(0x0A, new[] { (byte)resultCode }), Tlv(0x04, Array.Empty<byte>()), Tlv(0x04, Array.Empty<byte>()));
+        }
+        return Tlv(0x61, Tlv(0x0A, new[] { (byte)resultCode }), Tlv(0x04, Array.Empty<byte>()), Tlv(0x04, Array.Empty<byte>()), Tlv(0x87, serverCreds));
+    }
+
+    private static int IndexOfBytes(byte[] haystack, byte[] needle)
+    {
+        if (needle.Length == 0 || haystack.Length < needle.Length) return -1;
+        for (int i = 0; i <= haystack.Length - needle.Length; i++)
+        {
+            bool match = true;
+            for (int j = 0; j < needle.Length; j++)
+            {
+                if (haystack[i + j] != needle[j]) { match = false; break; }
+            }
+            if (match) return i;
+        }
+        return -1;
+    }
 
     private static byte[] OpSearchResultEntry(string dn, string cnValue, string? description = null)
     {

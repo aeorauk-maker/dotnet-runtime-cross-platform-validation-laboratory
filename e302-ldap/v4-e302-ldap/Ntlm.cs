@@ -137,7 +137,14 @@ internal static class Ntlm
         return info;
     }
 
-    public static bool VerifyNtlmV2(byte[] ntResponse, byte[] challenge, string password, out string detail)
+    public static byte[] NtlmV2Hash(string user, string domain, string password)
+    {
+        byte[] ntHash = Md4(Encoding.Unicode.GetBytes(password));
+        byte[] identity = Encoding.Unicode.GetBytes(user.ToUpperInvariant() + domain);
+        return HMACMD5.HashData(ntHash, identity);
+    }
+
+    public static bool VerifyNtlmV2(byte[] ntResponse, byte[] challenge, string user, string domain, string password, out string detail)
     {
         detail = "";
         if (ntResponse.Length <= 24) { detail = "not-ntlmv2"; return false; }
@@ -146,8 +153,8 @@ internal static class Ntlm
         byte[] composed = new byte[8 + blob.Length];
         Buffer.BlockCopy(challenge, 0, composed, 0, 8);
         Buffer.BlockCopy(blob, 0, composed, 8, blob.Length);
-        byte[] ntHash = Md4(Encoding.Unicode.GetBytes(password));
-        byte[] expected = HMACMD5.HashData(ntHash, composed);
+        byte[] v2Hash = NtlmV2Hash(user, domain, password);
+        byte[] expected = HMACMD5.HashData(v2Hash, composed);
         bool ok = CryptographicOperations.FixedTimeEquals(expected, ntResponse.AsSpan(0, 16));
         detail = "ntlmv2-hmac-" + (ok ? "ok" : "mismatch");
         return ok;
@@ -247,15 +254,15 @@ internal static class Ntlm
         byte[] challenge = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
         byte[] blob = new byte[16 + 28];
         RandomNumberGenerator.Fill(blob);
-        byte[] ntHash = Md4(Encoding.Unicode.GetBytes("password"));
+        byte[] v2Hash = NtlmV2Hash("synthetic-user", "SYNTHETIC", "password");
         byte[] composed = challenge.Concat(blob).ToArray();
-        byte[] hmac = HMACMD5.HashData(ntHash, composed);
+        byte[] hmac = HMACMD5.HashData(v2Hash, composed);
         byte[] ntResp = hmac.Concat(blob).ToArray();
         byte[] type3 = BuildSyntheticType3("synthetic-user", "SYNTHETIC", ntResp, challenge.Length);
         var parsed = ParseType3(type3);
         sb.AppendLine("TYPE3 parsed user=" + parsed.User + " domain=" + parsed.Domain + " ntLen=" + parsed.NtResponse.Length + " valid=" + parsed.ValidStructure);
-        bool ok = VerifyNtlmV2(parsed.NtResponse, challenge, "password", out string detail);
-        bool bad = VerifyNtlmV2(parsed.NtResponse, challenge, "wrong-password", out string badDetail);
+        bool ok = VerifyNtlmV2(parsed.NtResponse, challenge, parsed.User, parsed.Domain, "password", out string detail);
+        bool bad = VerifyNtlmV2(parsed.NtResponse, challenge, parsed.User, parsed.Domain, "wrong-password", out string badDetail);
         sb.AppendLine("NTLMV2 verify-correct=" + ok + " (" + detail + ") verify-wrong=" + bad + " (" + badDetail + ")");
         return sb.ToString();
     }

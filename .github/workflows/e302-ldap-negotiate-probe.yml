@@ -103,6 +103,8 @@ jobs:
               neg-tls-host-refldaps-none \
               neg-tls-host-refldap-default \
               negcur-tls-host-refldaps-default \
+              negcur-tls-host-refldaps-none \
+              negcur-tls-host-refldaps-wrongcert \
               authdefault-tls-host-refldaps-default \
               ntlm-tls-host-refldaps-default \
               neg-tls-host-refldaps-wrongcert \
@@ -216,6 +218,7 @@ jobs:
               neg-tls-host-refldaps-none \
               neg-tls-host-refldap-default \
               negcur-tls-host-refldaps-default \
+              negcur-tls-host-refldaps-none \
               authdefault-tls-host-refldaps-default ; do
               run_arm "$tfm" "$arm"
             done
