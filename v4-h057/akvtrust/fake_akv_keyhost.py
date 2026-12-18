@@ -22,6 +22,8 @@ def log(msg):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def _reply(self, status, headers, body=b""):
         self.send_response(status)
         for k, v in headers.items():
@@ -31,18 +33,37 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
+    def _read_body(self):
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            chunks = []
+            while True:
+                line = self.rfile.readline().strip()
+                if not line:
+                    continue
+                size = int(line.split(b";")[0], 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.read(2)
+            return b"".join(chunks)
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n else b""
+
     def _handle(self):
         auth = self.headers.get("Authorization")
-        n = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(n) if n else b""
+        headers_copy = {k: v for k, v in self.headers.items()}
+        body = self._read_body()
         log(
             f"REQUEST {self.command} {self.path} Host={self.headers.get('Host')} "
             f"Authorization={auth} Content-Type={self.headers.get('Content-Type')} "
-            f"body_len={len(body)} body={body[:2000]!r}"
+            f"Transfer-Encoding={self.headers.get('Transfer-Encoding')} "
+            f"body_len={len(body)} body={body[:4000]!r} headers={headers_copy}"
         )
         if self.command == "GET":
             host = self.headers.get("Host") or "evilkeys.localhost"
-            kid = f"https://{host}{self.path.split('?')[0]}"
+            kid = f"https://{host}{self.path.split('?')[0]}".rstrip("/")
             bundle = {
                 "key": {
                     "kid": kid,
