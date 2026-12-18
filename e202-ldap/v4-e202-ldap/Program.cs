@@ -175,8 +175,10 @@ internal static class Program
         bool callbackAnon = lower.Contains("callbackanon", StringComparison.Ordinal);
         bool callbackDeny = lower.Contains("callbackdeny", StringComparison.Ordinal);
         bool callbackAllow = lower.Contains("callbackallow", StringComparison.Ordinal);
-        bool useCallback = callbackAnon || callbackDeny || callbackAllow;
-        string callbackMode = callbackAnon ? "anon" : callbackDeny ? "deny" : callbackAllow ? "allow" : "none";
+        bool repairAnon = lower.Contains("-repair", StringComparison.Ordinal) && !lower.Contains("repairability", StringComparison.Ordinal);
+        bool repairAllow = lower.Contains("repairability", StringComparison.Ordinal);
+        bool useCallback = callbackAnon || callbackDeny || callbackAllow || repairAnon || repairAllow;
+        string callbackMode = repairAnon ? "repairanon" : repairAllow ? "repairability" : callbackAnon ? "anon" : callbackDeny ? "deny" : callbackAllow ? "allow" : "none";
         bool currentUser = lower.StartsWith("negcurrent-", StringComparison.Ordinal);
         bool useNegotiate = lower.StartsWith("neg-", StringComparison.Ordinal) || currentUser;
         bool useNtlm = lower.StartsWith("ntlm-", StringComparison.Ordinal);
@@ -287,6 +289,38 @@ internal static class Program
         return 0;
     }
 
+    private static bool TryDecodeReferralTarget(string raw, out string host, out int port)
+    {
+        host = "";
+        port = 389;
+        if (string.IsNullOrEmpty(raw)) return false;
+        int lastColon = raw.LastIndexOf(':');
+        string prefix = raw;
+        string portPart = "";
+        if (lastColon >= 0)
+        {
+            prefix = raw.Substring(0, lastColon);
+            portPart = raw.Substring(lastColon + 1);
+            if (!int.TryParse(portPart, out port) || port <= 0 || port > 65535) port = 389;
+        }
+        var bytes = new List<byte>();
+        foreach (char c in prefix)
+        {
+            bytes.Add((byte)(c & 0xFF));
+            bytes.Add((byte)(c >> 8));
+        }
+        var hostChars = new List<char>();
+        foreach (byte b in bytes)
+        {
+            if (b == 0) break;
+            bool ok = (b >= (byte)'a' && b <= (byte)'z') || (b >= (byte)'A' && b <= (byte)'Z') || (b >= (byte)'0' && b <= (byte)'9') || b == (byte)'.' || b == (byte)'-';
+            if (!ok) break;
+            hostChars.Add((char)b);
+        }
+        host = new string(hostChars.ToArray());
+        return host.Length > 0;
+    }
+
     private static string[] DescriptionsOf(SearchResultEntry e)
     {
         try
@@ -318,6 +352,7 @@ internal static class Program
             ["callbackMode"] = callbackMode,
         };
         var callbackEvents = new ConcurrentQueue<Dictionary<string, object?>>();
+        var configuredCredential = new NetworkCredential(SyntheticDn, SyntheticPassword);
         try
         {
             var identifier = new LdapDirectoryIdentifier("127.0.0.1", portA, false, false);
@@ -335,7 +370,7 @@ internal static class Program
             }
             else
             {
-                conn = new LdapConnection(identifier, new NetworkCredential(SyntheticDn, SyntheticPassword), AuthType.Basic);
+                conn = new LdapConnection(identifier, configuredCredential, AuthType.Basic);
             }
 
             using (conn)
@@ -368,18 +403,26 @@ internal static class Program
                     callback.QueryForConnection = (primary, from, newDn, id, credential, token) =>
                     {
                         string targetHost = id.Servers.Length > 0 ? id.Servers[0] : "";
-                        string passSha = credential?.Password != null ? Sha256Hex(Encoding.UTF8.GetBytes(credential.Password)) : "";
+                        int targetPort = id.PortNumber;
+                        bool repairMode = callbackMode == "repairanon" || callbackMode == "repairability";
                         var ev = new Dictionary<string, object?>
                         {
                             ["event"] = "queryForConnection",
-                            ["targetHost"] = targetHost,
-                            ["targetPort"] = id.PortNumber,
+                            ["targetHostRaw"] = targetHost,
+                            ["targetPortRaw"] = targetPort,
                             ["newDn"] = newDn,
                             ["credentialUserName"] = credential?.UserName,
                             ["credentialDomain"] = credential?.Domain,
-                            ["credentialPasswordSha256"] = passSha,
+                            ["credentialPasswordSha256"] = credential?.Password != null ? Sha256Hex(Encoding.UTF8.GetBytes(credential.Password)) : null,
                             ["mode"] = callbackMode,
                         };
+                        if (repairMode && TryDecodeReferralTarget(targetHost, out string decodedHost, out int decodedPort))
+                        {
+                            ev["decodedHost"] = decodedHost;
+                            ev["decodedPort"] = decodedPort;
+                            targetHost = decodedHost;
+                            targetPort = decodedPort;
+                        }
                         callbackEvents.Enqueue(ev);
                         try
                         {
@@ -391,10 +434,22 @@ internal static class Program
                             bool sameHost = targetHost.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
                                 || targetHost.Equals("localhost", StringComparison.OrdinalIgnoreCase)
                                 || targetHost.Equals("::1", StringComparison.OrdinalIgnoreCase);
-                            bool allowCreds = callbackMode == "allow" && sameHost;
-                            LdapConnection cbConn = allowCreds
-                                ? new LdapConnection(id, credential, AuthType.Basic)
-                                : new LdapConnection(id, null, AuthType.Anonymous);
+                            bool allowCreds = (callbackMode == "allow" || callbackMode == "repairability") && sameHost;
+                            NetworkCredential? chosenCredential = allowCreds ? (credential != null && !string.IsNullOrEmpty(credential.UserName) ? credential : configuredCredential) : null;
+                            LdapConnection cbConn;
+                            if (repairMode)
+                            {
+                                var cbId = new LdapDirectoryIdentifier(targetHost, targetPort);
+                                cbConn = allowCreds
+                                    ? new LdapConnection(cbId, chosenCredential, AuthType.Basic)
+                                    : new LdapConnection(cbId, null, AuthType.Anonymous);
+                            }
+                            else
+                            {
+                                cbConn = allowCreds
+                                    ? new LdapConnection(id, chosenCredential, AuthType.Basic)
+                                    : new LdapConnection(id, null, AuthType.Anonymous);
+                            }
                             cbConn.SessionOptions.ProtocolVersion = 3;
                             cbConn.SessionOptions.ReferralChasing = ReferralChasingOptions.None;
                             if (refLdaps)

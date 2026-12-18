@@ -106,7 +106,7 @@ jobs:
               run_arm "$tfm" "$arm"
             done
           done
-          for arm in host-tls-refldaps-default host-plain-refldaps-wrongcert host-plain-refldaps-callbackanon host-plain-refldaps-callbackdeny plain-refldaps-callbackallow plain-refldaps-callbackanon host-plain-refldaps-replay neg-plain-refldaps-default negcurrent-plain-refldaps-default ntlm-plain-refldaps-default; do
+          for arm in host-tls-refldaps-default host-plain-refldaps-wrongcert host-plain-refldaps-callbackanon host-plain-refldaps-callbackdeny plain-refldaps-callbackallow plain-refldaps-callbackanon host-plain-refldaps-replay host-plain-refldaps-repair plain-refldaps-repairability neg-plain-refldaps-default negcurrent-plain-refldaps-default ntlm-plain-refldaps-default; do
             run_arm net10 "$arm"
           done
 
