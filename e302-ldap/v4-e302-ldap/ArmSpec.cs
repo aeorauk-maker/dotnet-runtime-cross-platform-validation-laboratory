@@ -21,6 +21,7 @@ internal sealed class ArmSpec
     public bool WrongCert;
     public bool Replay;
     public bool ReferralResult10;
+    public bool Relay;
     public string CallbackMode = "none";
     public AuthKind Auth = AuthKind.Basic;
     public bool CurrentUser;
@@ -50,6 +51,7 @@ internal sealed class ArmSpec
                 case "none": s.None = true; break;
                 case "wrongcert": s.WrongCert = true; break;
                 case "replay": s.Replay = true; break;
+                case "relay": s.Relay = true; break;
                 case "callbackdeny": s.CallbackMode = "deny"; break;
                 case "callbackanon": s.CallbackMode = "anon"; break;
                 case "callbackallow": s.CallbackMode = "allow"; break;

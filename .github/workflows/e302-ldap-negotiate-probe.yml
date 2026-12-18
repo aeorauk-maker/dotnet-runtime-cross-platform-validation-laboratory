@@ -110,7 +110,10 @@ jobs:
               neg-tls-host-refldaps-wrongcert \
               neg-tls-host-refldaps-callbackdeny \
               neg-tls-host-refldaps-callbackanon \
-              basic-tls-host-refldaps-callbackdeny ; do
+              basic-tls-host-refldaps-callbackdeny \
+              neg-tls-host-refldaps-relay \
+              negcur-tls-host-refldaps-relay \
+              neg-tls-host-refldaps-noref ; do
               run_arm "$tfm" "$arm"
             done
           done
