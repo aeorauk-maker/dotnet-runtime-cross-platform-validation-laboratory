@@ -25,7 +25,8 @@ die() { echo "E222|FATAL|$*"; exit 1; }
 run_victim() {
   local tmpdir="$1"; shift
   sudo -u "$VUSER" env HOME="$VHOME" DOTNET_CLI_HOME="$VHOME" TMPDIR="$tmpdir" \
-    DOTNET_ROOT="$DOTNET_ROOT" PATH="$DOTNET_ROOT:/usr/local/bin:/usr/bin:/bin" \
+    XDG_RUNTIME_DIR="$VHOME/run" XDG_CACHE_HOME="$VHOME/.cache" XDG_CONFIG_HOME="$VHOME/.config" XDG_DATA_HOME="$VHOME/.local/share" \
+    USER="$VUSER" LOGNAME="$VUSER" DOTNET_ROOT="$DOTNET_ROOT" PATH="$DOTNET_ROOT:/usr/local/bin:/usr/bin:/bin" \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
     "$DOTNET_ROOT/dotnet" dev-certs https "$@"
 }
@@ -50,7 +51,9 @@ log "SERVED|dll=$DLL|dll_sha256=$(sha256sum "$DLL" | cut -d' ' -f1)"
 id "$VUSER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$VUSER"
 id "$AUSER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$AUSER"
 chmod 0700 "$VHOME" "$AHOME" "$AHOME"
-mkdir -p "$VHOME/tmp"; chown "$VUSER:$VUSER" "$VHOME/tmp"; chmod 0700 "$VHOME/tmp"
+mkdir -p "$VHOME/tmp" "$VHOME/run" "$VHOME/.cache" "$VHOME/.config" "$VHOME/.local/share"
+chown "$VUSER:$VUSER" "$VHOME/tmp" "$VHOME/run" "$VHOME/.cache" "$VHOME/.config" "$VHOME/.local/share"
+chmod 0700 "$VHOME/tmp" "$VHOME/run"
 rm -rf /dev/shm/e222-victim-tmp; mkdir -p /dev/shm/e222-victim-tmp
 chown "$VUSER:$VUSER" /dev/shm/e222-victim-tmp; chmod 0700 /dev/shm/e222-victim-tmp
 
@@ -65,8 +68,8 @@ chmod 0755 "$BASE/out"
 
 VICTIM_TMPFS=/dev/shm/e222-victim-tmp
 VICTIM_TMP="$VHOME/tmp"
-log "FS|share_cross_dev=$(stat -c %d "$BASE/share-cross")|victim_tmpfs_dev=$(stat -c %d "$VICTIM_TMPFS")|victim_tmp_dev=$(stat -c %d "$VICTIM_TMP")|share_tmpfs_dev=$(stat -c %d /dev/shm)|root_dev=$(stat -c %d /)"
-log "FSMOUNT|tmp=$(findmnt -no FSTYPE /tmp 2>/dev/null || true)|devshm=$(findmnt -no FSTYPE /dev/shm 2>/dev/null || true)|srv=$(findmnt -no FSTYPE /srv 2>/dev/null || true)"
+log "FS|share_cross_dev=$(stat -c %d "$BASE/share-cross")|victim_tmpfs_dev=$(stat -c %d "$VICTIM_TMPFS")|victim_tmp_dev=$(stat -c %d "$VICTIM_TMP")|tmp_dev=$(stat -c %d /tmp)|devshm_dev=$(stat -c %d /dev/shm)|root_dev=$(stat -c %d /)"
+log "FSMOUNT|tmp=$(findmnt -no FSTYPE -T /tmp 2>/dev/null || true)|srv=$(findmnt -no FSTYPE -T /srv 2>/dev/null || true)|devshm=$(findmnt -no FSTYPE -T /dev/shm 2>/dev/null || true)"
 
 # ---- prepare victim dev certificate in the victim's isolated home ----
 log "ARM|prepare|victim=$VUSER|home=$VHOME"
@@ -86,6 +89,33 @@ RC=$?
 log "ARM_A|victim_rc=$RC|last=$(tail -1 "$WRAP/armA.log" | tr -d '\r')"
 run_attacker check-pem "$BASE/attacker/cross/cert.pem" "$BASE/attacker/cross/cert.key" "A_cross_fs" | sed 's/^/E222|ARM_A|/'
 run_attacker read "$BASE/share-cross/cert.key" | sed 's/^/E222|ARM_A_DEST|/'
+
+# ---- Arm A2: repo-delivered symlink in a victim-owned directory (no attacker write to destination) ----
+log "ARM|A2_repo_delivered_symlinks_victim_owned_dir|tmpdev=$VICTIM_TMPFS"
+mkdir -p "$VHOME/repo/certs"; chown -R "$VUSER:$VUSER" "$VHOME/repo"; chmod 0755 "$VHOME/repo" "$VHOME/repo/certs"
+run_attacker make-target "$BASE/attacker/repo-target/cert.pem" >/dev/null
+run_attacker make-target "$BASE/attacker/repo-target/cert.key" >/dev/null
+sudo -u "$VUSER" ln -sfn "$BASE/attacker/repo-target/cert.pem" "$VHOME/repo/certs/cert.pem"
+sudo -u "$VUSER" ln -sfn "$BASE/attacker/repo-target/cert.key" "$VHOME/repo/certs/cert.key"
+if run_attacker_cmd "touch '$VHOME/repo/certs/e222-attacker-test' 2>/dev/null"; then log "ARM_A2|ATTACKER_CAN_WRITE_DEST_DIR=yes"; else log "ARM_A2|ATTACKER_CAN_WRITE_DEST_DIR=no"; fi
+run_victim "$VICTIM_TMPFS" --export-path "$VHOME/repo/certs/cert.pem" --no-password --format PEM > "$WRAP/armA2.log" 2>&1
+RC=$?
+log "ARM_A2|victim_rc=$RC|last=$(tail -1 "$WRAP/armA2.log" | tr -d '\r')"
+run_attacker check-pem "$BASE/attacker/repo-target/cert.pem" "$BASE/attacker/repo-target/cert.key" "A2_repo_cross_fs" | sed 's/^/E222|ARM_A2|/'
+stat -c 'E222|ARM_A2|dest=%n|type=%F|mode=%a|owner=%U|size=%s' "$VHOME/repo/certs/cert.pem" "$VHOME/repo/certs/cert.key" 2>/dev/null || true
+
+# ---- Arm A3: same-filesystem repo-delivered symlink control ----
+log "ARM|A3_repo_delivered_same_fs_control|tmpdev=$VICTIM_TMP"
+mkdir -p "$VHOME/repo-same/certs"; chown -R "$VUSER:$VUSER" "$VHOME/repo-same"; chmod 0755 "$VHOME/repo-same" "$VHOME/repo-same/certs"
+run_attacker make-target "$BASE/attacker/repo-same-target/cert.pem" >/dev/null
+run_attacker make-target "$BASE/attacker/repo-same-target/cert.key" >/dev/null
+sudo -u "$VUSER" ln -sfn "$BASE/attacker/repo-same-target/cert.pem" "$VHOME/repo-same/certs/cert.pem"
+sudo -u "$VUSER" ln -sfn "$BASE/attacker/repo-same-target/cert.key" "$VHOME/repo-same/certs/cert.key"
+run_victim "$VICTIM_TMP" --export-path "$VHOME/repo-same/certs/cert.pem" --no-password --format PEM > "$WRAP/armA3.log" 2>&1
+RC=$?
+log "ARM_A3|victim_rc=$RC|last=$(tail -1 "$WRAP/armA3.log" | tr -d '\r')"
+stat -c 'E222|ARM_A3|target=%n|mode=%a|owner=%U|size=%s' "$BASE/attacker/repo-same-target/cert.key" "$BASE/attacker/repo-same-target/cert.pem" 2>/dev/null || true
+stat -c 'E222|ARM_A3|dest=%n|type=%F|mode=%a|owner=%U|size=%s' "$VHOME/repo-same/certs/cert.pem" "$VHOME/repo-same/certs/cert.key" 2>/dev/null || true
 
 # ---- Arm B: same-filesystem pre-plant, no race (negative for EXDEV) ----
 log "ARM|B_same_fs_preplant_control|tmpdev=$VICTIM_TMP"
