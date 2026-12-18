@@ -1,0 +1,6 @@
+dn: ou=ref,ou=people,dc=example,dc=com
+objectClass: top
+objectClass: referral
+objectClass: extensibleObject
+ou: ref
+ref: ldaps://ref-target.test:__B_PORT__/ou=ref,ou=people,dc=example,dc=com

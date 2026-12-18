@@ -1,0 +1,35 @@
+dn: ou=people,dc=example,dc=com
+objectClass: top
+objectClass: organizationalUnit
+ou: people
+aci: (targetattr="*")(targetscope="subtree")(version 3.0; acl "V4E302 delegated writer add subtree"; allow (add,read,search,compare) userdn="ldap:///uid=v4e302-writer,ou=people,dc=example,dc=com";)
+aci: (target="ldap:///ou=ref,ou=people,dc=example,dc=com")(targetattr="ref||objectClass")(version 3.0; acl "V4E302 referral ref attribute read"; allow (read,search,compare) userdn="ldap:///cn=v4e302-synthetic-svc,dc=example,dc=com";)
+
+dn: uid=v4e302-writer,ou=people,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+uid: v4e302-writer
+cn: v4e302-writer
+sn: v4e302-writer
+userPassword: V4E302-Writer-Pass-7c52!bd
+
+dn: cn=v4e302-synthetic-svc,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+cn: v4e302-synthetic-svc
+sn: v4e302-synthetic-svc
+userPassword: V4E302-synthetic-password-5b7d2e9a
+
+dn: cn=protected-service-data,dc=example,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+cn: protected-service-data
+sn: protected-service-data
+description: initial-state
+aci: (targetattr="description")(version 3.0; acl "V4E302 service account protected write"; allow (write) userdn="ldap:///cn=v4e302-synthetic-svc,dc=example,dc=com";)
