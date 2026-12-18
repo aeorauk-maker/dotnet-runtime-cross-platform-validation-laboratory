@@ -182,7 +182,7 @@ async Task RunSslStreamArm(string label)
     }
 }
 
-async Task RunQuicArm(string label)
+async Task RunQuicArm(string label, bool disableDownloads)
 {
     if (!QuicListener.IsSupported)
     {
@@ -210,6 +210,14 @@ async Task RunQuicArm(string label)
                         ApplicationProtocols = new List<SslApplicationProtocol> { proto },
                         ClientCertificateRequired = true,
                         CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                        CertificateChainPolicy = disableDownloads
+                            ? new X509ChainPolicy
+                            {
+                                RevocationMode = X509RevocationMode.NoCheck,
+                                RevocationFlag = X509RevocationFlag.ExcludeRoot,
+                                DisableCertificateDownloads = true,
+                            }
+                            : null,
                         RemoteCertificateValidationCallback = (sender, cert, chain, errors) => { RecordChain(label, chain, errors); return true; },
                     },
                 };
@@ -264,8 +272,12 @@ async Task RunChainArm(string label, bool disable)
 }
 
 if (mode is "chain" or "both") { await RunChainArm("chain-default", false); await RunChainArm("chain-disabled", true); }
-if (mode is "ssl" or "both") await RunSslStreamArm("ssl-" + mode);
-if (mode is "quic" or "both") await RunQuicArm("quic-" + mode);
+if (mode is "ssl" or "both") await RunSslStreamArm("ssl-inproc-" + mode);
+if (mode is "quic" or "both")
+{
+    await RunQuicArm("quic-default-" + mode, false);
+    await RunQuicArm("quic-fixed-" + mode, true);
+}
 
 Console.WriteLine("SUMMARY " + string.Join(" | ", hits));
 sinkCts.Cancel();

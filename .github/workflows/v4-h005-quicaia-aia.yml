@@ -52,6 +52,22 @@ jobs:
           dotnet --list-runtimes
           ls "$(dirname "$(command -v dotnet)")/shared/Microsoft.NETCore.App/11.0.1" | grep -i quic || true
           find / -name 'libmsquic.so*' 2>/dev/null | head || true
+      - name: Served bits hashes and AIA switch presence
+        shell: bash
+        run: |
+          set -eu
+          uname -a
+          D="$(dirname "$(command -v dotnet)")/shared"
+          for v in 11.0.1 10.0.16; do
+            echo "== Microsoft.NETCore.App $v =="
+            for f in System.Net.Quic.dll System.Net.Security.dll; do
+              if [ -f "$D/Microsoft.NETCore.App/$v/$f" ]; then
+                sha256sum "$D/Microsoft.NETCore.App/$v/$f"
+                printf '%s EnableServerAiaDownloads strings: ' "$f"
+                (strings "$D/Microsoft.NETCore.App/$v/$f" | grep -c EnableServerAia || true)
+              fi
+            done
+          done
       - name: Build inert lab
         shell: bash
         run: |
