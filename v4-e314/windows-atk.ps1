@@ -94,6 +94,24 @@ function MakeSymlinks($shareDir, $targetDir, $base) {
   Log "SYMLINKS|base=$base|link_key=$lk|link_pem=$lp|target_key=$tk|target_pem=$tp|output=$(($out -replace "`r`n", '|') -replace "`n", '|')"
 }
 
+function MakeTargets($targetDir, $base) {
+  New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+  $tp = Join-Path $targetDir ("target-" + $base + ".pem")
+  $tk = Join-Path $targetDir ("target-" + $base + ".key")
+  Set-Content -LiteralPath $tp -Value ("E314-MARKER-REPO-PEM-" + $base) -Encoding ASCII
+  Set-Content -LiteralPath $tk -Value ("E314-MARKER-REPO-KEY-" + $base) -Encoding ASCII
+  Log "TARGETS|target_pem=$tp|target_key=$tk"
+}
+
+function WriteProbe($path) {
+  try {
+    Set-Content -LiteralPath $path -Value 'E314-ATK-WRITE-PROBE' -Encoding ASCII -ErrorAction Stop
+    Log "WRITE_OK|path=$path"
+  } catch {
+    Log "WRITE_DENIED|path=$path|error=$($_.Exception.GetType().Name)"
+  }
+}
+
 switch ($Action) {
   'read-probe' {
     if (-not $Arg1) { Log 'missing Arg1'; exit 2 }
@@ -110,6 +128,14 @@ switch ($Action) {
   'make-symlinks' {
     if (-not ($Arg1 -and $Arg2 -and $Arg3)) { Log 'missing args'; exit 2 }
     MakeSymlinks $Arg1 $Arg2 $Arg3
+  }
+  'make-targets' {
+    if (-not ($Arg1 -and $Arg2)) { Log 'missing args'; exit 2 }
+    MakeTargets $Arg1 $Arg2
+  }
+  'write-probe' {
+    if (-not $Arg1) { Log 'missing Arg1'; exit 2 }
+    WriteProbe $Arg1
   }
   'hash' {
     if (-not $Arg1) { Log 'missing Arg1'; exit 2 }

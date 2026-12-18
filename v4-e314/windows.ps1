@@ -209,6 +209,33 @@ try {
   $capCertHash = Get-AtkHash $capCertLog
   Log "SYMLINK|captured_cert_sha256=$capCertHash|baseline_cert_sha256=$BaselineCertSha|cert_match=$($capCertHash -eq $BaselineCertSha)"
 
+  # W5: pre-existing symlinks in a victim-owned directory (repository/archive content).
+  Log "ARM|W5_repo_symlinks_victim_owned"
+  $RepoCerts = Join-Path $Base 'repo\certs'
+  New-Item -ItemType Directory -Force -Path $RepoCerts | Out-Null
+  & icacls $RepoCerts /inheritance:r /grant:r 'NT AUTHORITY\SYSTEM:(OI)(CI)F' 'BUILTIN\Administrators:(OI)(CI)F' "$($env:USERNAME):(OI)(CI)F" 'BUILTIN\Users:(OI)(CI)RX' | Out-Null
+  $atkLog = Invoke-Atk 'make-targets' (Join-Path $Atk 'repo') 'cert' '' 'w5-targets.log'
+  $repoPem = Join-Path $RepoCerts 'cert.pem'
+  $repoKey = Join-Path $RepoCerts 'cert.key'
+  $targetPem = Join-Path $Atk 'repo\target-cert.pem'
+  $targetKey = Join-Path $Atk 'repo\target-cert.key'
+  Remove-Item -LiteralPath $repoPem, $repoKey -Force -ErrorAction SilentlyContinue
+  $batch = Join-Path $Base 'mk-repo-symlinks.cmd'
+  $lines = "@echo off`r`nmklink `"$repoKey`" `"$targetKey`"`r`nmklink `"$repoPem`" `"$targetPem`"`r`n"
+  [IO.File]::WriteAllText($batch, $lines, [Text.Encoding]::ASCII)
+  $out = (& cmd.exe /c $batch 2>&1 | Out-String).Trim()
+  Log "REPO|links_created_by=content_harness|output=$(($out -replace "`r`n", '|') -replace "`n", '|')"
+  $writeLog = Invoke-Atk 'write-probe' (Join-Path $RepoCerts 'e314-atk-write-test') '' '' 'w5-write.log'
+  if ($writeLog -match 'WRITE_DENIED') { Log 'REPO|attacker_can_write_victim_repo=no' } else { Log 'REPO|attacker_can_write_victim_repo=yes' }
+  $r = Invoke-DevCerts @('--export-path', $repoPem, '--no-password', '--format', 'PEM')
+  Log "REPO|victim_rc=$($r.ExitCode)|out=$(($r.Output -replace "`r?`n", '|'))"
+  $atkKeyLog = Invoke-Atk 'read-probe' $targetKey '' '' 'w5-key.log'
+  $capHash = Get-AtkHash $atkKeyLog
+  Log "REPO|captured_key_sha256=$capHash|baseline_key_sha256=$BaselineKeySha|key_match=$($capHash -eq $BaselineKeySha)"
+  $capCertLog = Invoke-Atk 'read-probe' $targetPem '' '' 'w5-cert.log'
+  $capCertHash = Get-AtkHash $capCertLog
+  Log "REPO|captured_cert_sha256=$capCertHash|baseline_cert_sha256=$BaselineCertSha|cert_match=$($capCertHash -eq $BaselineCertSha)"
+
   # Optional openssl pair verification.
   $openssl = (Get-Command openssl.exe -ErrorAction SilentlyContinue).Source
   if (-not $openssl) {
@@ -220,7 +247,8 @@ try {
     $opensslPairs = @(
       @{ Cert = (Join-Path $Atk 'hard\target-cert.pem'); Key = (Join-Path $Atk 'hard\target-cert.key'); Label = 'hardlink' },
       @{ Cert = (Join-Path $Atk 'juncout\cert.pem'); Key = (Join-Path $Atk 'juncout\cert.key'); Label = 'junction' },
-      @{ Cert = (Join-Path $Atk 'sym\target-cert.pem'); Key = (Join-Path $Atk 'sym\target-cert.key'); Label = 'symlink' }
+      @{ Cert = (Join-Path $Atk 'sym\target-cert.pem'); Key = (Join-Path $Atk 'sym\target-cert.key'); Label = 'symlink' },
+      @{ Cert = (Join-Path $Atk 'repo\target-cert.pem'); Key = (Join-Path $Atk 'repo\target-cert.key'); Label = 'repo_symlink' }
     )
     foreach ($pair in $opensslPairs) {
       $cert = $pair.Cert; $key = $pair.Key; $label = $pair.Label
