@@ -157,6 +157,7 @@ async Task RunSslStreamArm(string label)
         await clientTcp.ConnectAsync(IPAddress.Loopback, port);
         using var clientNet = clientTcp.GetStream();
         using var sslClient = new SslStream(clientNet, false, (_, _, _, _) => true);
+        var clientCertificateContext = SslStreamCertificateContext.Create(leaf, null, offline: true);
         TcpClient serverTcp = await acceptTask;
         using var serverNet = serverTcp.GetStream();
         using var sslServer = new SslStream(serverNet, false, (sender, cert, chain, errors) => { RecordChain(label, chain, errors); return true; });
@@ -164,7 +165,7 @@ async Task RunSslStreamArm(string label)
         var clientAuth = sslClient.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
         {
             TargetHost = "localhost",
-            ClientCertificates = new X509Certificate2Collection { leaf },
+            ClientCertificateContext = clientCertificateContext,
             CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
         });
         var serverAuth = sslServer.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
@@ -227,6 +228,7 @@ async Task RunQuicArm(string label, bool disableDownloads)
         await using QuicListener listener = await QuicListener.ListenAsync(listenerOptions);
         var acceptTask = listener.AcceptConnectionAsync();
 
+        var clientCertificateContext = SslStreamCertificateContext.Create(leaf, null, offline: true);
         var clientOptions = new QuicClientConnectionOptions
         {
             RemoteEndPoint = listener.LocalEndPoint,
@@ -236,7 +238,7 @@ async Task RunQuicArm(string label, bool disableDownloads)
             {
                 ApplicationProtocols = new List<SslApplicationProtocol> { proto },
                 TargetHost = "localhost",
-                ClientCertificates = new X509Certificate2Collection { leaf },
+                ClientCertificateContext = clientCertificateContext,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                 RemoteCertificateValidationCallback = (_, _, _, _) => true,
             },
