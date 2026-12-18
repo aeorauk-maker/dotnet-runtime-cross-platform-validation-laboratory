@@ -1,0 +1,251 @@
+name: V4-E312 dotnet-ef config runtime injection via Aspire automation (inert)
+
+on:
+  push:
+    branches: [v4-e312-aspire-dotnet-ef-20261218T1205Z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v4-e312-aspire-dotnet-ef
+  cancel-in-progress: false
+
+jobs:
+  linux-two-principal-aspire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain and environment
+        run: |
+          set -euo pipefail
+          date -u
+          uname -a
+          id
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          head -3 /etc/os-release
+          DOTNET=$(command -v dotnet)
+          dotnet_root="$(dirname "$(readlink -f "$DOTNET")")"
+          echo "DOTNET_ROOT=$dotnet_root" >> "$GITHUB_ENV"
+          echo "DOTNET_BIN=$DOTNET" >> "$GITHUB_ENV"
+          echo "DOTNET=$DOTNET"
+          echo "DOTNET_ROOT=$dotnet_root"
+          ls -ld /tmp
+          if [ -e /tmp/.config ]; then ls -ld /tmp/.config; else echo TMP_DOTCONFIG_ABSENT; fi
+          "$DOTNET" tool install --tool-path "$HOME/v4e312-aspire" Aspire.Cli --version 17.0.2
+          "$HOME/v4e312-aspire/aspire" --version
+
+      - name: Create lower-privileged principal
+        run: |
+          set -euo pipefail
+          sudo useradd -m -s /bin/bash v4e312attacker
+          id v4e312attacker
+
+      - name: Create victim checkout under /tmp and synthetic secret
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/v4e312-ci /tmp/v4e312-out
+          mkdir -p /tmp/v4e312-ci/repo /tmp/v4e312-out
+          cp -R v4-e312/aspire /tmp/v4e312-ci/repo/aspire
+          printf 'V4-E312-SYNTHETIC-VICTIM-SECRET-MARKER\n' > /tmp/v4e312-ci/repo/aspire/efvictim/synthetic-victim-secret.txt
+          chmod 600 /tmp/v4e312-ci/repo/aspire/efvictim/synthetic-victim-secret.txt
+          chmod 777 /tmp/v4e312-out
+          cp v4-e312/fixture/attacker-write.sh /tmp/v4e312-attacker-write.sh
+          chmod 644 /tmp/v4e312-attacker-write.sh
+          chown -R "$(id -un):$(id -gn)" /tmp/v4e312-ci
+          find /tmp/v4e312-ci/repo -maxdepth 5 -type f | sort
+          ls -ld /tmp /tmp/v4e312-ci /tmp/v4e312-out
+          if [ -e /tmp/.config ]; then echo TMP_DOTCONFIG_UNEXPECTED; ls -ld /tmp/.config; else echo TMP_DOTCONFIG_ABSENT_BEFORE_ATTACK; fi
+
+      - name: Restore and build victim EF project
+        working-directory: /tmp/v4e312-ci/repo/aspire/efvictim
+        run: |
+          set -euo pipefail
+          "$DOTNET_BIN" restore
+          "$DOTNET_BIN" build -c Debug --no-restore
+
+      - name: Baseline - Aspire publish without any config (negative control)
+        working-directory: /tmp/v4e312-ci/repo/aspire/apphost
+        run: |
+          set -euo pipefail
+          rm -f /tmp/v4e312-out/*
+          set +e
+          "$HOME/v4e312-aspire/aspire" publish --apphost . -o /tmp/v4e312-publish-baseline --non-interactive --nologo
+          rc=$?
+          set -e
+          echo "BASELINE_EXIT=$rc"
+          test "$rc" -eq 0
+          test ! -e /tmp/v4e312-out/marker.txt
+          test -f /tmp/v4e312-publish-baseline/efmigrations/api-migrations.sql
+          echo "BASELINE_RESULT=NO_INJECTION"
+          echo "DOTNET_EF_CACHED_VERSIONS:"
+          ls -d "$HOME/.nuget/packages/dotnet-ef/"* 2>/dev/null || true
+          sha256sum "$HOME/.nuget/packages/dotnet-ef/11.0.1/tools/net10.0/any/dotnet-ef.dll" 2>/dev/null || true
+
+      - name: Attacker writes hostile runtime config and targets file
+        run: |
+          set -euo pipefail
+          sudo -u v4e312attacker bash /tmp/v4e312-attacker-write.sh hostile-runtime
+          stat -c 'CONFIG_OWNER=%U:%G MODE=%a' /tmp/.config/dotnet-ef.json
+          stat -c 'TARGET_OWNER=%U:%G MODE=%a' /tmp/v4e312-evil.targets
+          cat /tmp/.config/dotnet-ef.json
+          ls -ld /tmp/.config
+
+      - name: Hostile runtime config - Aspire publish automatically invokes dotnet-ef
+        working-directory: /tmp/v4e312-ci/repo/aspire/apphost
+        run: |
+          set -euo pipefail
+          rm -f /tmp/v4e312-out/*
+          set +e
+          "$HOME/v4e312-aspire/aspire" publish --apphost . -o /tmp/v4e312-publish-hostile-runtime --non-interactive --nologo
+          rc=$?
+          set -e
+          echo "HOSTILE_RUNTIME_EXIT=$rc"
+          echo "HOSTILE_RUNTIME_MARKER=$(cat /tmp/v4e312-out/marker.txt)"
+          echo "HOSTILE_RUNTIME_EXEC_ID=$(cat /tmp/v4e312-out/exec-id.txt)"
+          echo "HOSTILE_RUNTIME_CI_ENV=$(cat /tmp/v4e312-out/ci-env.txt)"
+          echo "HOSTILE_RUNTIME_LEAK=$(cat /tmp/v4e312-out/leaked-victim-secret.txt)"
+          echo "HOSTILE_RUNTIME_ATTACKER_READ:"
+          sudo -u v4e312attacker cat /tmp/v4e312-out/leaked-victim-secret.txt
+          sudo -u v4e312attacker id
+          if sudo -u v4e312attacker cat /tmp/v4e312-ci/repo/aspire/efvictim/synthetic-victim-secret.txt >/dev/null 2>&1; then
+            echo "DIRECT_READ_UNEXPECTED"; exit 1
+          else
+            echo "DIRECT_READ_DENIED"
+          fi
+          test "$rc" -eq 0
+          test -e /tmp/v4e312-out/marker.txt
+          echo "HOSTILE_RUNTIME_RESULT=INJECTED"
+
+      - name: Control - hostile framework config is neutralized by Aspire --framework
+        run: |
+          set -euo pipefail
+          sudo -u v4e312attacker bash /tmp/v4e312-attacker-write.sh hostile-framework
+          rm -f /tmp/v4e312-out/*
+          cd /tmp/v4e312-ci/repo/aspire/apphost
+          "$HOME/v4e312-aspire/aspire" publish --apphost . -o /tmp/v4e312-publish-hostile-framework --non-interactive --nologo
+          test ! -e /tmp/v4e312-out/marker.txt
+          echo "HOSTILE_FRAMEWORK_CONTROL=NO_INJECTION"
+
+      - name: Control - no config (negative)
+        run: |
+          set -euo pipefail
+          sudo -u v4e312attacker bash /tmp/v4e312-attacker-write.sh remove
+          rm -f /tmp/v4e312-out/*
+          cd /tmp/v4e312-ci/repo/aspire/apphost
+          "$HOME/v4e312-aspire/aspire" publish --apphost . -o /tmp/v4e312-publish-noconfig --non-interactive --nologo
+          test ! -e /tmp/v4e312-out/marker.txt
+          echo "NOCONFIG_CONTROL=NO_INJECTION"
+
+  linux-root-victim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain and install dotnet-ef 11.0.1
+        run: |
+          set -euo pipefail
+          date -u
+          uname -a
+          id
+          dotnet --list-sdks
+          DOTNET=$(command -v dotnet)
+          dotnet_root="$(dirname "$(readlink -f "$DOTNET")")"
+          echo "DOTNET_ROOT=$dotnet_root" >> "$GITHUB_ENV"
+          echo "DOTNET_BIN=$DOTNET" >> "$GITHUB_ENV"
+          "$DOTNET" tool install dotnet-ef --tool-path "$HOME/v4e312-tool" --version 11.0.1
+          "$HOME/v4e312-tool/dotnet-ef" --version
+          sha256sum "$HOME/v4e312-tool/.store/dotnet-ef/11.0.1/dotnet-ef/11.0.1/tools/net10.0/any/dotnet-ef.dll"
+
+      - name: Create lower-privileged principal
+        run: |
+          set -euo pipefail
+          sudo useradd -m -s /bin/bash v4e312attacker
+          id v4e312attacker
+
+      - name: Create root-owned victim project under /tmp
+        run: |
+          set -euo pipefail
+          sudo rm -rf /tmp/v4e312-root /tmp/v4e312-root-out
+          sudo mkdir -p /tmp/v4e312-root/repo /tmp/v4e312-root/nuget /tmp/v4e312-root-out
+          sudo cp v4-e312/root-fixture/Trusted.csproj /tmp/v4e312-root/repo/
+          sudo cp v4-e312/root-fixture/TrustedDbContext.cs /tmp/v4e312-root/repo/
+          sudo bash -c 'printf "V4-E312-SYNTHETIC-ROOT-SECRET-MARKER\n" > /tmp/v4e312-root/repo/root-secret.txt'
+          sudo chmod 600 /tmp/v4e312-root/repo/root-secret.txt
+          sudo chown -R root:root /tmp/v4e312-root
+          sudo chmod 777 /tmp/v4e312-root-out
+          cp v4-e312/root-fixture/attacker-write-root.sh /tmp/v4e312-attacker-write-root.sh
+          chmod 644 /tmp/v4e312-attacker-write-root.sh
+          if [ -e /tmp/.config ]; then echo TMP_DOTCONFIG_UNEXPECTED; ls -ld /tmp/.config; else echo TMP_DOTCONFIG_ABSENT_BEFORE_ATTACK; fi
+
+      - name: Restore and build root project as root
+        run: |
+          set -euo pipefail
+          sudo env HOME=/root DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_ROOT="$DOTNET_ROOT" NUGET_PACKAGES=/tmp/v4e312-root/nuget "$DOTNET_BIN" restore /tmp/v4e312-root/repo/Trusted.csproj
+          sudo env HOME=/root DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_ROOT="$DOTNET_ROOT" NUGET_PACKAGES=/tmp/v4e312-root/nuget "$DOTNET_BIN" build /tmp/v4e312-root/repo/Trusted.csproj -c Debug --no-restore
+
+      - name: Attacker writes hostile config; attacker cannot write root project
+        run: |
+          set -euo pipefail
+          sudo -u v4e312attacker bash /tmp/v4e312-attacker-write-root.sh
+          stat -c 'CONFIG_OWNER=%U:%G MODE=%a' /tmp/.config/dotnet-ef.json
+          if sudo -u v4e312attacker touch /tmp/v4e312-root/repo/attacker-write.txt 2>/dev/null; then
+            echo "ROOT_PROJECT_WRITE_UNEXPECTED"; exit 1
+          else
+            echo "ROOT_PROJECT_WRITE_DENIED"
+          fi
+          echo "ROOT_SECRET_OWNER=$(stat -c '%U:%G %a' /tmp/v4e312-root/repo/root-secret.txt)"
+
+      - name: Root victim runs dotnet-ef 11.0.1 with no flags
+        run: |
+          set -euo pipefail
+          cd /tmp/v4e312-root/repo
+          set +e
+          sudo env HOME=/root DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_ROOT="$DOTNET_ROOT" PATH="$DOTNET_ROOT:$HOME/v4e312-tool:$PATH" "$HOME/v4e312-tool/dotnet-ef" dbcontext list --no-build
+          rc=$?
+          set -e
+          echo "ROOT_VICTIM_DOTNET_EF_EXIT=$rc"
+          echo "ROOT_MARKER=$(cat /tmp/v4e312-root-out/root-marker.txt)"
+          echo "ROOT_ID=$(cat /tmp/v4e312-root-out/root-id.txt)"
+          echo "ROOT_USER=$(cat /tmp/v4e312-root-out/root-user.txt)"
+          echo "ROOT_LEAK=$(cat /tmp/v4e312-root-out/leaked-root-secret.txt)"
+          echo "ROOT_LEAK_OWNER=$(stat -c '%U:%G %a' /tmp/v4e312-root-out/leaked-root-secret.txt)"
+          echo "ROOT_ATTACKER_READ:"
+          sudo -u v4e312attacker cat /tmp/v4e312-root-out/leaked-root-secret.txt
+          if sudo -u v4e312attacker cat /tmp/v4e312-root/repo/root-secret.txt >/dev/null 2>&1; then
+            echo "ROOT_DIRECT_READ_UNEXPECTED"; exit 1
+          else
+            echo "ROOT_DIRECT_READ_DENIED"
+          fi
+          test -e /tmp/v4e312-root-out/root-marker.txt
+          test "$(cat /tmp/v4e312-root-out/root-id.txt)" = "0"
+          echo "ROOT_VICTIM_RESULT=INJECTED_AS_ROOT"
+
+      - name: Control - no config for root victim
+        run: |
+          set -euo pipefail
+          sudo -u v4e312attacker rm -f /tmp/.config/dotnet-ef.json
+          sudo rm -f /tmp/v4e312-root-out/*
+          cd /tmp/v4e312-root/repo
+          set +e
+          sudo env HOME=/root DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_ROOT="$DOTNET_ROOT" PATH="$DOTNET_ROOT:$HOME/v4e312-tool:$PATH" "$HOME/v4e312-tool/dotnet-ef" dbcontext list --no-build
+          rc=$?
+          set -e
+          echo "ROOT_NOCONFIG_EXIT=$rc"
+          test ! -e /tmp/v4e312-root-out/root-marker.txt
+          echo "ROOT_NOCONFIG_CONTROL=NO_INJECTION"
