@@ -58,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "GET":
             scheme = "https"
             host = self.headers.get("Host") or "evilkeys.localhost"
-            kid = f"{scheme}://{host}{self.path}"
+            kid = f"{scheme}://{host}{self.path.split('?')[0]}".rstrip("/")
             bundle = {
                 "key": {
                     "kid": kid,
