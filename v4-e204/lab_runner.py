@@ -133,7 +133,7 @@ def main():
 
     print("== SERVED HASHES ==")
     dotnet_root = Path(args.dotnet_root)
-    major = args.tfm.split("-")[0].split(".")[0]
+    major = args.tfm.removeprefix("net").split(".")[0]
     validation_glob = f"shared/Microsoft.AspNetCore.App/{major}.0.*/Microsoft.Extensions.Validation.dll"
     for path in sorted(dotnet_root.glob(validation_glob)):
         print(f"{sha256(path)}  {path}")
