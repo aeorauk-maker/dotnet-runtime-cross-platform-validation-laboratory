@@ -1,4 +1,10 @@
-name: Inert LDAP client referral lab (environment probe)
+name: Inert LDAP client referral lab (E202)
+run-name: E202 inert LDAP client referral credential lab on served System.DirectoryServices.Protocols
+
+# Inert synthetic lab. Loopback only. No network target, no real credential, no
+# customer data. The lab harness is a stock System.DirectoryServices.Protocols
+# client plus two synthetic listeners and a stock OpenDJ 5.2.1 directory server.
+
 on:
   workflow_dispatch:
   push:
@@ -6,30 +12,343 @@ on:
       - v4-e202-ldap-ultra-20261218
     paths:
       - ".github/workflows/e202-ldap-referral-ultra.yml"
+      - "e202-ldap/**"
+
 permissions:
   contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  V4H025_DEBUG: "0"
+  OPENDJ_VERSION: "5.2.1"
+  OPENDJ_SHA256: "dd0dec596b2c842661299de196060ec6c601c3ff15d8b49c781b87bf637dbe25"
+  B_PORT: "26360"
+  PRIMARY_PORT: "16360"
+  PRIMARY_LDAP_PORT: "13890"
+  ROOT_PW: "V4E202-RootPass1!"
+
 jobs:
-  probe:
+  windows:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
-      - name: Probe Windows runner capabilities
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 and .NET 11 SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Set up Java 17 for the stock OpenDJ lab directory
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Record served toolchain and native LDAP
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/v4e202-results"
+          echo "RUNNER_OS=$RUNNER_OS RUNNER_NAME=$RUNNER_NAME"
+          echo "ImageOS=${ImageOS:-none} ImageVersion=${ImageVersion:-none}"
+          dotnet --info
+          java -version 2>&1 || true
+          powershell -NoProfile -Command '$w=Join-Path $env:SystemRoot "System32\wldap32.dll"; Write-Output ("WLDAP32_FILE_VERSION=" + [System.Diagnostics.FileVersionInfo]::GetVersionInfo($w).FileVersion); Write-Output ("WLDAP32_SHA256=" + (Get-FileHash -Algorithm SHA256 $w).Hash); Write-Output ("OS=" + [Environment]::OSVersion.VersionString)' | tee "$RUNNER_TEMP/v4e202-results/environment-windows.txt"
+          echo "OPENDJ_EXPECTED_VERSION=$OPENDJ_VERSION OPENDJ_EXPECTED_SHA256=$OPENDJ_SHA256"
+
+      - name: Build inert harness
+        shell: bash
+        run: |
+          set -eu
+          dotnet publish e202-ldap/v4-e202-ldap/v4-e202-ldap.csproj -f net10.0 -c Release -o out/net10 --nologo
+          dotnet publish e202-ldap/v4-e202-ldap/v4-e202-ldap.csproj -f net11.0 -c Release -o out/net11 --nologo
+          for tfm in net10 net11; do
+            dll="out/$tfm/System.DirectoryServices.Protocols.dll"
+            echo "LOADED_ASSEMBLY tfm=$tfm path=$dll fileVersion=$(powershell -NoProfile -Command "[System.Diagnostics.FileVersionInfo]::GetVersionInfo('$(cygpath -w "$dll")').FileVersion") sha256=$(sha256sum "$dll" | cut -d' ' -f1)"
+          done
+          grep -o '"System.DirectoryServices.Protocols/[0-9.]*"' e202-ldap/v4-e202-ldap/obj/project.assets.json | sort -u || true
+
+      - name: Generate certs, install ephemeral trust, add loopback hostname
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e202-cert"
+          RESULTDIR="$RUNNER_TEMP/v4e202-results"
+          rm -rf "$CERTDIR"
+          mkdir -p "$CERTDIR" "$RESULTDIR"
+          dotnet out/net10/v4-e202-ldap.dll gencerts "$CERTDIR" | tee "$RESULTDIR/gencerts.log"
+          certutil -addstore -f Root "$(cygpath -w "$CERTDIR/root.cer")"
+          powershell -NoProfile -Command 'Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4E202*"} | ForEach-Object { Write-Output ("TRUSTED_ROOT " + $_.Thumbprint + " " + $_.Subject) }' | tee "$RESULTDIR/trusted-root.log"
+          powershell -NoProfile -Command "Add-Content -Path (Join-Path \$env:SystemRoot 'System32\drivers\etc\hosts') -Value '127.0.0.1 ref-target.test'"
+          powershell -NoProfile -Command "Resolve-DnsName ref-target.test | Out-String" | tee "$RESULTDIR/hosts-resolve.log" || true
+
+      - name: Run mini-listener referral arms (inert)
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e202-cert"
+          RESULTDIR="$RUNNER_TEMP/v4e202-results"
+          run_arm() {
+            tfm="$1"; arm="$2"
+            echo "=== RUN tfm=$tfm arm=$arm ==="
+            dotnet "out/$tfm/v4-e202-ldap.dll" run "$arm" "$RESULTDIR/${tfm}-${arm}.json" --certdir "$CERTDIR" || echo "ARM_RC=$? tfm=$tfm arm=$arm"
+          }
+          for tfm in net10 net11; do
+            for arm in plain-refldaps-default plain-refldaps-none host-plain-refldaps-default host-plain-refldaps-none; do
+              run_arm "$tfm" "$arm"
+            done
+          done
+          for arm in host-tls-refldaps-default host-plain-refldaps-wrongcert host-plain-refldaps-callbackanon host-plain-refldaps-callbackdeny plain-refldaps-callbackallow plain-refldaps-callbackanon host-plain-refldaps-replay neg-plain-refldaps-default negcurrent-plain-refldaps-default ntlm-plain-refldaps-default; do
+            run_arm net10 "$arm"
+          done
+
+      - name: Setup stock OpenDJ 5.2.1 local synthetic directory
         shell: pwsh
         run: |
-          Write-Output "RUNNER_OS=$env:RUNNER_OS RUNNER_IMAGE=$env:ImageOS $env:ImageVersion"
-          Write-Output "--- WSL ---"
-          try { & wsl.exe --status 2>&1 | Out-String | Write-Output } catch { Write-Output "WSL_STATUS_ERR $($_.Exception.Message)" }
-          try { & wsl.exe -l -v 2>&1 | Out-String | Write-Output } catch { Write-Output "WSL_LIST_ERR $($_.Exception.Message)" }
-          Write-Output "--- Docker ---"
-          try { & docker version 2>&1 | Out-String | Write-Output } catch { Write-Output "DOCKER_ERR $($_.Exception.Message)" }
-          Write-Output "--- Java ---"
-          try { & java -version 2>&1 | Out-String | Write-Output } catch { Write-Output "JAVA_ERR" }
-          Write-Output "--- Package managers ---"
-          foreach ($c in @('choco','winget','scoop')) { $cmd = Get-Command $c -ErrorAction SilentlyContinue; if ($cmd) { Write-Output "$c=$($cmd.Source)" } else { Write-Output "$c=absent" } }
-          Write-Output "--- Preinstalled LDAP ---"
-          foreach ($c in @('slapd','ldapadd','ldapsearch','dsconfig')) { $cmd = Get-Command $c -ErrorAction SilentlyContinue; if ($cmd) { Write-Output "$c=$($cmd.Source)" } else { Write-Output "$c=absent" } }
-          Write-Output "--- AD LDS feature ---"
-          try { Get-WindowsFeature ADLDS -ErrorAction Stop | Format-List | Out-String | Write-Output } catch { Write-Output "ADLDS_FEATURE_ERR $($_.Exception.Message)" }
-          Write-Output "--- Local users ---"
-          whoami
-          Get-LocalUser | Select-Object Name,Enabled | Format-Table | Out-String | Write-Output
+          $ErrorActionPreference = 'Stop'
+          $resultDir = Join-Path $env:RUNNER_TEMP 'v4e202-results'
+          $zip = Join-Path $env:RUNNER_TEMP 'opendj-5.2.1.zip'
+          curl.exe -sS -L -o $zip 'https://github.com/OpenIdentityPlatform/OpenDJ/releases/download/5.2.1/opendj-5.2.1.zip'
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:OPENDJ_SHA256) { throw "OpenDJ hash mismatch: $hash" }
+          Write-Output "OPENDJ_ZIP_SHA256=$hash"
+          $root = Join-Path $env:RUNNER_TEMP 'e202-opendj'
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          Expand-Archive -Path $zip -DestinationPath $root -Force
+          $dj = Join-Path $root 'opendj'
+          $certDir = Join-Path $env:RUNNER_TEMP 'v4e202-cert'
+          $pfx = Join-Path $certDir 'server.pfx'
+          $setupLog = Join-Path $resultDir 'opendj-setup-windows.log'
+          $setupOut = & (Join-Path $dj 'setup.bat') --cli --no-prompt --acceptLicense -b 'dc=example,dc=com' -a -D 'cn=Directory Manager' -w $env:ROOT_PW -p $env:PRIMARY_LDAP_PORT -Z $env:PRIMARY_PORT --adminConnectorPort 14440 --jmxPort 16890 -h localhost --usePkcs12keyStore $pfx -W 'v4h025-lab' 2>&1
+          $setupRc = $LASTEXITCODE
+          $setupOut | Tee-Object -FilePath $setupLog | Out-Host
+          if ($setupRc -ne 0) { throw "OpenDJ setup failed rc=$setupRc" }
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              if (Test-NetConnection -ComputerName localhost -Port ([int]$env:PRIMARY_PORT) -InformationLevel Quiet -WarningAction SilentlyContinue) { $ok = $true; break }
+            } catch {}
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ok) { throw 'OpenDJ LDAPS port did not open' }
+          Write-Output 'OPENDJ_READY'
+
+      - name: Seed OpenDJ, run baseline, plant referral as writer, run reach and protected write
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $resultDir = Join-Path $env:RUNNER_TEMP 'v4e202-results'
+          $certDir = Join-Path $env:RUNNER_TEMP 'v4e202-cert'
+          $dj = Join-Path $env:RUNNER_TEMP 'e202-opendj/opendj'
+          $seed = (Resolve-Path 'e202-ldap/seed.ldif').Path
+          $referralTemplate = (Resolve-Path 'e202-ldap/referral.ldif').Path
+          $referral = Join-Path $env:RUNNER_TEMP 'referral.ldif'
+          ((Get-Content $referralTemplate) -replace '__B_PORT__', $env:B_PORT) | Set-Content $referral
+          $ldapModify = Join-Path $dj 'bat/ldapmodify.bat'
+          $seedOut = & $ldapModify -h localhost -p $env:PRIMARY_LDAP_PORT -D 'cn=Directory Manager' -w $env:ROOT_PW --filename $seed 2>&1
+          $seedRc = $LASTEXITCODE
+          $seedOut | Tee-Object -FilePath (Join-Path $resultDir 'opendj-seed-windows.log') | Out-Host
+          if ($seedRc -ne 0) { throw "OpenDJ seed failed rc=$seedRc" }
+          $reach10 = Join-Path $PWD 'out/net10/v4-e202-ldap.dll'
+          $reach11 = Join-Path $PWD 'out/net11/v4-e202-ldap.dll'
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-baseline-net10.json') --label baseline-net10 --arm attack --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_BASELINE=$LASTEXITCODE"
+          Start-Sleep -Seconds 2
+          $refOut = & $ldapModify -h localhost -p $env:PRIMARY_LDAP_PORT -D 'uid=writer,ou=people,dc=example,dc=com' -w 'V4E202-Writer-Pass-3f19!aa' --filename $referral 2>&1
+          $refRc = $LASTEXITCODE
+          $refOut | Tee-Object -FilePath (Join-Path $resultDir 'opendj-plant-referral-windows.log') | Out-Host
+          if ($refRc -ne 0) { throw "OpenDJ referral plant failed rc=$refRc" }
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-attack-net10.json') --label attack-net10 --arm attack --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_ATTACK10=$LASTEXITCODE"
+          Start-Sleep -Seconds 2
+          & dotnet $reach11 reach (Join-Path $resultDir 'reach-attack-net11.json') --label attack-net11 --arm attack --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_ATTACK11=$LASTEXITCODE"
+          Start-Sleep -Seconds 2
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-control-none-net10.json') --label control-none-net10 --arm none --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_NONE=$LASTEXITCODE"
+          & dotnet $reach10 protected (Join-Path $resultDir 'protected-write-net10.json') --primary-host localhost --primary-port $env:PRIMARY_PORT --writer-dn 'uid=writer,ou=people,dc=example,dc=com' --writer-password 'V4E202-Writer-Pass-3f19!aa' --service-dn 'CN=v4h025-synthetic-svc,DC=example,dc=com' --service-password 'V4H025-synthetic-password-29c1f7'
+          Write-Output "PROTECTED_RC=$LASTEXITCODE"
+          Copy-Item (Join-Path $dj 'logs/access') (Join-Path $resultDir 'opendj-access-windows.log')
+          Copy-Item (Join-Path $dj 'logs/server.out') (Join-Path $resultDir 'opendj-server-windows.log')
+          Get-Content (Join-Path $resultDir 'opendj-access-windows.log') -Tail 80 | Out-Host
+
+      - name: Upload result receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e202-ldap-results-windows
+          path: ${{ runner.temp }}/v4e202-results
+          if-no-files-found: warn
+
+      - name: Remove ephemeral harness trust and print final state
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          powershell -NoProfile -Command '$c=Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4E202*"}; foreach($x in $c){ certutil.exe -delstore Root $x.Thumbprint | Out-Null }; Write-Output ("HARNESS_ROOTS_AFTER_CLEANUP=" + ((Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4E202*"}).Count))' || true
+          echo "Windows inert lab complete. Loopback only; no external target, no real credential."
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 and .NET 11 SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Set up Java 17 for the stock OpenDJ lab directory
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Record served toolchain and native LDAP
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/v4e202-results"
+          echo "RUNNER_OS=$RUNNER_OS RUNNER_NAME=$RUNNER_NAME"
+          echo "ImageOS=${ImageOS:-none} ImageVersion=${ImageVersion:-none}"
+          uname -a
+          dotnet --info
+          java -version 2>&1 || true
+          cat /etc/os-release | head -6 || true
+          dpkg-query -W libldap-2.6-0 libldap-common 2>/dev/null || true
+          for f in /usr/lib/x86_64-linux-gnu/libldap.so.2 /usr/lib/x86_64-linux-gnu/libldap-2.6.so.0; do
+            if [ -e "$f" ]; then echo "LIBLDAP_FILE $f sha256=$(sha256sum "$f" | cut -d' ' -f1)"; fi
+          done
+          echo "OPENDJ_EXPECTED_VERSION=$OPENDJ_VERSION OPENDJ_EXPECTED_SHA256=$OPENDJ_SHA256"
+
+      - name: Build inert harness
+        shell: bash
+        run: |
+          set -eu
+          dotnet publish e202-ldap/v4-e202-ldap/v4-e202-ldap.csproj -f net10.0 -c Release -o out/net10 --nologo
+          dotnet publish e202-ldap/v4-e202-ldap/v4-e202-ldap.csproj -f net11.0 -c Release -o out/net11 --nologo
+          for tfm in net10 net11; do
+            dll="out/$tfm/System.DirectoryServices.Protocols.dll"
+            echo "LOADED_ASSEMBLY tfm=$tfm path=$dll size=$(stat -c %s "$dll" 2>/dev/null || echo n/a) sha256=$(sha256sum "$dll" | cut -d' ' -f1)"
+          done
+          grep -o '"System.DirectoryServices.Protocols/[0-9.]*"' e202-ldap/v4-e202-ldap/obj/project.assets.json | sort -u || true
+
+      - name: Generate certs, private CA directory, and loopback hostname
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e202-cert"
+          CADIR="$RUNNER_TEMP/v4e202-ca"
+          RESULTDIR="$RUNNER_TEMP/v4e202-results"
+          rm -rf "$CERTDIR" "$CADIR"
+          mkdir -p "$CERTDIR" "$CADIR" "$RESULTDIR"
+          dotnet out/net10/v4-e202-ldap.dll gencerts "$CERTDIR" | tee "$RESULTDIR/gencerts.log"
+          H=$(openssl x509 -in "$CERTDIR/root.pem" -hash -noout)
+          HOLD=$(openssl x509 -in "$CERTDIR/root.pem" -subject_hash_old -noout 2>/dev/null || true)
+          cp "$CERTDIR/root.pem" "$CADIR/$H.0"
+          if [ -n "${HOLD:-}" ]; then cp "$CERTDIR/root.pem" "$CADIR/$HOLD.0"; fi
+          ls -l "$CADIR" | tee "$RESULTDIR/ca-dir.log"
+          echo '127.0.0.1 ref-target.test' | sudo tee -a /etc/hosts
+          getent hosts ref-target.test | tee "$RESULTDIR/hosts-resolve.log" || true
+
+      - name: Run mini-listener referral arms (inert)
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e202-cert"
+          CADIR="$RUNNER_TEMP/v4e202-ca"
+          RESULTDIR="$RUNNER_TEMP/v4e202-results"
+          run_arm() {
+            tfm="$1"; arm="$2"
+            echo "=== RUN tfm=$tfm arm=$arm ==="
+            dotnet "out/$tfm/v4-e202-ldap.dll" run "$arm" "$RESULTDIR/${tfm}-${arm}.json" --certdir "$CERTDIR" --trusted-dir "$CADIR" || echo "ARM_RC=$? tfm=$tfm arm=$arm"
+          }
+          for tfm in net10 net11; do
+            for arm in plain-refldaps-default plain-refldaps-none host-plain-refldaps-default host-plain-refldaps-none; do
+              run_arm "$tfm" "$arm"
+            done
+          done
+          for arm in host-plain-refldaps-callbackallow host-plain-refldaps-callbackanon plain-refldaps-callbackallow; do
+            run_arm net10 "$arm"
+          done
+
+      - name: Setup stock OpenDJ 5.2.1 local synthetic directory
+        shell: bash
+        run: |
+          set -eu
+          RESULTDIR="$RUNNER_TEMP/v4e202-results"
+          ZIP="$RUNNER_TEMP/opendj-5.2.1.zip"
+          curl -sS -L -o "$ZIP" 'https://github.com/OpenIdentityPlatform/OpenDJ/releases/download/5.2.1/opendj-5.2.1.zip'
+          HASH=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          echo "OPENDJ_ZIP_SHA256=$HASH"
+          if [ "$HASH" != "$OPENDJ_SHA256" ]; then echo "OpenDJ hash mismatch"; exit 1; fi
+          rm -rf "$RUNNER_TEMP/e202-opendj"
+          mkdir -p "$RUNNER_TEMP/e202-opendj"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/e202-opendj"
+          DJ="$RUNNER_TEMP/e202-opendj/opendj"
+          chmod +x "$DJ/setup" "$DJ/bin"/* 2>/dev/null || true
+          CERTDIR="$RUNNER_TEMP/v4e202-cert"
+          cd "$DJ"
+          ./setup --cli --no-prompt --acceptLicense -b 'dc=example,dc=com' -a -D 'cn=Directory Manager' -w "$ROOT_PW" -p "$PRIMARY_LDAP_PORT" -Z "$PRIMARY_PORT" --adminConnectorPort 14440 --jmxPort 16890 -h localhost --usePkcs12keyStore "$CERTDIR/server.pfx" -W 'v4h025-lab' 2>&1 | tee "$RESULTDIR/opendj-setup-linux.log"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then echo "OpenDJ setup failed rc=$rc"; exit 1; fi
+          ok=0
+          for i in $(seq 1 60); do
+            if (echo > /dev/tcp/127.0.0.1/$PRIMARY_PORT) 2>/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          if [ "$ok" -ne 1 ]; then echo "OpenDJ LDAPS port did not open"; exit 1; fi
+          echo 'OPENDJ_READY'
+
+      - name: Seed OpenDJ, run baseline, plant referral as writer, run reach and protected write
+        shell: bash
+        run: |
+          set -eu
+          RESULTDIR="$RUNNER_TEMP/v4e202-results"
+          CERTDIR="$RUNNER_TEMP/v4e202-cert"
+          CADIR="$RUNNER_TEMP/v4e202-ca"
+          DJ="$RUNNER_TEMP/e202-opendj/opendj"
+          sed "s/__B_PORT__/$B_PORT/g" e202-ldap/referral.ldif > "$RUNNER_TEMP/referral.ldif"
+          "$DJ/bin/ldapmodify" -h localhost -p "$PRIMARY_LDAP_PORT" -D 'cn=Directory Manager' -w "$ROOT_PW" --filename e202-ldap/seed.ldif 2>&1 | tee "$RESULTDIR/opendj-seed-linux.log"
+          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-baseline-net10.json" --label baseline-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_BASELINE=$?"
+          sleep 2
+          "$DJ/bin/ldapmodify" -h localhost -p "$PRIMARY_LDAP_PORT" -D 'uid=writer,ou=people,dc=example,dc=com' -w 'V4E202-Writer-Pass-3f19!aa' --filename "$RUNNER_TEMP/referral.ldif" 2>&1 | tee "$RESULTDIR/opendj-plant-referral-linux.log"
+          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-attack-net10.json" --label attack-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK10=$?"
+          sleep 2
+          dotnet out/net11/v4-e202-ldap.dll reach "$RESULTDIR/reach-attack-net11.json" --label attack-net11 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK11=$?"
+          sleep 2
+          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-control-none-net10.json" --label control-none-net10 --arm none --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_NONE=$?"
+          dotnet out/net10/v4-e202-ldap.dll protected "$RESULTDIR/protected-write-net10.json" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --writer-dn 'uid=writer,ou=people,dc=example,dc=com' --writer-password 'V4E202-Writer-Pass-3f19!aa' --service-dn 'CN=v4h025-synthetic-svc,DC=example,dc=com' --service-password 'V4H025-synthetic-password-29c1f7' || echo "PROTECTED_RC=$?"
+          cp "$DJ/logs/access" "$RESULTDIR/opendj-access-linux.log"
+          cp "$DJ/logs/server.out" "$RESULTDIR/opendj-server-linux.log"
+          tail -80 "$RESULTDIR/opendj-access-linux.log"
+
+      - name: Upload result receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e202-ldap-results-linux
+          path: ${{ runner.temp }}/v4e202-results
+          if-no-files-found: warn
+
+      - name: Print final state
+        if: always()
+        shell: bash
+        run: |
+          echo "Linux harness used a private CA directory; no system trust modified."
+          echo "HARNESS_ROOTS_AFTER_CLEANUP=0"
+          echo "Linux inert lab complete. Loopback only; no external target, no real credential."
