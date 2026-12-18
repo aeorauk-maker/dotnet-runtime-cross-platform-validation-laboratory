@@ -1,0 +1,221 @@
+name: v4-h067 request trailer separation and grammar
+
+on:
+  push:
+    branches: [v4-h067-trailers]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tfm: net10.0
+            sdk: 10.0.405
+            root: /tmp/dotnet10
+          - tfm: net11.0
+            sdk: 11.0.101
+            root: /tmp/dotnet11
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install served SDK ${{ matrix.sdk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version ${{ matrix.sdk }} --install-dir ${{ matrix.root }} --no-path
+          ${{ matrix.root }}/dotnet --list-sdks
+          ${{ matrix.root }}/dotnet --list-runtimes
+      - name: Build and probe HTTP/1.1 request trailer separation
+        shell: bash
+        env:
+          DOTNET_ROOT: ${{ matrix.root }}
+        run: |
+          set -euo pipefail
+          export PATH="${{ matrix.root }}:$PATH"
+          rm -rf /tmp/probe && mkdir -p /tmp/probe && cd /tmp/probe
+          cat > Probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > Program.cs <<'CS'
+          using System.Security.Claims;
+          using System.Text.Json;
+          using Microsoft.AspNetCore.Authentication;
+          using Microsoft.AspNetCore.Authentication.Cookies;
+          using Microsoft.AspNetCore.Http.Features;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.WebHost.UseUrls("http://127.0.0.1:5211");
+          builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+              .AddCookie(o =>
+              {
+                  o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = 401; return Task.CompletedTask; };
+                  o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
+              });
+          builder.Services.AddAuthorization();
+          var app = builder.Build();
+          app.UseAuthentication();
+          app.UseAuthorization();
+
+          app.MapGet("/mint", async (HttpContext ctx) =>
+          {
+              var id = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "alice") }, CookieAuthenticationDefaults.AuthenticationScheme);
+              await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(id));
+              ctx.Response.ContentType = "text/plain";
+              return "minted:" + (ctx.User.Identity?.Name ?? "<null>");
+          });
+
+          app.MapMethods("/protected", new[] { "GET", "POST" }, (HttpContext ctx) =>
+          {
+              ctx.Response.ContentType = "text/plain";
+              return "PROTECTED name=" + (ctx.User.Identity?.Name ?? "<null>") + " auth=" + (ctx.User.Identity?.IsAuthenticated ?? false);
+          }).RequireAuthorization();
+
+          app.MapMethods("/manual", new[] { "GET", "POST" }, async (HttpContext ctx) =>
+          {
+              using var ms = new MemoryStream();
+              await ctx.Request.Body.CopyToAsync(ms);
+              var feature = ctx.Features.Get<IHttpRequestTrailersFeature>();
+              var trailers = new Dictionary<string, string>();
+              if (feature?.Available == true)
+              {
+                  foreach (var kv in feature.Trailers) trailers[kv.Key] = kv.Value.ToString();
+              }
+              var auth = await ctx.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+              var result = new Dictionary<string, object?>
+              {
+                  ["method"] = ctx.Request.Method,
+                  ["path"] = ctx.Request.Path.Value,
+                  ["authHeader"] = ctx.Request.Headers["Authorization"].ToString(),
+                  ["cookieHeader"] = ctx.Request.Headers["Cookie"].ToString(),
+                  ["hostHeader"] = ctx.Request.Headers["Host"].ToString(),
+                  ["xffHeader"] = ctx.Request.Headers["X-Forwarded-For"].ToString(),
+                  ["xApiKeyHeader"] = ctx.Request.Headers["X-Api-Key"].ToString(),
+                  ["trailerAvailable"] = feature?.Available,
+                  ["trailerCount"] = trailers.Count,
+                  ["trailers"] = trailers,
+                  ["getTrailerAuthorization"] = feature?.Available == true ? ctx.Request.GetTrailer("Authorization").ToString() : null,
+                  ["getTrailerCookie"] = feature?.Available == true ? ctx.Request.GetTrailer("Cookie").ToString() : null,
+                  ["manualAuthSucceeded"] = auth.Succeeded,
+                  ["manualAuthName"] = auth.Principal?.Identity?.Name,
+                  ["bodyLen"] = ms.Length
+              };
+              ctx.Response.ContentType = "application/json";
+              await ctx.Response.WriteAsync(JsonSerializer.Serialize(result));
+          });
+
+          app.Run();
+          CS
+          ${{ matrix.root }}/dotnet build -c Release
+          (${{ matrix.root }}/dotnet run -c Release --no-build > /tmp/probe/app.log 2>&1 &)
+          for i in $(seq 1 40); do
+            if curl -s -o /dev/null http://127.0.0.1:5211/mint; then break; fi
+            sleep 1
+          done
+          python3 - <<'PY'
+          import socket, json, re
+
+          def send(req, timeout=5):
+              s = socket.create_connection(("127.0.0.1", 5211), timeout)
+              s.sendall(req)
+              s.settimeout(timeout)
+              data = b""
+              try:
+                  while True:
+                      c = s.recv(65536)
+                      if not c: break
+                      data += c
+              except Exception:
+                  pass
+              s.close()
+              head, _, body = data.partition(b"\r\n\r\n")
+              status = head.split(b"\r\n",1)[0].decode("latin1","replace") if head else "<no-response>"
+              hdrs = {}
+              for line in head.split(b"\r\n")[1:]:
+                  if b":" in line:
+                      k,v = line.split(b":",1)
+                      hdrs[k.decode("latin1").lower()] = v.decode("latin1").strip()
+              return status, hdrs, body.decode("latin1","replace")
+
+          def do(label, req, limit=1400):
+              try:
+                  st,h,b = send(req)
+                  print("RESULT", label, "->", st, "|", b[:limit].replace("\n"," "))
+                  return st, h, b
+              except Exception as e:
+                  print("RESULT", label, "-> EXC", repr(e))
+                  return None, None, None
+
+          st,h,b = do("mint", b"GET /mint HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+          cookie = None
+          sc = (h or {}).get("set-cookie", "")
+          m = re.match(r"([^;]+)", sc)
+          if m: cookie = m.group(1)
+          print("MINT_COOKIE_PRESENT", bool(cookie), "COOKIE_PREFIX", (cookie or "")[:40])
+
+          def chunked_post(path, headers, trailers, body=b"hello", trailer_header=None, extra_raw=b""):
+              lines = [f"POST {path} HTTP/1.1", "Host: localhost", "Transfer-Encoding: chunked", "Connection: close"]
+              if trailer_header:
+                  lines.append(f"Trailer: {trailer_header}")
+              lines += headers
+              req = ("\r\n".join(lines) + "\r\n\r\n").encode("latin1")
+              req += f"{len(body):x}\r\n".encode() + body + b"\r\n"
+              req += b"0\r\n"
+              for t in trailers:
+                  req += (t + "\r\n").encode("latin1")
+              req += extra_raw + b"\r\n"
+              return req
+
+          H = "Trailer: Authorization, Cookie, Host, X-Forwarded-For, X-Api-Key"
+          do("manual: all headers + all trailers", chunked_post("/manual",
+              ["Authorization: Bearer HEADER-TOKEN", "Cookie: header=1", "X-Forwarded-For: 198.51.100.1"],
+              ["Authorization: Bearer TRAILER-TOKEN", "Cookie: TRAILER=1", "Host: evil.example", "X-Forwarded-For: 203.0.113.9", "X-Api-Key: TRAILER-KEY"],
+              trailer_header="Authorization, Cookie, Host, X-Forwarded-For, X-Api-Key"))
+
+          do("manual: NO headers, trailer-only auth/cookie/apikey", chunked_post("/manual",
+              [],
+              ["Authorization: Bearer ONLY-TRAILER", "Cookie: TRAILER-ONLY=1", "X-Api-Key: ONLY-LEAD-API-KEY"],
+              trailer_header="Authorization, Cookie, X-Api-Key"))
+
+          if cookie:
+              do("protected: cookie in HEADER (chunked body)", chunked_post("/protected",
+                  [f"Cookie: {cookie}"], [], trailer_header="X-None"))
+              do("protected: cookie ONLY in TRAILER", chunked_post("/protected",
+                  [], [f"Cookie: {cookie}"], trailer_header="Cookie"))
+              do("manual: valid cookie HEADER + Cookie TRAILER", chunked_post("/manual",
+                  [f"Cookie: {cookie}"], ["Cookie: TRAILER-OVERWRITE=1"], trailer_header="Cookie"))
+
+          for name, value in [
+              ("Host", "evil.example"),
+              ("Content-Length", "0"),
+              ("Transfer-Encoding", "chunked"),
+              ("Authorization", "Bearer FORBIDDEN-NAME-TRAILER"),
+              ("Cookie", "FORBIDDEN=1"),
+              ("X-Api-Key", "FORBIDDEN-KEY"),
+          ]:
+              do("manual: trailer " + name, chunked_post("/manual", [], [f"{name}: {value}"]))
+
+          do("manual: trailer name with SPACE", chunked_post("/manual", [], ["X Bad: 1"]))
+          do("manual: trailer name with TAB", chunked_post("/manual", [], ["X\tBad: 1"]))
+          do("manual: trailer empty name", chunked_post("/manual", [], [":empty: 1"]))
+          do("manual: trailer obs-fold", chunked_post("/manual", [], ["X-Obs: 1", " folded"]))
+          do("manual: header obs-fold", chunked_post("/manual", ["X-Obs: 1\r\n folded"], []))
+          do("manual: Trailer header lists Content-Length", chunked_post("/manual", [], ["X-Ok: 1"], trailer_header="Content-Length"))
+          do("manual: trailer bare LF terminator", chunked_post("/manual", [], [], extra_raw=b"X-LF: one\n"))
+          do("manual: benign trailer", chunked_post("/manual", [], ["X-Checksum: abc"], trailer_header="X-Checksum"))
+          PY
+          echo "=== app log tail ==="; tail -30 /tmp/probe/app.log
