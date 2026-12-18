@@ -29,7 +29,7 @@ internal static class Program
         foreach (SslProtocols protocol in new[] { SslProtocols.Tls12, SslProtocols.Tls13 })
         {
             // fast-peer: the client is already reading when the server stages the PHA request.
-            for (int i = 1; i <= 4; i++)
+            for (int i = 1; i <= 60; i++)
             {
                 ArmResult r = await RunArm(protocol, fastPeer: true, serverCert, clientCert);
                 Console.WriteLine($"ARM=fast-peer PROTO={protocol} RUN={i} RESULT={r.Result} ELAPSED_MS={r.ElapsedMs} LOOPS={r.Loops} LAST_STATUS={r.LastStatus} FIRST_PHA_STATUS={r.FirstPhaStatus} ERROR={r.Error}");

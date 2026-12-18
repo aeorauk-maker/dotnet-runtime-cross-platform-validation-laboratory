@@ -49,10 +49,22 @@ jobs:
           done
           echo '--- openssl ---'
           openssl version || true
+      - name: Inspect served System.Net.Security for the fd-mode PHA fix marker
+        shell: bash
+        run: |
+          set -eu
+          D=/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.1/System.Net.Security.dll
+          ls -l "$D"
+          if strings "$D" | grep -q 'processPeer'; then echo 'SERVED_FIX_MARKER=processPeer_PRESENT'; else echo 'SERVED_FIX_MARKER=processPeer_ABSENT'; fi
+          strings "$D" | grep -iE 'processPeer|SslDoHandshake' || true
       - name: Build and run inert lab
         shell: bash
         run: |
           set -eu
           cd v4-h072-pha
           dotnet build -c Release -v q
+          NPROC=$(nproc)
+          for i in $(seq 1 $((NPROC*2))); do (while :; do :; done) & done
+          LOAD_PIDS=$(jobs -p)
           dotnet bin/Release/net11.0/pha-lab.dll | tee run-output.txt
+          kill $LOAD_PIDS 2>/dev/null || true
