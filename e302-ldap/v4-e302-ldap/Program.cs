@@ -311,8 +311,11 @@ internal static class Program
             ["bRelayAuthenticated"] = bRelayBinds.Any(e => (bool?)e.GetValueOrDefault("relayAuthenticated") == true),
             ["bRelayProtectedEntryFound"] = bRelayBinds.Any(e => (bool?)e.GetValueOrDefault("relayProtectedEntryFound") == true),
             ["bRelayProtectedDescription"] = bRelayBinds.Select(e => (string?)e.GetValueOrDefault("relayProtectedDescription")).FirstOrDefault(x => !string.IsNullOrEmpty(x)),
-            ["bRelayProtectedModifyResultCode"] = bRelayBinds.Select(e => (object?)e.GetValueOrDefault("relayProtectedModifyResultCode")).FirstOrDefault(),
+            ["bRelayProtectedSearchResultCode"] = bRelayBinds.Select(e => (object?)e.GetValueOrDefault("relayProtectedSearchResultCode")).FirstOrDefault(v => v != null),
+            ["bRelayProtectedModifyResultCode"] = bRelayBinds.Select(e => (object?)e.GetValueOrDefault("relayProtectedModifyResultCode")).FirstOrDefault(v => v != null),
+            ["bRelayProtectedModifyValue"] = bRelayBinds.Select(e => (string?)e.GetValueOrDefault("relayProtectedModifyValue")).FirstOrDefault(x => !string.IsNullOrEmpty(x)),
             ["bRelayProtectedReadbackDescription"] = bRelayBinds.Select(e => (string?)e.GetValueOrDefault("relayProtectedReadbackDescription")).FirstOrDefault(x => !string.IsNullOrEmpty(x)),
+            ["bRelayProtectedReadbackResultCode"] = bRelayBinds.Select(e => (object?)e.GetValueOrDefault("relayProtectedReadbackResultCode")).FirstOrDefault(v => v != null),
         };
 
         var environment = EnvironmentInfo();
@@ -988,9 +991,13 @@ internal static class Program
         {
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
             JsonElement root = doc.RootElement;
-            JsonElement env = root.GetProperty("environment");
-            JsonElement cl = root.GetProperty("client");
-            JsonElement sum = root.GetProperty("summary");
+            if (!root.TryGetProperty("environment", out JsonElement env)
+                || !root.TryGetProperty("client", out JsonElement cl)
+                || !root.TryGetProperty("summary", out JsonElement sum))
+            {
+                Console.WriteLine("SUMMARY_SKIP file=" + Path.GetFileName(path) + " (not a mini-arm result)");
+                continue;
+            }
             static string S(JsonElement e, string name)
             {
                 if (e.TryGetProperty(name, out JsonElement v))

@@ -1,0 +1,378 @@
+name: Inert LDAP client referral lab (E302 final)
+run-name: E302 inert LDAP default-Negotiate referral credential lab on served System.DirectoryServices.Protocols
+
+# Inert synthetic lab. Loopback only. No network target, no real credential, no
+# customer data. The harness is a stock System.DirectoryServices.Protocols client
+# plus two synthetic LDAP listeners that speak the documented Windows Sicily/NTLM
+# bind protocol (ms-adts 5.1.1.1.3). It measures client-side referral chasing only.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - v4-e302-ldap-final-20261218
+    paths:
+      - ".github/workflows/e302-ldap-final.yml"
+      - "e302-ldap/**"
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  V4E302_DEBUG: "0"
+  OPENDJ_VERSION: "5.2.1"
+  OPENDJ_SHA256: "dd0dec596b2c842661299de196060ec6c601c3ff15d8b49c781b87bf637dbe25"
+  B_PORT: "26360"
+  PRIMARY_PORT: "16360"
+  PRIMARY_LDAP_PORT: "13890"
+  ROOT_PW: "V4E302-RootPass1!"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 and .NET 11 SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Set up Java 17 for the stock OpenDJ lab directory
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Record served toolchain and native LDAP
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/v4e302-results"
+          echo "RUNNER_OS=$RUNNER_OS RUNNER_NAME=$RUNNER_NAME"
+          echo "ImageOS=${ImageOS:-none} ImageVersion=${ImageVersion:-none}"
+          dotnet --info
+          powershell -NoProfile -Command '$w=Join-Path $env:SystemRoot "System32\wldap32.dll"; Write-Output ("WLDAP32_FILE_VERSION=" + [System.Diagnostics.FileVersionInfo]::GetVersionInfo($w).FileVersion); Write-Output ("WLDAP32_SHA256=" + (Get-FileHash -Algorithm SHA256 $w).Hash); Write-Output ("OS=" + [Environment]::OSVersion.VersionString)' | tee "$RUNNER_TEMP/v4e302-results/environment-windows.txt"
+
+      - name: Build inert harness
+        shell: bash
+        run: |
+          set -eu
+          dotnet publish e302-ldap/v4-e302-ldap/v4-e302-ldap.csproj -f net10.0 -c Release -o out/net10 --nologo
+          dotnet publish e302-ldap/v4-e302-ldap/v4-e302-ldap.csproj -f net11.0 -c Release -o out/net11 --nologo
+          for tfm in net10 net11; do
+            dll="out/$tfm/System.DirectoryServices.Protocols.dll"
+            echo "LOADED_ASSEMBLY tfm=$tfm path=$dll fileVersion=$(powershell -NoProfile -Command "[System.Diagnostics.FileVersionInfo]::GetVersionInfo('$(cygpath -w "$dll")').FileVersion") sha256=$(sha256sum "$dll" | cut -d' ' -f1)"
+          done
+          grep -o '"System.DirectoryServices.Protocols/[0-9.]*"' e302-ldap/v4-e302-ldap/obj/project.assets.json | sort -u || true
+
+      - name: Run NTLM helper self-test
+        shell: bash
+        run: |
+          set -eu
+          dotnet out/net11/v4-e302-ldap.dll ntlmselftest | tee "$RUNNER_TEMP/v4e302-results/ntlm-selftest.log"
+
+      - name: Generate certs, install ephemeral trust, add loopback hostname
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e302-cert"
+          RESULTDIR="$RUNNER_TEMP/v4e302-results"
+          rm -rf "$CERTDIR"
+          mkdir -p "$CERTDIR" "$RESULTDIR"
+          dotnet out/net10/v4-e302-ldap.dll gencerts "$CERTDIR" | tee "$RESULTDIR/gencerts.log"
+          certutil -addstore -f Root "$(cygpath -w "$CERTDIR/root.cer")"
+          powershell -NoProfile -Command 'Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4E302*"} | ForEach-Object { Write-Output ("TRUSTED_ROOT " + $_.Thumbprint + " " + $_.Subject) }' | tee "$RESULTDIR/trusted-root.log"
+          powershell -NoProfile -Command "Add-Content -Path (Join-Path \$env:SystemRoot 'System32\drivers\etc\hosts') -Value '127.0.0.1 ref-target.test'"
+          powershell -NoProfile -Command "Resolve-DnsName ref-target.test | Out-String" | tee "$RESULTDIR/hosts-resolve.log" || true
+
+      - name: Run default-Negotiate and control referral arms (inert)
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e302-cert"
+          RESULTDIR="$RUNNER_TEMP/v4e302-results"
+          run_arm() {
+            tfm="$1"; arm="$2"
+            echo "=== RUN tfm=$tfm arm=$arm ==="
+            dotnet "out/$tfm/v4-e302-ldap.dll" run "$arm" "$RESULTDIR/${tfm}-${arm}.json" --certdir "$CERTDIR" || echo "ARM_RC=$? tfm=$tfm arm=$arm"
+          }
+          for tfm in net10 net11; do
+            for arm in \
+              basic-tls-host-refldaps-default \
+              basic-tls-host-refldaps-none \
+              basic-tls-host-refldap-default \
+              neg-tls-host-refldaps-default \
+              neg-tls-host-refldaps-none \
+              neg-tls-host-refldap-default \
+              negcur-tls-host-refldaps-default \
+              negcur-tls-host-refldaps-none \
+              negcur-tls-host-refldaps-wrongcert \
+              authdefault-tls-host-refldaps-default \
+              ntlm-tls-host-refldaps-default \
+              neg-tls-host-refldaps-wrongcert \
+              neg-tls-host-refldaps-callbackdeny \
+              neg-tls-host-refldaps-callbackanon \
+              basic-tls-host-refldaps-callbackdeny \
+              neg-tls-host-refldaps-relay \
+              negcur-tls-host-refldaps-relay \
+              neg-tls-host-refldaps-noref ; do
+              run_arm "$tfm" "$arm"
+            done
+          done
+
+      - name: Setup stock OpenDJ 5.2.1 local synthetic directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $resultDir = Join-Path $env:RUNNER_TEMP 'v4e302-results'
+          $zip = Join-Path $env:RUNNER_TEMP 'opendj-5.2.1.zip'
+          curl.exe -sS -L -o $zip 'https://github.com/OpenIdentityPlatform/OpenDJ/releases/download/5.2.1/opendj-5.2.1.zip'
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:OPENDJ_SHA256) { throw "OpenDJ hash mismatch: $hash" }
+          Write-Output "OPENDJ_ZIP_SHA256=$hash"
+          $root = Join-Path $env:RUNNER_TEMP 'e302-opendj'
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          Expand-Archive -Path $zip -DestinationPath $root -Force
+          $dj = Join-Path $root 'opendj'
+          $certDir = Join-Path $env:RUNNER_TEMP 'v4e302-cert'
+          $pfx = Join-Path $certDir 'server.pfx'
+          $setupLog = Join-Path $resultDir 'opendj-setup-windows.log'
+          $setupOut = & (Join-Path $dj 'setup.bat') --cli --no-prompt --acceptLicense -b 'dc=example,dc=com' -a -D 'cn=Directory Manager' -w $env:ROOT_PW -p $env:PRIMARY_LDAP_PORT -Z $env:PRIMARY_PORT --adminConnectorPort 14440 --jmxPort 16890 -h localhost --usePkcs12keyStore $pfx -W 'v4e302-lab' 2>&1
+          $setupRc = $LASTEXITCODE
+          $setupOut | Tee-Object -FilePath $setupLog | Out-Host
+          if ($setupRc -ne 0) { throw "OpenDJ setup failed rc=$setupRc" }
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              if (Test-NetConnection -ComputerName localhost -Port ([int]$env:PRIMARY_PORT) -InformationLevel Quiet -WarningAction SilentlyContinue) { $ok = $true; break }
+            } catch {}
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ok) { throw 'OpenDJ LDAPS port did not open' }
+          Write-Output 'OPENDJ_READY'
+
+      - name: Seed OpenDJ, run baseline, plant referral as delegated writer, run reach and protected write
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $resultDir = Join-Path $env:RUNNER_TEMP 'v4e302-results'
+          $certDir = Join-Path $env:RUNNER_TEMP 'v4e302-cert'
+          $dj = Join-Path $env:RUNNER_TEMP 'e302-opendj/opendj'
+          $seed = (Resolve-Path 'e302-ldap/seed.ldif').Path
+          $referralTemplate = (Resolve-Path 'e302-ldap/referral.ldif').Path
+          $referral = Join-Path $env:RUNNER_TEMP 'referral.ldif'
+          ((Get-Content $referralTemplate) -replace '__B_PORT__', $env:B_PORT) | Set-Content $referral
+          $ldapModify = Join-Path $dj 'bat/ldapmodify.bat'
+          $seedOut = & $ldapModify -h localhost -p $env:PRIMARY_LDAP_PORT -D 'cn=Directory Manager' -w $env:ROOT_PW --filename $seed 2>&1
+          $seedRc = $LASTEXITCODE
+          $seedOut | Tee-Object -FilePath (Join-Path $resultDir 'opendj-seed-windows.log') | Out-Host
+          if ($seedRc -ne 0) { throw "OpenDJ seed failed rc=$seedRc" }
+          $reach10 = Join-Path $PWD 'out/net10/v4-e302-ldap.dll'
+          $reach11 = Join-Path $PWD 'out/net11/v4-e302-ldap.dll'
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-baseline-net10.json') --label baseline-net10 --arm attack --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_BASELINE=$LASTEXITCODE"
+          Start-Sleep -Seconds 2
+          $refOut = & $ldapModify -h localhost -p $env:PRIMARY_LDAP_PORT -D 'uid=v4e302-writer,ou=people,dc=example,dc=com' -w 'V4E302-Writer-Pass-7c52!bd' --filename $referral 2>&1
+          $refRc = $LASTEXITCODE
+          $refOut | Tee-Object -FilePath (Join-Path $resultDir 'opendj-plant-referral-windows.log') | Out-Host
+          if ($refRc -ne 0) { throw "OpenDJ referral plant failed rc=$refRc" }
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-attack-net10.json') --label attack-net10 --arm attack --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_ATTACK10=$LASTEXITCODE"
+          Start-Sleep -Seconds 2
+          & dotnet $reach11 reach (Join-Path $resultDir 'reach-attack-net11.json') --label attack-net11 --arm attack --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_ATTACK11=$LASTEXITCODE"
+          Start-Sleep -Seconds 2
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-control-none-net10.json') --label control-none-net10 --arm none --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          Write-Output "REACH_RC_NONE=$LASTEXITCODE"
+          & dotnet $reach10 protected (Join-Path $resultDir 'protected-write-net10.json') --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --writer-dn 'uid=v4e302-writer,ou=people,dc=example,dc=com' --writer-password 'V4E302-Writer-Pass-7c52!bd' --service-dn 'CN=v4e302-synthetic-svc,DC=example,DC=com' --service-password 'V4E302-synthetic-password-5b7d2e9a'
+          Write-Output "PROTECTED_RC=$LASTEXITCODE"
+          Copy-Item (Join-Path $dj 'logs/access') (Join-Path $resultDir 'opendj-access-windows.log')
+          Copy-Item (Join-Path $dj 'logs/server.out') (Join-Path $resultDir 'opendj-server-windows.log')
+          Get-Content (Join-Path $resultDir 'opendj-access-windows.log') -Tail 80 | Out-Host
+
+      - name: Summarize results
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          RESULTDIR="$RUNNER_TEMP/v4e302-results"
+          dotnet out/net10/v4-e302-ldap.dll summarize "$RESULTDIR" | tee "$RESULTDIR/summary.txt" || true
+
+      - name: Upload result receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e302-ldap-final-windows
+          path: ${{ runner.temp }}/v4e302-results
+          if-no-files-found: warn
+
+      - name: Remove ephemeral harness trust and print final state
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          powershell -NoProfile -Command '$c=Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4E302*"}; foreach($x in $c){ certutil.exe -delstore Root $x.Thumbprint | Out-Null }; Write-Output ("HARNESS_ROOTS_AFTER_CLEANUP=" + ((Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4E302*"}).Count))' || true
+          echo "Windows inert lab complete. Loopback only; no external target, no real credential."
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 and .NET 11 SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Set up Java 17 for the stock OpenDJ lab directory
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Record served toolchain and native LDAP
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/v4e302-results"
+          uname -a
+          dotnet --info
+          cat /etc/os-release | head -6 || true
+          dpkg-query -W libldap-2.6-0 libldap-common 2>/dev/null || true
+          for f in /usr/lib/x86_64-linux-gnu/libldap.so.2 /usr/lib/x86_64-linux-gnu/libldap-2.6.so.0; do
+            if [ -e "$f" ]; then echo "LIBLDAP_FILE $f sha256=$(sha256sum "$f" | cut -d' ' -f1)"; fi
+          done
+
+      - name: Build inert harness
+        shell: bash
+        run: |
+          set -eu
+          dotnet publish e302-ldap/v4-e302-ldap/v4-e302-ldap.csproj -f net10.0 -c Release -o out/net10 --nologo
+          dotnet publish e302-ldap/v4-e302-ldap/v4-e302-ldap.csproj -f net11.0 -c Release -o out/net11 --nologo
+          for tfm in net10 net11; do
+            dll="out/$tfm/System.DirectoryServices.Protocols.dll"
+            echo "LOADED_ASSEMBLY tfm=$tfm path=$dll sha256=$(sha256sum "$dll" | cut -d' ' -f1)"
+          done
+
+      - name: Generate certs, private CA directory, and loopback hostname
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e302-cert"
+          CADIR="$RUNNER_TEMP/v4e302-ca"
+          RESULTDIR="$RUNNER_TEMP/v4e302-results"
+          rm -rf "$CERTDIR" "$CADIR"
+          mkdir -p "$CERTDIR" "$CADIR" "$RESULTDIR"
+          dotnet out/net10/v4-e302-ldap.dll gencerts "$CERTDIR" | tee "$RESULTDIR/gencerts.log"
+          H=$(openssl x509 -in "$CERTDIR/root.pem" -hash -noout)
+          HOLD=$(openssl x509 -in "$CERTDIR/root.pem" -subject_hash_old -noout 2>/dev/null || true)
+          cp "$CERTDIR/root.pem" "$CADIR/$H.0"
+          if [ -n "${HOLD:-}" ]; then cp "$CERTDIR/root.pem" "$CADIR/$HOLD.0"; fi
+          ls -l "$CADIR" | tee "$RESULTDIR/ca-dir.log"
+          echo '127.0.0.1 ref-target.test' | sudo tee -a /etc/hosts
+          getent hosts ref-target.test | tee "$RESULTDIR/hosts-resolve.log" || true
+
+      - name: Run default-Negotiate and control referral arms (inert)
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4e302-cert"
+          CADIR="$RUNNER_TEMP/v4e302-ca"
+          RESULTDIR="$RUNNER_TEMP/v4e302-results"
+          run_arm() {
+            tfm="$1"; arm="$2"
+            echo "=== RUN tfm=$tfm arm=$arm ==="
+            dotnet "out/$tfm/v4-e302-ldap.dll" run "$arm" "$RESULTDIR/${tfm}-${arm}.json" --certdir "$CERTDIR" --trusted-dir "$CADIR" || echo "ARM_RC=$? tfm=$tfm arm=$arm"
+          }
+          for tfm in net10 net11; do
+            for arm in \
+              basic-tls-host-refldaps-default \
+              basic-tls-host-refldaps-none \
+              basic-tls-host-refldap-default \
+              neg-tls-host-refldaps-default \
+              neg-tls-host-refldaps-none \
+              neg-tls-host-refldap-default \
+              negcur-tls-host-refldaps-default \
+              negcur-tls-host-refldaps-none \
+              authdefault-tls-host-refldaps-default ; do
+              run_arm "$tfm" "$arm"
+            done
+          done
+
+      - name: Setup stock OpenDJ 5.2.1 local synthetic directory
+        shell: bash
+        run: |
+          set -eu
+          RESULTDIR="$RUNNER_TEMP/v4e302-results"
+          ZIP="$RUNNER_TEMP/opendj-5.2.1.zip"
+          curl -sS -L -o "$ZIP" 'https://github.com/OpenIdentityPlatform/OpenDJ/releases/download/5.2.1/opendj-5.2.1.zip'
+          HASH=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          echo "OPENDJ_ZIP_SHA256=$HASH"
+          if [ "$HASH" != "$OPENDJ_SHA256" ]; then echo "OpenDJ hash mismatch"; exit 1; fi
+          rm -rf "$RUNNER_TEMP/e302-opendj"
+          mkdir -p "$RUNNER_TEMP/e302-opendj"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/e302-opendj"
+          DJ="$RUNNER_TEMP/e302-opendj/opendj"
+          chmod +x "$DJ/setup" "$DJ/bin"/* 2>/dev/null || true
+          CERTDIR="$RUNNER_TEMP/v4e302-cert"
+          cd "$DJ"
+          ./setup --cli --no-prompt --acceptLicense -b 'dc=example,dc=com' -a -D 'cn=Directory Manager' -w "$ROOT_PW" -p "$PRIMARY_LDAP_PORT" -Z "$PRIMARY_PORT" --adminConnectorPort 14440 --jmxPort 16890 -h localhost --usePkcs12keyStore "$CERTDIR/server.pfx" -W 'v4e302-lab' 2>&1 | tee "$RESULTDIR/opendj-setup-linux.log"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then echo "OpenDJ setup failed rc=$rc"; exit 1; fi
+          ok=0
+          for i in $(seq 1 60); do
+            if (echo > /dev/tcp/127.0.0.1/$PRIMARY_PORT) 2>/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          if [ "$ok" -ne 1 ]; then echo "OpenDJ LDAPS port did not open"; exit 1; fi
+          echo 'OPENDJ_READY'
+
+      - name: Seed OpenDJ, run baseline, plant referral as delegated writer, run reach and protected write
+        shell: bash
+        run: |
+          set -eu
+          RESULTDIR="$RUNNER_TEMP/v4e302-results"
+          CERTDIR="$RUNNER_TEMP/v4e302-cert"
+          CADIR="$RUNNER_TEMP/v4e302-ca"
+          DJ="$RUNNER_TEMP/e302-opendj/opendj"
+          sed "s/__B_PORT__/$B_PORT/g" e302-ldap/referral.ldif > "$RUNNER_TEMP/referral.ldif"
+          "$DJ/bin/ldapmodify" -h localhost -p "$PRIMARY_LDAP_PORT" -D 'cn=Directory Manager' -w "$ROOT_PW" --filename e302-ldap/seed.ldif 2>&1 | tee "$RESULTDIR/opendj-seed-linux.log"
+          dotnet out/net10/v4-e302-ldap.dll reach "$RESULTDIR/reach-baseline-net10.json" --label baseline-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_BASELINE=$?"
+          sleep 2
+          "$DJ/bin/ldapmodify" -h localhost -p "$PRIMARY_LDAP_PORT" -D 'uid=v4e302-writer,ou=people,dc=example,dc=com' -w 'V4E302-Writer-Pass-7c52!bd' --filename "$RUNNER_TEMP/referral.ldif" 2>&1 | tee "$RESULTDIR/opendj-plant-referral-linux.log"
+          dotnet out/net10/v4-e302-ldap.dll reach "$RESULTDIR/reach-attack-net10.json" --label attack-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK10=$?"
+          sleep 2
+          dotnet out/net11/v4-e302-ldap.dll reach "$RESULTDIR/reach-attack-net11.json" --label attack-net11 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK11=$?"
+          sleep 2
+          dotnet out/net10/v4-e302-ldap.dll reach "$RESULTDIR/reach-control-none-net10.json" --label control-none-net10 --arm none --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_NONE=$?"
+          dotnet out/net10/v4-e302-ldap.dll protected "$RESULTDIR/protected-write-net10.json" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --writer-dn 'uid=v4e302-writer,ou=people,dc=example,dc=com' --writer-password 'V4E302-Writer-Pass-7c52!bd' --service-dn 'CN=v4e302-synthetic-svc,DC=example,DC=com' --service-password 'V4E302-synthetic-password-5b7d2e9a' || echo "PROTECTED_RC=$?"
+          cp "$DJ/logs/access" "$RESULTDIR/opendj-access-linux.log"
+          cp "$DJ/logs/server.out" "$RESULTDIR/opendj-server-linux.log"
+          tail -80 "$RESULTDIR/opendj-access-linux.log"
+
+      - name: Upload result receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e302-ldap-final-linux
+          path: ${{ runner.temp }}/v4e302-results
+          if-no-files-found: warn
+
+      - name: Print final state
+        if: always()
+        shell: bash
+        run: echo "Linux inert lab complete. Loopback only; no external target, no real credential."
