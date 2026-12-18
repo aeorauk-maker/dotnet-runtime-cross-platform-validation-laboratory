@@ -1,0 +1,118 @@
+name: V4-E204 AddValidation constructor-cache inert lab
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  lab:
+    name: ${{ matrix.os }} ${{ matrix.tfm }} (served SDK ${{ matrix.sdk }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            tfm: net10.0
+            sdk: 10.0.405
+          - os: ubuntu-latest
+            tfm: net11.0
+            sdk: 11.0.101
+          - os: windows-2025
+            tfm: net10.0
+            sdk: 10.0.405
+          - os: windows-2025
+            tfm: net11.0
+            sdk: 11.0.101
+
+    steps:
+      - name: Check out the inert lab branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install served SDK (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version "${{ matrix.sdk }}" --install-dir "$RUNNER_TEMP/dotnet" --no-path
+          echo "DOTNET_ROOT=$RUNNER_TEMP/dotnet" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/dotnet" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/dotnet/dotnet" --list-sdks
+          "$RUNNER_TEMP/dotnet/dotnet" --list-runtimes
+
+      - name: Install served SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $script
+          $root = Join-Path $env:RUNNER_TEMP 'dotnet'
+          & $script -Version '${{ matrix.sdk }}' -InstallDir $root -NoPath
+          "DOTNET_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $root | Out-File -FilePath $env:GITHUB_PATH -Append
+          & (Join-Path $root 'dotnet.exe') --list-sdks
+          & (Join-Path $root 'dotnet.exe') --list-runtimes
+
+      - name: Build inert lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet build v4-e204/Probe/Probe.csproj -c Release -p:TargetFrameworks=${{ matrix.tfm }} -v minimal
+
+      - name: Run no-repair matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python v4-e204/lab_runner.py \
+            --dotnet auto \
+            --dotnet-root "$DOTNET_ROOT" \
+            --dll "v4-e204/Probe/bin/Release/${{ matrix.tfm }}/Probe.dll" \
+            --tfm "${{ matrix.tfm }}" \
+            --project-root v4-e204/Probe \
+            --port 5331 \
+            --mode norepair \
+            --log "v4-e204/server-${{ matrix.tfm }}-norepair.log" \
+            | tee "v4-e204/matrix-${{ matrix.tfm }}-norepair.log"
+
+      - name: Run repair matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python v4-e204/lab_runner.py \
+            --dotnet auto \
+            --dotnet-root "$DOTNET_ROOT" \
+            --dll "v4-e204/Probe/bin/Release/${{ matrix.tfm }}/Probe.dll" \
+            --tfm "${{ matrix.tfm }}" \
+            --project-root v4-e204/Probe \
+            --port 5332 \
+            --mode repair \
+            --log "v4-e204/server-${{ matrix.tfm }}-repair.log" \
+            | tee "v4-e204/matrix-${{ matrix.tfm }}-repair.log"
+
+      - name: Upload synthetic receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4-e204-${{ matrix.os }}-${{ matrix.tfm }}
+          path: |
+            v4-e204/matrix-*.log
+            v4-e204/server-*.log
+            v4-e204/Probe/obj/generated-${{ matrix.tfm }}/**/ValidatableInfoResolver.g.cs
+          if-no-files-found: warn
