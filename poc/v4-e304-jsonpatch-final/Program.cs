@@ -116,6 +116,7 @@ app.MapGet("/api/contract", () =>
             propertyType = p.PropertyType.Name,
             get = p.Get is not null,
             set = p.Set is not null,
+            shouldSerialize = p.ShouldSerialize is not null,
         }).ToArray();
 
         return new
@@ -139,6 +140,7 @@ app.MapGet("/api/contract", () =>
         readerA_NewtonsoftPatchContract = DescribeKind("global", typeof(GlobalUser)),
         readerA_Dual = DescribeKind("dual", typeof(DualUser)),
         readerA_StjOnly = DescribeKind("stj", typeof(StjUser)),
+        readerA_WhenReading = DescribeKind("whenreading", typeof(WhenReadingUser)),
     });
 });
 
@@ -229,6 +231,7 @@ public static class Store
     public static GlobalUser Global { get; set; } = new();
     public static DualUser Dual { get; set; } = new();
     public static StjUser Stj { get; set; } = new();
+    public static WhenReadingUser WhenReading { get; set; } = new();
 
     public static readonly Dictionary<string, string> TenantData = new()
     {
@@ -241,6 +244,7 @@ public static class Store
         Global = new GlobalUser();
         Dual = new DualUser();
         Stj = new StjUser();
+        WhenReading = new WhenReadingUser();
     }
 
     public static void Reset(string kind)
@@ -256,6 +260,9 @@ public static class Store
             case "stj":
                 Stj = new StjUser();
                 break;
+            case "whenreading":
+                WhenReading = new WhenReadingUser();
+                break;
             default:
                 throw new ArgumentException("unknown kind: " + kind);
         }
@@ -266,6 +273,7 @@ public static class Store
         "global" => new AuthInfo(Global.PasswordHash, Global.IsAdmin, Global.TenantId),
         "dual" => new AuthInfo(Dual.PasswordHash, Dual.IsAdmin, Dual.TenantId),
         "stj" => new AuthInfo(Stj.PasswordHash, Stj.IsAdmin, Stj.TenantId),
+        "whenreading" => new AuthInfo(WhenReading.PasswordHash, WhenReading.IsAdmin, WhenReading.TenantId),
         _ => throw new ArgumentException("unknown kind: " + kind),
     };
 
@@ -274,6 +282,7 @@ public static class Store
         "global" => Global.Settings,
         "dual" => Dual.Settings,
         "stj" => Stj.Settings,
+        "whenreading" => WhenReading.Settings,
         _ => throw new ArgumentException("unknown kind: " + kind),
     };
 
@@ -282,6 +291,7 @@ public static class Store
         "global" => Global.Roles,
         "dual" => Dual.Roles,
         "stj" => Stj.Roles,
+        "whenreading" => WhenReading.Roles,
         _ => throw new ArgumentException("unknown kind: " + kind),
     };
 }
@@ -518,6 +528,30 @@ public class StjUser
     public List<string> Roles { get; } = new() { "user" };
 }
 
+public class WhenReadingUser
+{
+    public string Name { get; set; } = "alice";
+    public string PublicCopy { get; set; } = "";
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenReading)]
+    public bool IsAdmin { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenReading)]
+    public string TenantId { get; set; } = "attacker-tenant";
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenReading)]
+    public HiddenSettings Settings { get; set; } = new();
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenReading)]
+    public List<string> Roles { get; } = new() { "user" };
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ServerSecret { get; set; } = "s3cr3t-server-only";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string PasswordHash { get; set; } = LabUtil.Sha256Hex("user-pass");
+}
+
 [ApiController]
 [Route("api/global/users")]
 public class GlobalUsersController : ControllerBase
@@ -616,6 +650,38 @@ public class StjUsersController : ControllerBase
     }
 }
 
+[ApiController]
+[Route("api/whenreading/users")]
+public class WhenReadingUsersController : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get() => Ok(Store.WhenReading);
+
+    [HttpPut]
+    public IActionResult Put([FromBody] WhenReadingUser model)
+    {
+        Store.WhenReading = model;
+        return Ok(Store.WhenReading);
+    }
+
+    [HttpPatch]
+    public IActionResult Patch([FromBody] JsonPatchDocument<WhenReadingUser> patch)
+    {
+        if (patch is null)
+        {
+            return BadRequest("No patch document was bound.");
+        }
+
+        patch.ApplyTo(Store.WhenReading, ModelState);
+        if (!ModelState.IsValid)
+        {
+            return BadRequest(ModelState);
+        }
+
+        return Ok(Store.WhenReading);
+    }
+}
+
 public static class SelfTest
 {
     private static readonly List<string> Failures = new();
@@ -639,11 +705,13 @@ public static class SelfTest
         {
             await TestHiddenKindAsync(client, "global");
             await TestControlKindAsync(client, "stj");
+            await TestControlKindAsync(client, "whenreading");
         }
         else
         {
             await TestHiddenKindAsync(client, "stj");
             await TestHiddenKindAsync(client, "dual");
+            await TestWhenReadingKindAsync(client, "whenreading");
             await TestControlKindAsync(client, "global");
         }
 
@@ -806,6 +874,141 @@ public static class SelfTest
                 "application/json", null, "media-type control PATCH with application/json (hybrid: STJ regular formatter)");
             Check(jsonMedia.Status == 400, "application/json PATCH in hybrid config is 400 (legacy patch document not bindable by STJ)");
         }
+    }
+
+    private static async Task TestWhenReadingKindAsync(HttpClient client, string kind)
+    {
+        var route = "/api/" + kind + "/users";
+        Console.WriteLine();
+        Console.WriteLine("## WHEN-READING KIND " + kind + " (output-visible, normal STJ input ignores it; hybrid Newtonsoft patch writes it)");
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset " + kind + " before baseline");
+
+        var baselineGet = await SendAsync(client, HttpMethod.Get, route);
+        Print("GET " + kind + " baseline (isAdmin output-visible via WhenReading; serverSecret/passwordHash Always-hidden)", baselineGet.Status, baselineGet.Body);
+        Check(baselineGet.Status == 200 && baselineGet.Body.Contains("\"isAdmin\":false", StringComparison.OrdinalIgnoreCase),
+            kind + " baseline GET exposes output-visible isAdmin");
+        Check(!baselineGet.Body.Contains("serverSecret", StringComparison.OrdinalIgnoreCase) &&
+              !baselineGet.Body.Contains("passwordHash", StringComparison.OrdinalIgnoreCase),
+            kind + " baseline GET omits Always-hidden serverSecret/passwordHash");
+
+        var baselineLogin = await LoginAsync(client, kind, "user-pass");
+        Print("login baseline " + kind + " (user-pass)", baselineLogin.Status, baselineLogin.Body);
+        Check(baselineLogin.Status == 200 && baselineLogin.Body.Contains("\"isAdmin\":false", StringComparison.OrdinalIgnoreCase),
+            kind + " baseline login is non-admin");
+        var baselineAdmin = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/admin/secret", token: baselineLogin.Token);
+        Print("admin with baseline token (must be 403)", baselineAdmin.Status, baselineAdmin.Body);
+        Check(baselineAdmin.Status == 403, kind + " baseline admin is 403");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before normal PUT whenreading control");
+        await SendAndPrintAsync(client, HttpMethod.Put, route,
+            "{\"name\":\"bob\",\"publicCopy\":\"put-copy\",\"isAdmin\":true,\"tenantId\":\"victim-tenant\",\"settings\":{\"featureFlag\":\"on\",\"adminEnabled\":true},\"roles\":[\"admin\"],\"serverSecret\":\"overwritten-by-put\",\"passwordHash\":\"overwritten-hash\"}",
+            "application/json", null, "normal JSON PUT with the server-owned values (control: normal STJ input must ignore WhenReading and Always members)");
+        var afterPutGet = await SendAsync(client, HttpMethod.Get, route);
+        Print("GET after normal PUT (isAdmin must remain false; output-visible fields still shown)", afterPutGet.Status, afterPutGet.Body);
+        Check(afterPutGet.Status == 200 && afterPutGet.Body.Contains("\"isAdmin\":false", StringComparison.OrdinalIgnoreCase),
+            kind + " normal STJ PUT leaves WhenReading IsAdmin false");
+        Check(!afterPutGet.Body.Contains("serverSecret", StringComparison.OrdinalIgnoreCase),
+            kind + " normal STJ PUT leaves Always-hidden serverSecret absent");
+        var afterPutLogin = await LoginAsync(client, kind, "user-pass");
+        Print("login after normal PUT (must still succeed with user-pass and isAdmin=false)", afterPutLogin.Status, afterPutLogin.Body);
+        Check(afterPutLogin.Status == 200 && afterPutLogin.Body.Contains("\"isAdmin\":false", StringComparison.OrdinalIgnoreCase),
+            kind + " normal STJ PUT does not bind WhenReading IsAdmin");
+        var afterPutAdmin = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/admin/secret", token: afterPutLogin.Token);
+        Print("admin after normal PUT (must be 403)", afterPutAdmin.Status, afterPutAdmin.Body);
+        Check(afterPutAdmin.Status == 403, kind + " normal STJ PUT leaves admin endpoint at 403");
+        var afterPutFeature = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/feature");
+        Print("feature after normal PUT (must be off/false)", afterPutFeature.Status, afterPutFeature.Body);
+        Check(afterPutFeature.Body.Contains("\"feature\":\"off\"", StringComparison.OrdinalIgnoreCase) &&
+              afterPutFeature.Body.Contains("\"adminEnabled\":false", StringComparison.OrdinalIgnoreCase),
+            kind + " normal STJ PUT does not bind WhenReading Settings");
+        var afterPutRole = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/role");
+        Print("role after normal PUT (must be 403)", afterPutRole.Status, afterPutRole.Body);
+        Check(afterPutRole.Status == 403, kind + " normal STJ PUT does not bind WhenReading Roles");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before hostile WhenReading IsAdmin write");
+        await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"replace\",\"path\":\"/isAdmin\",\"value\":true}]",
+            "application/json-patch+json", null, "HOSTILE PATCH replace /isAdmin -> true (WhenReading server-owned field)");
+        var adminLogin = await LoginAsync(client, kind, "user-pass");
+        Print("login after hidden WhenReading IsAdmin write", adminLogin.Status, adminLogin.Body);
+        Check(adminLogin.Status == 200 && adminLogin.Body.Contains("\"isAdmin\":true", StringComparison.OrdinalIgnoreCase),
+            kind + " WhenReading IsAdmin write is re-minted in login claims");
+        var adminAfterPatch = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/admin/secret", token: adminLogin.Token);
+        Print("admin after hidden WhenReading IsAdmin write (must be 200)", adminAfterPatch.Status, adminAfterPatch.Body);
+        Check(adminAfterPatch.Status == 200, kind + " WhenReading IsAdmin write reaches admin endpoint");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before WhenReading tenant write");
+        await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"replace\",\"path\":\"/tenantId\",\"value\":\"victim-tenant\"}]",
+            "application/json-patch+json", null, "HOSTILE PATCH replace /tenantId -> victim-tenant");
+        var tenantLogin = await LoginAsync(client, kind, "user-pass");
+        Print("login after WhenReading TenantId write", tenantLogin.Status, tenantLogin.Body);
+        Check(tenantLogin.Status == 200 && tenantLogin.Body.Contains("\"tenant\":\"victim-tenant\"", StringComparison.OrdinalIgnoreCase),
+            kind + " WhenReading TenantId write changes the tenant claim");
+        var tenantData = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/tenant/data", token: tenantLogin.Token);
+        Print("tenant data after WhenReading TenantId write", tenantData.Status, tenantData.Body);
+        Check(tenantData.Status == 200 && tenantData.Body.Contains("victim-tenant-data-9001", StringComparison.Ordinal),
+            kind + " WhenReading TenantId write reaches victim tenant data");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before WhenReading nested settings");
+        await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"replace\",\"path\":\"/settings/featureFlag\",\"value\":\"on\"},{\"op\":\"replace\",\"path\":\"/settings/adminEnabled\",\"value\":true}]",
+            "application/json-patch+json", null, "HOSTILE PATCH nested WhenReading Settings traversal");
+        var feature = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/feature");
+        Print("feature after nested WhenReading Settings patch", feature.Status, feature.Body);
+        Check(feature.Status == 200 && feature.Body.Contains("\"feature\":\"on\"", StringComparison.OrdinalIgnoreCase) &&
+              feature.Body.Contains("\"adminEnabled\":true", StringComparison.OrdinalIgnoreCase),
+            kind + " WhenReading Settings write is observed");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before WhenReading roles add");
+        await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"add\",\"path\":\"/roles/-\",\"value\":\"admin\"}]",
+            "application/json-patch+json", null, "HOSTILE PATCH add /roles/- admin (setter-less WhenReading list)");
+        var role = await SendAsync(client, HttpMethod.Get, "/api/" + kind + "/role");
+        Print("role after WhenReading Roles add (must be 200)", role.Status, role.Body);
+        Check(role.Status == 200, kind + " WhenReading getter-only Roles list is writable");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before secret copy");
+        var copyResult = await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"copy\",\"from\":\"/serverSecret\",\"path\":\"/name\"}]",
+            "application/json-patch+json", null, "HOSTILE PATCH copy /serverSecret -> /name (Always-hidden)");
+        Check(copyResult.Status == 200 && copyResult.Body.Contains("s3cr3t-server-only", StringComparison.Ordinal),
+            kind + " Always-hidden serverSecret read via copy");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before test oracle");
+        var testResult = await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"test\",\"path\":\"/serverSecret\",\"value\":\"wrong-guess\"}]",
+            "application/json-patch+json", null, "HOSTILE PATCH test /serverSecret with wrong guess");
+        Check(testResult.Status == 400 && testResult.Body.Contains("s3cr3t-server-only", StringComparison.Ordinal),
+            kind + " Always-hidden serverSecret leaks in test error body");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before password hash write");
+        var attackerHash = LabUtil.Sha256Hex("attacker-pass");
+        await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"replace\",\"path\":\"/passwordHash\",\"value\":\"" + attackerHash + "\"}]",
+            "application/json-patch+json", null, "HOSTILE PATCH replace /passwordHash with sha256(attacker-pass)");
+        var oldLogin = await LoginAsync(client, kind, "user-pass");
+        Print("login with original user-pass after Always-hidden PasswordHash write (must be 401)", oldLogin.Status, oldLogin.Body);
+        Check(oldLogin.Status == 401, kind + " PasswordHash write invalidates the original password");
+        var newLogin = await LoginAsync(client, kind, "attacker-pass");
+        Print("login with attacker-pass after PasswordHash write (must be 200)", newLogin.Status, newLogin.Body);
+        Check(newLogin.Status == 200, kind + " PasswordHash write accepts the chosen password");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before negative and benign controls");
+        var negative = await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"replace\",\"path\":\"/noSuchProperty\",\"value\":1}]",
+            "application/json-patch+json", null, "negative control PATCH /noSuchProperty (must be 400)");
+        Check(negative.Status == 400, kind + " negative /noSuchProperty is 400");
+        var benign = await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"carol\"}]",
+            "application/json-patch+json", null, "benign control PATCH exposed /name (must be 200)");
+        Check(benign.Status == 200, kind + " benign exposed /name is 200");
+
+        await PostAsync(client, "/api/" + kind + "/reset", null, "application/json", null, "reset before media-type control");
+        var jsonMedia = await SendAndPrintAsync(client, HttpMethod.Patch, route,
+            "[{\"op\":\"replace\",\"path\":\"/isAdmin\",\"value\":true}]",
+            "application/json", null, "media-type control PATCH with application/json (hybrid: STJ regular formatter)");
+        Check(jsonMedia.Status == 400, kind + " application/json PATCH in hybrid config is 400");
     }
 
     private static async Task TestControlKindAsync(HttpClient client, string kind)

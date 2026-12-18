@@ -9,5 +9,7 @@ Modes:
 - `--mode=hybrid`: the documented `NewtonsoftJsonPatchInputFormatter` insertion while
   `System.Text.Json` remains the app's normal input/output formatter.
 
-The self-test drives the app's own loopback Kestrel endpoint with `HttpClient` and
-prints the request/response matrix, loaded assembly SHA-256 values and PASS/FAIL lines.
+The lab compares Newtonsoft-annotated, dual-annotated, STJ-annotated, and
+STJ-`WhenReading` server-owned models. The self-test drives the app's own loopback Kestrel
+endpoint with `HttpClient` and prints the request/response matrix, the two contracts
+(Newtonsoft and System.Text.Json), loaded assembly SHA-256 values and PASS/FAIL lines.
