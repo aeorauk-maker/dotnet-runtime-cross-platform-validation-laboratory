@@ -1,0 +1,91 @@
+name: V4-E304 inert JSON Patch lab
+
+# Inert synthetic laboratory only. All traffic is loopback within the runner.
+# No real target, credential, customer data, external endpoint or secret is used.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'v4-e304-jsonpatch-final-*'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  probe:
+    name: "V4-E304 lab ${{ matrix.os }} sdk ${{ matrix.sdk }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            sdk: 11.0.101
+            tfm: net11.0
+          - os: ubuntu-latest
+            sdk: 10.0.405
+            tfm: net10.0
+          - os: windows-latest
+            sdk: 11.0.101
+            tfm: net11.0
+          - os: windows-latest
+            sdk: 10.0.405
+            tfm: net10.0
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned SDK (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version "${{ matrix.sdk }}" --install-dir "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}" --no-path
+          echo "DOTNET_ROOT=$RUNNER_TEMP/dotnet-${{ matrix.sdk }}" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/dotnet-${{ matrix.sdk }}" >> "$GITHUB_PATH"
+
+      - name: Install pinned SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $dir = Join-Path $env:RUNNER_TEMP 'dotnet-${{ matrix.sdk }}'
+          & $inst -Version '${{ matrix.sdk }}' -InstallDir $dir -NoPath
+          "$dir" | Out-File -FilePath $env:GITHUB_PATH -Append
+          "DOTNET_ROOT=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Show toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a || true
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet build poc/v4-e304-jsonpatch-final/jsonpatch-final.csproj -c Release \
+            -f "${{ matrix.tfm }}" -p:TargetFrameworks="${{ matrix.tfm }}" --nologo
+
+      - name: Run global and hybrid self-tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          DLL="poc/v4-e304-jsonpatch-final/bin/Release/${{ matrix.tfm }}/jsonpatch-final.dll"
+          test -f "$DLL"
+          dotnet "$DLL" --selftest --mode=global
+          dotnet "$DLL" --selftest --mode=hybrid
