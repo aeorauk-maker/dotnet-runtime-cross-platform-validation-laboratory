@@ -1,0 +1,153 @@
+name: V4-H025 LDAP referral credential lab (inert)
+run-name: V4-H025 inert LDAP referral credential lab on served System.DirectoryServices.Protocols
+
+# V4-H025, 2026-12-17. Inert synthetic lab. Loopback only. No network, no external
+# target, no real credentials, no customer data. Two synthetic loopback LDAP listeners:
+# A is the configured primary; it returns a search reference (or a referral result code)
+# pointing at B, a server-chosen referral target. The stock LdapConnection simple-bind
+# client is configured only with A and never with B. The lab records exactly what
+# bind (if any) reaches B. ReferralChasing=None and no-referral arms are controls.
+
+on:
+  push:
+    branches:
+      - v4-h025-ldap-referral-20261217
+    paths:
+      - ".github/workflows/v4-h025-ldap-referral.yml"
+      - "v4-h025/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      V4H025_DEBUG: "0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 and .NET 11 SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+
+      - name: Record runner, toolchain and native LDAP
+        shell: bash
+        run: |
+          set -eu
+          echo "RUNNER_OS=$RUNNER_OS RUNNER_NAME=$RUNNER_NAME"
+          echo "ImageOS=${ImageOS:-none} ImageVersion=${ImageVersion:-none}"
+          uname -a || true
+          dotnet --info
+          echo "--- native LDAP ---"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            dpkg-query -W libldap-2.6-0 2>/dev/null || true
+            dpkg-query -W libldap-common 2>/dev/null || true
+            dpkg-query -W libldap-2.5-0 2>/dev/null || true
+            ldconfig -p | grep -i 'libldap' || true
+            for f in /usr/lib/x86_64-linux-gnu/libldap-2.6.so.0 /usr/lib/x86_64-linux-gnu/libldap.so.2 /usr/lib/x86_64-linux-gnu/libldap-2.5.so.0; do
+              if [ -e "$f" ]; then echo "LIBLDAP_FILE $f sha256=$(sha256sum "$f" | cut -d' ' -f1)"; fi
+            done
+            echo "--- os release ---"
+            cat /etc/os-release | head -6 || true
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -NoProfile -Command '$w=Join-Path $env:SystemRoot "System32\wldap32.dll"; Write-Output ("WLDAP32_FILE_VERSION=" + [System.Diagnostics.FileVersionInfo]::GetVersionInfo($w).FileVersion); Write-Output ("WLDAP32_SHA256=" + (Get-FileHash -Algorithm SHA256 $w).Hash); Write-Output ("OS=" + [Environment]::OSVersion.VersionString)'
+          fi
+
+      - name: Publish net10.0 and net11.0 lab
+        shell: bash
+        run: |
+          set -eu
+          dotnet publish v4-h025/v4-h025-ldap-ref/v4-h025-ldap-ref.csproj -f net10.0 -c Release -o out/net10 --nologo
+          dotnet publish v4-h025/v4-h025-ldap-ref/v4-h025-ldap-ref.csproj -f net11.0 -c Release -o out/net11 --nologo
+          for tfm in net10 net11; do
+            dll="out/$tfm/System.DirectoryServices.Protocols.dll"
+            fv="$(powershell -NoProfile -Command "[System.Diagnostics.FileVersionInfo]::GetVersionInfo('$(cygpath -w "$dll" 2>/dev/null || echo "$dll")').FileVersion" 2>/dev/null || true)"
+            echo "LOADED_ASSEMBLY tfm=$tfm path=$dll fileVersion=${fv:-n/a} sha256=$( (sha256sum "$dll" 2>/dev/null || shasum -a 256 "$dll" 2>/dev/null) | cut -d' ' -f1)"
+            ls -l "$dll"
+          done
+          echo "--- package versions in project.assets.json ---"
+          grep -o '"System.DirectoryServices.Protocols/[0-9.]*"' v4-h025/v4-h025-ldap-ref/obj/project.assets.json | sort -u || true
+
+      - name: Generate synthetic CA and server certificate, install harness trust
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4h025-cert"
+          rm -rf "$CERTDIR"
+          mkdir -p "$CERTDIR"
+          dotnet out/net10/v4-h025-ldap-ref.dll gencerts "$CERTDIR"
+          ls -l "$CERTDIR"
+          echo "GEN_JSON_BEGIN"
+          cat "$CERTDIR/gen.json"
+          echo "GEN_JSON_END"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # OpenLDAP hashed-CA directory for the harness's synthetic root (lab only).
+            mkdir -p "$CERTDIR/ca"
+            H=$(openssl x509 -in "$CERTDIR/root.pem" -hash -noout)
+            HOLD=$(openssl x509 -in "$CERTDIR/root.pem" -subject_hash_old -noout)
+            cp "$CERTDIR/root.pem" "$CERTDIR/ca/$H.0"
+            cp "$CERTDIR/root.pem" "$CERTDIR/ca/$HOLD.0"
+            ls -l "$CERTDIR/ca"
+            echo "CA_HASH=$H CA_HASH_OLD=$HOLD"
+          else
+            # SChannel validates against the machine root store on the ephemeral runner.
+            certutil -addstore -f Root "$(cygpath -w "$CERTDIR/root.cer")"
+            powershell -NoProfile -Command 'Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4H025*"} | ForEach-Object { Write-Output ("TRUSTED_ROOT " + $_.Thumbprint + " " + $_.Subject) }'
+          fi
+
+      - name: Run inert referral arms on net10.0 and net11.0
+        shell: bash
+        run: |
+          set -eu
+          CERTDIR="$RUNNER_TEMP/v4h025-cert"
+          RESULTDIR="$RUNNER_TEMP/v4h025-results"
+          rm -rf "$RESULTDIR"
+          mkdir -p "$RESULTDIR"
+          ARMS="plain-default plain-default-ref10 plain-none noref tls-default tls-none"
+          for tfm in net10 net11; do
+            for arm in $ARMS; do
+              out="$RESULTDIR/${tfm}-${arm}.json"
+              if [ "$RUNNER_OS" = "Linux" ]; then
+                echo "=== RUN tfm=$tfm arm=$arm ==="
+                dotnet "out/$tfm/v4-h025-ldap-ref.dll" run "$arm" "$out" --certdir "$CERTDIR" --trusted-dir "$CERTDIR/ca" || echo "ARM_RC_NONZERO tfm=$tfm arm=$arm"
+              else
+                echo "=== RUN tfm=$tfm arm=$arm ==="
+                dotnet "out/$tfm/v4-h025-ldap-ref.dll" run "$arm" "$out" --certdir "$CERTDIR" || echo "ARM_RC_NONZERO tfm=$tfm arm=$arm"
+              fi
+              if [ -f "$out" ]; then echo "RESULT_PRESENT $out"; else echo "MISSING_RESULT tfm=$tfm arm=$arm"; fi
+            done
+          done
+          echo "=== SUMMARIES ==="
+          dotnet out/net10/v4-h025-ldap-ref.dll summarize "$RESULTDIR" | tee "$RESULTDIR/SUMMARY.txt"
+          echo "=== RESULT FILE HASHES ==="
+          (cd "$RESULTDIR" && (sha256sum * 2>/dev/null || shasum -a 256 * 2>/dev/null) || true)
+
+      - name: Remove harness trust and print final state
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -NoProfile -Command '$c=Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4H025*"}; foreach($x in $c){ certutil.exe -delstore Root $x.Thumbprint | Out-Null }; Write-Output ("HARNESS_ROOTS_AFTER_CLEANUP=" + ((Get-ChildItem Cert:\LocalMachine\Root | Where-Object {$_.Subject -like "*V4H025*"}).Count))' || true
+          else
+            echo "Linux harness used a private CA directory; no system trust modified."
+          fi
+          echo "V4-H025 inert lab complete. Loopback only; no external target."
