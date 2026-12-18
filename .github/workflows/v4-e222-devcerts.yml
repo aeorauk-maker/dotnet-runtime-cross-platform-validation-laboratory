@@ -1,0 +1,57 @@
+name: V4-E222 dotnet dev-certs export link/race (inert)
+
+on:
+  push:
+    branches: [v4-e222-devcerts-20261218T0928Z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v4-e222-devcerts
+  cancel-in-progress: false
+
+jobs:
+  linux-two-principal:
+    name: linux-two-principal (${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ["10.0.405", "11.0.101"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDK ${{ matrix.sdk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/e222-dotnet
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          sudo bash /tmp/dotnet-install.sh --version "${{ matrix.sdk }}" --install-dir /opt/e222-dotnet --no-path
+          sudo chmod -R a+rX /opt/e222-dotnet
+          echo "DOTNET_ROOT=/opt/e222-dotnet" >> "$GITHUB_ENV"
+          echo "/opt/e222-dotnet" >> "$GITHUB_PATH"
+          /opt/e222-dotnet/dotnet --list-sdks
+          /opt/e222-dotnet/dotnet --list-runtimes
+
+      - name: Run inert two-principal Linux export lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          date -u
+          uname -a
+          id
+          sudo env DOTNET_ROOT=/opt/e222-dotnet E222_RACE_TRIALS=12 bash v4-e222/linux.sh "${{ matrix.sdk }}"
+
+      - name: Save lab output for evidence (best effort)
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          sudo tar -C /srv -czf /tmp/e222-evidence.tgz e222 2>/dev/null || true
+          ls -la /tmp/e222-evidence.tgz 2>/dev/null || true
