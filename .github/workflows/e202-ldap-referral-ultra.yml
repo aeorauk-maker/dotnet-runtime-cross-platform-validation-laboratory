@@ -1,0 +1,35 @@
+name: Inert LDAP client referral lab (environment probe)
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - v4-e202-ldap-ultra-20261218
+    paths:
+      - ".github/workflows/e202-ldap-referral-ultra.yml"
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Probe Windows runner capabilities
+        shell: pwsh
+        run: |
+          Write-Output "RUNNER_OS=$env:RUNNER_OS RUNNER_IMAGE=$env:ImageOS $env:ImageVersion"
+          Write-Output "--- WSL ---"
+          try { & wsl.exe --status 2>&1 | Out-String | Write-Output } catch { Write-Output "WSL_STATUS_ERR $($_.Exception.Message)" }
+          try { & wsl.exe -l -v 2>&1 | Out-String | Write-Output } catch { Write-Output "WSL_LIST_ERR $($_.Exception.Message)" }
+          Write-Output "--- Docker ---"
+          try { & docker version 2>&1 | Out-String | Write-Output } catch { Write-Output "DOCKER_ERR $($_.Exception.Message)" }
+          Write-Output "--- Java ---"
+          try { & java -version 2>&1 | Out-String | Write-Output } catch { Write-Output "JAVA_ERR" }
+          Write-Output "--- Package managers ---"
+          foreach ($c in @('choco','winget','scoop')) { $cmd = Get-Command $c -ErrorAction SilentlyContinue; if ($cmd) { Write-Output "$c=$($cmd.Source)" } else { Write-Output "$c=absent" } }
+          Write-Output "--- Preinstalled LDAP ---"
+          foreach ($c in @('slapd','ldapadd','ldapsearch','dsconfig')) { $cmd = Get-Command $c -ErrorAction SilentlyContinue; if ($cmd) { Write-Output "$c=$($cmd.Source)" } else { Write-Output "$c=absent" } }
+          Write-Output "--- AD LDS feature ---"
+          try { Get-WindowsFeature ADLDS -ErrorAction Stop | Format-List | Out-String | Write-Output } catch { Write-Output "ADLDS_FEATURE_ERR $($_.Exception.Message)" }
+          Write-Output "--- Local users ---"
+          whoami
+          Get-LocalUser | Select-Object Name,Enabled | Format-Table | Out-String | Write-Output
