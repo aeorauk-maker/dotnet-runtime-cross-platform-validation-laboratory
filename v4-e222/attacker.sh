@@ -69,6 +69,14 @@ case "$action" in
   race)
     exec /tmp/e222-race-mt "${1:?}" "${2:?}" "${3:-8}"
     ;;
+  procwatch)
+    out="${1:?}"
+    { for p in $(pgrep -u e222victim 2>/dev/null); do
+        printf 'PID=%s ' "$p"
+        tr '\0' ' ' < "/proc/$p/cmdline" 2>&1 || true
+        echo
+      done; } > "$out"
+    ;;
   procscan)
     out="${1:?}"; duration="${2:-20}"
     end=$((SECONDS + duration))

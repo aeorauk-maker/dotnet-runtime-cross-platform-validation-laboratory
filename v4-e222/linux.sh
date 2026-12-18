@@ -210,11 +210,23 @@ rm -f "$CAPFILE" "$CAPFILE.cmdline"
 run_attacker procscan "$CAPFILE" 15 > "$WRAP/procscan.log" 2>&1 &
 SCANPID=$!
 sleep 0.20
-run_victim "$VICTIM_TMPFS" --export-path "$BASE/share-pfx/cert.pfx" -p "$PFXPASS" > "$WRAP/armF.log" 2>&1
+run_victim "$VICTIM_TMPFS" --export-path "$BASE/share-pfx/cert.pfx" -p "$PFXPASS" > "$WRAP/armF.log" 2>&1 &
+VJOB=$!
+rm -f "$BASE"/attacker/pfx/watch-*.txt
+for j in 1 2 3 4 5 6 7 8; do
+  sleep 0.35
+  run_attacker procwatch "$BASE/attacker/pfx/watch-$j.txt" >/dev/null 2>&1 || true
+done
+wait "$VJOB"
 VRC=$?
 for _ in $(seq 1 30); do [ -s "$CAPFILE" ] && break; sleep 0.10; done
 kill "$SCANPID" 2>/dev/null || true
 wait "$SCANPID" 2>/dev/null || true
+echo "E222|ARM_F|PROCSCAN_LOG=$(tail -1 "$WRAP/procscan.log" 2>/dev/null | tr -d '\r')"
+for f in "$BASE"/attacker/pfx/watch-*.txt; do
+  [ -f "$f" ] || continue
+  sed -e "s/$PFXPASS/<SYNTHETIC-PW>/g" "$f" | grep -a 'dev-certs' | sort -u | sed 's/^/E222|ARM_F|PFX_WATCH|/'
+done
 CAP="$(cat "$CAPFILE" 2>/dev/null || true)"
 if [ "$CAP" = "$PFXPASS" ]; then CAP_MATCH=yes; else CAP_MATCH=no; fi
 log "ARM_F|victim_rc=$VRC|proc_capture_password=$CAP_MATCH|captured_cmdline_sha256=$(sha256sum "$CAPFILE.cmdline" 2>/dev/null | cut -d' ' -f1)|last=$(tail -1 "$WRAP/armF.log" | tr -d '\r')"
