@@ -1,0 +1,29 @@
+# V4-H044 inert lab: served dotnet-counters 10.0.750501 output-custody (append) test.
+# Synthetic markers, root-owned sentinel files, no real target/credential/customer data.
+name: V4-H044 dotnet-counters output custody lab (inert)
+run-name: "V4-H044 - served dotnet-counters output custody (inert)"
+on:
+  push:
+    branches: [ v4-h044-counters-custody-20261218T0425Z ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run inert lab
+        shell: bash
+        run: |
+          set -uo pipefail
+          bash v4-h044-counters-custody/run.sh 2>&1 | tee /tmp/v4h044-counters-custody.log
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          echo "V4-H044 inert dotnet-counters lab complete. See step log for V4H044 lines." >> "$GITHUB_STEP_SUMMARY"
