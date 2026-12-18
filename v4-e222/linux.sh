@@ -36,6 +36,7 @@ run_attacker_cmd() { sudo -u "$AUSER" bash -c "$1"; }
 rm -rf /opt/e222; mkdir -p /opt/e222/lab
 cp "$LAB/attacker.sh" /opt/e222/lab/attacker.sh
 cp "$LAB/race_mt.c" /opt/e222/lab/race_mt.c
+cp "$LAB/tls_token_server.py" /opt/e222/lab/tls_token_server.py
 chmod -R a+rX /opt/e222
 ATK_SH=/opt/e222/lab/attacker.sh
 run_attacker() { sudo -u "$AUSER" bash "$ATK_SH" "$@"; }
@@ -80,6 +81,32 @@ log "BASELINE|rc=$RC|last=$(tail -1 "$WRAP/prepare.log" | tr -d '\r')"
 stat -c 'E222|BASELINE|file=%n|type=%F|mode=%a|owner=%U|size=%s' "$BASE/private/baseline.pem" "$BASE/private/baseline.key"
 log "BASELINE|pem_sha256=$(sha256sum "$BASE/private/baseline.pem" | cut -d' ' -f1)|key_sha256=$(sha256sum "$BASE/private/baseline.key" | cut -d' ' -f1)"
 run_attacker read "$BASE/private/baseline.key" | sed 's/^/E222|BASELINE|/'
+
+# ---- /proc cross-user visibility diagnostic ----
+log "PROC|mount=$(grep -m1 ' /proc ' /proc/mounts 2>/dev/null || true)"
+log "PROC|yama_ptrace_scope=$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo n/a)"
+sudo -u "$VUSER" python3 -c 'import time; time.sleep(20)' "E222-PROC-MARKER-$SDK" >/dev/null 2>&1 &
+PYPID=$!
+sleep 0.3
+VPID="$(pgrep -u "$VUSER" -f 'E222-PROC-MARKER' | head -1 || true)"
+if [ -n "$VPID" ]; then
+  log "PROC|victim_pid=$VPID"
+  ls -l "/proc/$VPID/cmdline" 2>&1 | sed 's/^/E222|PROC|LS|/'
+  run_attacker_cmd "cat '/proc/$VPID/cmdline' | tr '\0' ' '" > "$WRAP/proc-read.txt" 2>&1
+  if [ -s "$WRAP/proc-read.txt" ]; then log "PROC|attacker_cmdline_read=yes|bytes=$(wc -c < "$WRAP/proc-read.txt")"; else log "PROC|attacker_cmdline_read=no"; fi
+  run_attacker_cmd "ps -o user,pid,args -p $VPID" 2>&1 | sed 's/^/E222|PROC|PS|/' || true
+else
+  log "PROC|victim_pid=notfound"
+fi
+kill "$PYPID" 2>/dev/null || true; wait "$PYPID" 2>/dev/null || true
+# Isolate the scanner on a long-lived victim process that carries dev-certs-style argv.
+sudo -u "$VUSER" python3 -c 'import time; time.sleep(20)' dev-certs -p E222-PROC-PASS >/dev/null 2>&1 &
+PYPID2=$!
+sleep 0.3
+rm -f "$BASE/attacker/proc-test.pw" "$BASE/attacker/proc-test.pw.cmdline"
+run_attacker procscan "$BASE/attacker/proc-test.pw" 3 > "$WRAP/proc-test.log" 2>&1 || true
+if [ -s "$BASE/attacker/proc-test.pw" ]; then log "PROC|scanner_on_synthetic_process=found"; else log "PROC|scanner_on_synthetic_process=notfound"; fi
+kill "$PYPID2" 2>/dev/null || true; wait "$PYPID2" 2>/dev/null || true
 
 # ---- Arm A: cross-filesystem deterministic pre-plant (PEM, non-sticky shared dir) ----
 log "ARM|A_cross_fs_preplant_pem|tmpdev=$VICTIM_TMPFS"
@@ -222,5 +249,39 @@ kill "$SPID2" 2>/dev/null || true
 wait "$SPID2" 2>/dev/null || true
 if grep -q 'verify error' "$WRAP/tls-client-decoy.log" || ! grep -q 'Verify return code: 0 (ok)' "$WRAP/tls-client-decoy.log"; then DECOY=denied; else DECOY=unexpected_accept; fi
 log "TLS|decoy_client_rc=$CRC2|victim_client_decoy=$DECOY"
+
+# ---- Arm H: trusted-origin impersonation -> synthetic bearer-token capture ----
+log "ARM|H_trusted_origin_token_capture"
+PORT3="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+TOKOUT="$BASE/attacker/token-capture.json"
+rm -f "$TOKOUT" "$TOKOUT.ready"
+sudo -u "$AUSER" timeout 25 python3 /opt/e222/lab/tls_token_server.py "$PORT3" "$CERT" "$KEY" "$TOKOUT" > "$WRAP/token-server.log" 2>&1 &
+TPID=$!
+for _ in $(seq 1 100); do [ -f "$TOKOUT.ready" ] && break; sleep 0.10; done
+TOKEN='E222-SYNTHETIC-SESSION-TOKEN-9F3A'
+EXPECT="$(printf 'Bearer %s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
+sudo -u "$VUSER" env HOME="$VHOME" timeout 15 curl -sS --max-time 10 --fail --cacert "$BASE/out/cert-public.pem" --resolve "localhost:$PORT3:127.0.0.1" -H "Authorization: Bearer $TOKEN" "https://localhost:$PORT3/e222-token" > "$WRAP/token-client.log" 2>&1
+CRC3=$?
+wait "$TPID" 2>/dev/null || true
+if [ -f "$TOKOUT" ]; then
+  CAPHASH="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("authorization_sha256",""))' "$TOKOUT" 2>/dev/null || true)"
+  if [ "$CAPHASH" = "$EXPECT" ]; then TOKEN_CAPTURE=yes; else TOKEN_CAPTURE=no; fi
+  log "TOKEN|server_principal=$AUSER|client_principal=$VUSER|client_rc=$CRC3|token_capture=$TOKEN_CAPTURE|auth_hash=$CAPHASH"
+else
+  log "TOKEN|server_principal=$AUSER|client_principal=$VUSER|client_rc=$CRC3|token_capture=no|no_server_log|client_tail=$(tail -2 "$WRAP/token-client.log" | tr '\n' ' ')"
+fi
+
+# Decoy-token control: the same trusting client must refuse a different self-signed cert.
+PORT4="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+TOKOUT2="$BASE/attacker/token-decoy.json"
+rm -f "$TOKOUT2" "$TOKOUT2.ready"
+sudo -u "$AUSER" timeout 12 python3 /opt/e222/lab/tls_token_server.py "$PORT4" "$BASE/out/decoy.pem" "$BASE/out/decoy.key" "$TOKOUT2" > "$WRAP/token-decoy-server.log" 2>&1 &
+TPID2=$!
+for _ in $(seq 1 60); do [ -f "$TOKOUT2.ready" ] && break; sleep 0.10; done
+sudo -u "$VUSER" env HOME="$VHOME" timeout 12 curl -sS --max-time 8 --fail --cacert "$BASE/out/cert-public.pem" --resolve "localhost:$PORT4:127.0.0.1" -H "Authorization: Bearer $TOKEN" "https://localhost:$PORT4/e222-token" > "$WRAP/token-decoy-client.log" 2>&1
+CRC4=$?
+kill "$TPID2" 2>/dev/null || true; wait "$TPID2" 2>/dev/null || true
+if [ -f "$TOKOUT2" ]; then TOKEN_DECOY_CAPTURE=yes; else TOKEN_DECOY_CAPTURE=no; fi
+log "TOKEN_DECOY|client_rc=$CRC4|token_capture=$TOKEN_DECOY_CAPTURE"
 
 log "END|utc=$(date -u +%FT%TZ)|race_wins=$WIN/$TRIALS|pfx_password_capture=$CAP_MATCH"
