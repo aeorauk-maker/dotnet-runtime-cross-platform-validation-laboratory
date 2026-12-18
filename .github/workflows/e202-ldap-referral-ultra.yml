@@ -159,22 +159,22 @@ jobs:
           if ($seedRc -ne 0) { throw "OpenDJ seed failed rc=$seedRc" }
           $reach10 = Join-Path $PWD 'out/net10/v4-e202-ldap.dll'
           $reach11 = Join-Path $PWD 'out/net11/v4-e202-ldap.dll'
-          & dotnet $reach10 reach (Join-Path $resultDir 'reach-baseline-net10.json') --label baseline-net10 --arm attack --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-baseline-net10.json') --label baseline-net10 --arm attack --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
           Write-Output "REACH_RC_BASELINE=$LASTEXITCODE"
           Start-Sleep -Seconds 2
           $refOut = & $ldapModify -h localhost -p $env:PRIMARY_LDAP_PORT -D 'uid=writer,ou=people,dc=example,dc=com' -w 'V4E202-Writer-Pass-3f19!aa' --filename $referral 2>&1
           $refRc = $LASTEXITCODE
           $refOut | Tee-Object -FilePath (Join-Path $resultDir 'opendj-plant-referral-windows.log') | Out-Host
           if ($refRc -ne 0) { throw "OpenDJ referral plant failed rc=$refRc" }
-          & dotnet $reach10 reach (Join-Path $resultDir 'reach-attack-net10.json') --label attack-net10 --arm attack --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-attack-net10.json') --label attack-net10 --arm attack --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
           Write-Output "REACH_RC_ATTACK10=$LASTEXITCODE"
           Start-Sleep -Seconds 2
-          & dotnet $reach11 reach (Join-Path $resultDir 'reach-attack-net11.json') --label attack-net11 --arm attack --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          & dotnet $reach11 reach (Join-Path $resultDir 'reach-attack-net11.json') --label attack-net11 --arm attack --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
           Write-Output "REACH_RC_ATTACK11=$LASTEXITCODE"
           Start-Sleep -Seconds 2
-          & dotnet $reach10 reach (Join-Path $resultDir 'reach-control-none-net10.json') --label control-none-net10 --arm none --certdir $certDir --primary-host localhost --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
+          & dotnet $reach10 reach (Join-Path $resultDir 'reach-control-none-net10.json') --label control-none-net10 --arm none --certdir $certDir --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --listen-port $env:B_PORT --referral-host ref-target.test
           Write-Output "REACH_RC_NONE=$LASTEXITCODE"
-          & dotnet $reach10 protected (Join-Path $resultDir 'protected-write-net10.json') --primary-host localhost --primary-port $env:PRIMARY_PORT --writer-dn 'uid=writer,ou=people,dc=example,dc=com' --writer-password 'V4E202-Writer-Pass-3f19!aa' --service-dn 'CN=v4h025-synthetic-svc,DC=example,dc=com' --service-password 'V4H025-synthetic-password-29c1f7'
+          & dotnet $reach10 protected (Join-Path $resultDir 'protected-write-net10.json') --primary-host 127.0.0.1 --primary-port $env:PRIMARY_PORT --writer-dn 'uid=writer,ou=people,dc=example,dc=com' --writer-password 'V4E202-Writer-Pass-3f19!aa' --service-dn 'CN=v4h025-synthetic-svc,DC=example,dc=com' --service-password 'V4H025-synthetic-password-29c1f7'
           Write-Output "PROTECTED_RC=$LASTEXITCODE"
           Copy-Item (Join-Path $dj 'logs/access') (Join-Path $resultDir 'opendj-access-windows.log')
           Copy-Item (Join-Path $dj 'logs/server.out') (Join-Path $resultDir 'opendj-server-windows.log')
@@ -282,9 +282,6 @@ jobs:
               run_arm "$tfm" "$arm"
             done
           done
-          for arm in host-plain-refldaps-callbackallow host-plain-refldaps-callbackanon plain-refldaps-callbackallow; do
-            run_arm net10 "$arm"
-          done
 
       - name: Setup stock OpenDJ 5.2.1 local synthetic directory
         shell: bash
@@ -324,15 +321,15 @@ jobs:
           DJ="$RUNNER_TEMP/e202-opendj/opendj"
           sed "s/__B_PORT__/$B_PORT/g" e202-ldap/referral.ldif > "$RUNNER_TEMP/referral.ldif"
           "$DJ/bin/ldapmodify" -h localhost -p "$PRIMARY_LDAP_PORT" -D 'cn=Directory Manager' -w "$ROOT_PW" --filename e202-ldap/seed.ldif 2>&1 | tee "$RESULTDIR/opendj-seed-linux.log"
-          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-baseline-net10.json" --label baseline-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_BASELINE=$?"
+          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-baseline-net10.json" --label baseline-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_BASELINE=$?"
           sleep 2
           "$DJ/bin/ldapmodify" -h localhost -p "$PRIMARY_LDAP_PORT" -D 'uid=writer,ou=people,dc=example,dc=com' -w 'V4E202-Writer-Pass-3f19!aa' --filename "$RUNNER_TEMP/referral.ldif" 2>&1 | tee "$RESULTDIR/opendj-plant-referral-linux.log"
-          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-attack-net10.json" --label attack-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK10=$?"
+          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-attack-net10.json" --label attack-net10 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK10=$?"
           sleep 2
-          dotnet out/net11/v4-e202-ldap.dll reach "$RESULTDIR/reach-attack-net11.json" --label attack-net11 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK11=$?"
+          dotnet out/net11/v4-e202-ldap.dll reach "$RESULTDIR/reach-attack-net11.json" --label attack-net11 --arm attack --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_ATTACK11=$?"
           sleep 2
-          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-control-none-net10.json" --label control-none-net10 --arm none --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_NONE=$?"
-          dotnet out/net10/v4-e202-ldap.dll protected "$RESULTDIR/protected-write-net10.json" --trusted-dir "$CADIR" --primary-host localhost --primary-port "$PRIMARY_PORT" --writer-dn 'uid=writer,ou=people,dc=example,dc=com' --writer-password 'V4E202-Writer-Pass-3f19!aa' --service-dn 'CN=v4h025-synthetic-svc,DC=example,dc=com' --service-password 'V4H025-synthetic-password-29c1f7' || echo "PROTECTED_RC=$?"
+          dotnet out/net10/v4-e202-ldap.dll reach "$RESULTDIR/reach-control-none-net10.json" --label control-none-net10 --arm none --certdir "$CERTDIR" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --listen-port "$B_PORT" --referral-host ref-target.test || echo "REACH_RC_NONE=$?"
+          dotnet out/net10/v4-e202-ldap.dll protected "$RESULTDIR/protected-write-net10.json" --trusted-dir "$CADIR" --primary-host 127.0.0.1 --primary-port "$PRIMARY_PORT" --writer-dn 'uid=writer,ou=people,dc=example,dc=com' --writer-password 'V4E202-Writer-Pass-3f19!aa' --service-dn 'CN=v4h025-synthetic-svc,DC=example,dc=com' --service-password 'V4H025-synthetic-password-29c1f7' || echo "PROTECTED_RC=$?"
           cp "$DJ/logs/access" "$RESULTDIR/opendj-access-linux.log"
           cp "$DJ/logs/server.out" "$RESULTDIR/opendj-server-linux.log"
           tail -80 "$RESULTDIR/opendj-access-linux.log"

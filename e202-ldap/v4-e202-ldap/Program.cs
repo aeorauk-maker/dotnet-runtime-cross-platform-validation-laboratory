@@ -259,6 +259,7 @@ internal static class Program
             ["bReceivedSyntheticDn"] = bBinds.Any(e => (bool?)e["dnMatches"] == true),
             ["bReceivedSyntheticCredential"] = bSyntheticCredential,
             ["bReceivedAnyPasswordBytes"] = bAnyPasswordBytes,
+            ["bReceivedAnonymousBind"] = bBinds.Any(e => ((string?)e["dn"] ?? "").Length == 0 && ((int?)e["passwordLength"] ?? 0) == 0),
             ["bReceivedSaslBind"] = bSaslBind,
             ["bSearchRequests"] = EventsFor("B", "search").Count,
             ["bEntryReturnedToClient"] = client.TryGetValue("entryDns", out object? ed) && ed is string[] arr && arr.Any(s => s.Contains("from-B", StringComparison.Ordinal)),
@@ -600,7 +601,7 @@ internal static class Program
         string label = GetOpt(args, "--label") ?? GetOpt(args, "--arm") ?? "attack";
         string arm = GetOpt(args, "--arm") ?? "attack";
         bool none = arm == "none";
-        string primaryHost = GetOpt(args, "--primary-host") ?? "localhost";
+        string primaryHost = GetOpt(args, "--primary-host") ?? "127.0.0.1";
         int primaryPort = int.Parse(GetOpt(args, "--primary-port") ?? "16360");
         string serviceDn = GetOpt(args, "--service-dn") ?? SyntheticDn;
         string servicePassword = GetOpt(args, "--service-password") ?? SyntheticPassword;
@@ -755,7 +756,7 @@ internal static class Program
     {
         string outPath = args[1];
         string? trustedDir = GetOpt(args, "--trusted-dir");
-        string primaryHost = GetOpt(args, "--primary-host") ?? "localhost";
+        string primaryHost = GetOpt(args, "--primary-host") ?? "127.0.0.1";
         int primaryPort = int.Parse(GetOpt(args, "--primary-port") ?? "16360");
         string targetDn = GetOpt(args, "--target-dn") ?? "cn=protected-service-data,dc=example,dc=com";
         string writerDn = GetOpt(args, "--writer-dn") ?? "uid=writer,ou=people,dc=example,dc=com";
@@ -825,8 +826,10 @@ internal static class Program
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
         File.WriteAllText(outPath, JsonSerializer.Serialize(result, JsonOpts));
-        Console.WriteLine("PROTECTED writer=" + ((Dictionary<string, object?>)result["writerAttempt"]!)["modifyOutcome"]
-            + " service=" + ((Dictionary<string, object?>)result["serviceAttempt"]!)["modifyOutcome"]);
+        var writerAttempt = (Dictionary<string, object?>)result["writerAttempt"]!;
+        var serviceAttempt = (Dictionary<string, object?>)result["serviceAttempt"]!;
+        Console.WriteLine("PROTECTED writer=" + (writerAttempt.TryGetValue("modifyOutcome", out object? wo) ? Convert.ToString(wo) : "bindfailed:" + Convert.ToString(writerAttempt.GetValueOrDefault("bindError")))
+            + " service=" + (serviceAttempt.TryGetValue("modifyOutcome", out object? so) ? Convert.ToString(so) : "bindfailed:" + Convert.ToString(serviceAttempt.GetValueOrDefault("bindError"))));
         return 0;
     }
 
