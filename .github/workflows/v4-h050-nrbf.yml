@@ -1,0 +1,61 @@
+name: V4-H050 NRBF decoder boundary (inert)
+
+on:
+  push:
+    branches: ['v4-h050-nrbf-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  v4-h050-nrbf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install .NET SDK 11.0.101 (served 11.0.1 train)
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version 11.0.101 --install-dir "$HOME/dotnet11" --no-path
+          "$HOME/dotnet11/dotnet" --version
+          "$HOME/dotnet11/dotnet" --list-runtimes
+
+      - name: Install .NET SDK 10.0.405 (served 10.0.16 train)
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version 10.0.405 --install-dir "$HOME/dotnet10" --no-path
+          "$HOME/dotnet10/dotnet" --version
+          "$HOME/dotnet10/dotnet" --list-runtimes
+
+      - name: Environment
+        run: |
+          uname -a
+          cat /etc/os-release | head -5
+          openssl version || true
+
+      - name: Build and run net11.0 (System.Formats.Nrbf 11.0.1)
+        working-directory: v4-h050/nrbf-probe/p11
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/dotnet11:$PATH"
+          export DOTNET_ROOT="$HOME/dotnet11"
+          dotnet restore --nologo
+          dotnet build -c Release --no-restore
+          dotnet run -c Release --no-build
+
+      - name: Build and run net10.0 (System.Formats.Nrbf 10.0.16)
+        working-directory: v4-h050/nrbf-probe/p10
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/dotnet10:$PATH"
+          export DOTNET_ROOT="$HOME/dotnet10"
+          dotnet restore --nologo
+          dotnet build -c Release --no-restore
+          dotnet run -c Release --no-build
