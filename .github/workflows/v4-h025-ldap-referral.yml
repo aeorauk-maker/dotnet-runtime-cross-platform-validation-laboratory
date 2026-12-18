@@ -139,6 +139,22 @@ jobs:
           dotnet out/net10/v4-h025-ldap-ref.dll summarize "$RESULTDIR" | tee "$RESULTDIR/SUMMARY.txt"
           echo "=== RESULT FILE HASHES ==="
           (cd "$RESULTDIR" && (sha256sum * 2>/dev/null || shasum -a 256 * 2>/dev/null) || true)
+          echo "=== WINNING-ARM JSON RECEIPTS (refldaps-default) ==="
+          for f in "$RESULTDIR"/net10-*-refldaps-default.json "$RESULTDIR"/net11-*-refldaps-default.json; do
+            if [ -f "$f" ]; then
+              echo "=== JSON_BEGIN $(basename "$f")"
+              cat "$f"
+              echo "=== JSON_END $(basename "$f")"
+            fi
+          done
+
+      - name: Upload result receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4-h025-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/v4h025-results
+          if-no-files-found: warn
 
       - name: Remove harness trust and print final state
         if: always()
