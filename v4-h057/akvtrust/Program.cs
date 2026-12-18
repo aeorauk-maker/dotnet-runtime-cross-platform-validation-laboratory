@@ -49,7 +49,31 @@ static class Program
             case "repair":
                 RepairModel();
                 break;
+            case "encrypt":
+                EncryptArm(endpoint, path);
+                break;
         }
+    }
+
+    static void EncryptArm(string endpoint, string path)
+    {
+        var cred = new MarkerCredential();
+        object provider = MakeProvider(cred, new[] { endpoint });
+        byte[] cek = new byte[32];
+        for (int i = 0; i < cek.Length; i++) cek[i] = (byte)(i + 1);
+        Console.WriteLine($"CUSTOM_ENDPOINT={endpoint} PATH={path}");
+        Console.WriteLine($"CEK_HEX={Convert.ToHexString(cek)}");
+        try
+        {
+            var wrapped = ((SqlColumnEncryptionAzureKeyVaultProvider)provider)
+                .EncryptColumnEncryptionKey(path, "RSA_OAEP", cek);
+            Console.WriteLine($"ENCRYPT_RETURNED {wrapped.Length} bytes");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"ENCRYPT_THREW {ex.GetType().Name}: {FirstLine(ex.Message)}");
+        }
+        Console.WriteLine($"GetToken_CALLS={cred.Calls}");
     }
 
     static object MakeProvider(TokenCredential cred, string[]? endpoints)

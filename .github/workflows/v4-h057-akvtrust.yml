@@ -83,3 +83,21 @@ jobs:
           sleep 2
           echo "=== TLS SERVER LOG ==="
           cat server.log 2>/dev/null || echo "(no requests logged)"
+
+      - name: Key material arm (unauthenticated key GET then wrapkey POST)
+        working-directory: v4-h057/akvtrust
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/dotnet11:$PATH"
+          export DOTNET_ROOT="$HOME/dotnet11"
+          rm -f keyhost.log
+          python3 fake_akv_keyhost.py keyhost.log 8898 server.crt server.key &
+          SRV=$!
+          trap 'kill $SRV 2>/dev/null || true' EXIT
+          sleep 2
+          echo "=== ARM: EncryptColumnEncryptionKey, trusted keys.localhost, host evilkeys.localhost ==="
+          SSL_CERT_FILE="$PWD/ca.crt" SSL_CERT_DIR=/nonexistent \
+            dotnet bin/Release/net11.0/akvprobe.dll encrypt keys.localhost "https://evilkeys.localhost:8898/keys/k" || true
+          sleep 2
+          echo "=== KEYHOST LOG ==="
+          cat keyhost.log 2>/dev/null || echo "(no requests logged)"
