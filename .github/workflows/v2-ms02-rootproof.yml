@@ -128,7 +128,7 @@ jobs:
           clang -O2 -o "$LAB/bin/monitor" poc/v2-ms02-rootproof/monitor.c
           cp poc/v2-ms02-rootproof/root-launcher.sh "$LAB/root/root-launcher.sh"
           chmod 755 "$LAB" "$LAB/bin" "$LAB/root" "$LAB/victims" "$LAB/bin/monitor" "$LAB/root/root-launcher.sh"
-          chown v2attacker:staff "$LAB/attacker-cwd"
+          /usr/bin/sudo -n /usr/sbin/chown v2attacker:staff "$LAB/attacker-cwd"
           chmod 755 "$LAB/attacker-cwd"
           echo "V2MS02_LAB_READY monitor=$(shasum -a 256 "$LAB/bin/monitor" | awk '{print $1}')"
 
