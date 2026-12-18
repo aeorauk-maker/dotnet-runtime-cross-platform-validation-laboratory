@@ -77,6 +77,16 @@ try {
   $baseOut = & whoami.exe /groups | Out-String
   Log "ENV|runner_admin_group=$($baseOut -match 'BUILTIN\\Administrators')"
 
+  # Create the non-admin attacker account before ACLs reference it.
+  if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $User -ErrorAction SilentlyContinue }
+  $pwText = [Guid]::NewGuid().ToString('N') + '!aA1'
+  $sec = ConvertTo-SecureString $pwText -AsPlainText -Force
+  New-LocalUser -Name $User -Password $sec -PasswordNeverExpires -AccountNeverExpires | Out-Null
+  $script:UserCreated = $true
+  $script:Credential = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$User", $sec)
+  $adminMembers = @(Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\$User" })
+  Log "USER|name=$User|admin_membership=$($adminMembers.Count)"
+
   if (Test-Path -LiteralPath $Base) { Remove-Item -Recurse -Force -LiteralPath $Base -ErrorAction SilentlyContinue }
   New-Item -ItemType Directory -Force -Path $Base | Out-Null
   & icacls $Base /grant 'BUILTIN\Users:(RX)' | Out-Null
@@ -95,15 +105,6 @@ try {
   Log "ACL|atk=$(((& icacls $Atk) -join '|'))"
   Log "ACL|private=$(((& icacls $Private) -join '|'))"
 
-  # Create the non-admin attacker account.
-  if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $User -ErrorAction SilentlyContinue }
-  $pwText = [Guid]::NewGuid().ToString('N') + '!aA1'
-  $sec = ConvertTo-SecureString $pwText -AsPlainText -Force
-  New-LocalUser -Name $User -Password $sec -PasswordNeverExpires -AccountNeverExpires | Out-Null
-  $script:UserCreated = $true
-  $script:Credential = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$User", $sec)
-  $adminMembers = @(Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\$User" })
-  Log "USER|name=$User|admin_membership=$($adminMembers.Count)"
   $atkWho = Invoke-Atk 'hash' (Join-Path $Atk 'nonexistent') '' '' 'whoami.log'
 
   # Install the exact SDK train.
