@@ -222,6 +222,8 @@ async Task RunQuicArm(string label)
         var clientOptions = new QuicClientConnectionOptions
         {
             RemoteEndPoint = listener.LocalEndPoint,
+            DefaultCloseErrorCode = 0,
+            DefaultStreamErrorCode = 0,
             ClientAuthenticationOptions = new SslClientAuthenticationOptions
             {
                 ApplicationProtocols = new List<SslApplicationProtocol> { proto },
