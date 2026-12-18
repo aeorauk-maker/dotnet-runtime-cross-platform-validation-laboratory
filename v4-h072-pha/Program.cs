@@ -86,8 +86,7 @@ internal static class Program
 
             using SslStream clientSsl = new(
                 new NetworkStream(clientUnderlying, ownsSocket: false),
-                leaveInnerStreamOpen: false,
-                static (_, _, _, _) => true);
+                leaveInnerStreamOpen: false);
 
             Task clientAuth = clientSsl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
