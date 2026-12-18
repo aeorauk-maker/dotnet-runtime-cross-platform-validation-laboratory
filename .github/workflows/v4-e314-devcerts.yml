@@ -1,0 +1,84 @@
+name: V4-E314 dotnet dev-certs export lab (inert)
+run-name: V4-E314 dotnet dev-certs export lab (inert)
+
+on:
+  push:
+    branches: [ v4-e314-devcerts-20261218T1210Z ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  linux:
+    name: linux-two-principal (${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ["10.0.405", "11.0.101"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDK ${{ matrix.sdk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/e314-dotnet
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          sudo bash /tmp/dotnet-install.sh --version "${{ matrix.sdk }}" --install-dir /opt/e314-dotnet --no-path
+          sudo chmod -R a+rX /opt/e314-dotnet
+          echo "DOTNET_ROOT=/opt/e314-dotnet" >> "$GITHUB_ENV"
+          echo "/opt/e314-dotnet" >> "$GITHUB_PATH"
+          /opt/e314-dotnet/dotnet --list-sdks
+          /opt/e314-dotnet/dotnet --list-runtimes
+
+      - name: Run inert Linux two-principal export lab
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo env DOTNET_ROOT=/opt/e314-dotnet bash v4-e314/linux.sh "${{ matrix.sdk }}" 2>&1 | tee "$RUNNER_TEMP/v4e314-linux-${{ matrix.sdk }}.log"
+
+      - name: Upload Linux lab log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4e314-linux-${{ matrix.sdk }}-log
+          path: ${{ runner.temp }}/v4e314-linux-${{ matrix.sdk }}.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  windows:
+    name: windows-two-principal (${{ matrix.sdk }})
+    runs-on: windows-2025
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ["10.0.405", "11.0.101"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run inert Windows two-principal export lab
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File v4-e314/windows.ps1 -Sdk "${{ matrix.sdk }}" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\v4e314-windows-${{ matrix.sdk }}.log"
+          exit $LASTEXITCODE
+
+      - name: Upload Windows lab log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4e314-windows-${{ matrix.sdk }}-log
+          path: ${{ runner.temp }}/v4e314-windows-${{ matrix.sdk }}.log
+          if-no-files-found: warn
+          retention-days: 7
