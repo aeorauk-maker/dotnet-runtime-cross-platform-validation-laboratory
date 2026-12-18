@@ -1,0 +1,41 @@
+name: V4-H057 X25519 low-order and HPKE boundary probe (inert)
+
+on:
+  push:
+    branches: ['v4-h057-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  v4-h057:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install .NET SDK 11.0.101 (served 11.0.1 train)
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version 11.0.101 --install-dir "$HOME/dotnet11" --no-path
+          "$HOME/dotnet11/dotnet" --version
+          "$HOME/dotnet11/dotnet" --list-runtimes
+
+      - name: Environment
+        run: |
+          uname -a
+          openssl version || true
+
+      - name: Build and run probe
+        working-directory: v4-h057/hpke-loworder
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/dotnet11:$PATH"
+          export DOTNET_ROOT="$HOME/dotnet11"
+          dotnet build -c Release
+          dotnet run -c Release --no-build
