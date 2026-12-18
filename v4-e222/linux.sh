@@ -108,6 +108,46 @@ run_attacker procscan "$BASE/attacker/proc-test.pw" 3 > "$WRAP/proc-test.log" 2>
 if [ -s "$BASE/attacker/proc-test.pw" ]; then log "PROC|scanner_on_synthetic_process=found"; else log "PROC|scanner_on_synthetic_process=notfound"; fi
 kill "$PYPID2" 2>/dev/null || true; wait "$PYPID2" 2>/dev/null || true
 
+# .NET process argv visibility diagnostic (long-lived managed app, normal argv).
+MAJOR="${SDK%%.*}"
+rm -rf /tmp/e222-sleep; mkdir -p /tmp/e222-sleep
+cat > /tmp/e222-sleep/Sleep.csproj <<CSPROJ
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net$MAJOR.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>
+CSPROJ
+cat > /tmp/e222-sleep/Program.cs <<'CSEOF'
+Console.WriteLine("E222-SLEEP-START " + string.Join("|", args));
+System.Threading.Thread.Sleep(30000);
+CSEOF
+( cd /tmp/e222-sleep && "$DOTNET_ROOT/dotnet" build -c Release -v q --nologo >/dev/null 2>&1 ) || true
+chmod -R a+rX /tmp/e222-sleep 2>/dev/null || true
+sleep_dll="/tmp/e222-sleep/bin/Release/net$MAJOR.0/Sleep.dll"
+if [ -f "$sleep_dll" ]; then
+  sudo -u "$VUSER" env HOME="$VHOME" DOTNET_ROOT="$DOTNET_ROOT" PATH="$DOTNET_ROOT:/usr/local/bin:/usr/bin:/bin" "$DOTNET_ROOT/dotnet" "$sleep_dll" E222-NET-MARKER E222-NET-PASSWORD >/dev/null 2>&1 &
+  SPID=$!
+  sleep 0.8
+  NETPID="$(pgrep -u "$VUSER" -f 'E222-NET-MARKER' | head -1 || true)"
+  if [ -n "$NETPID" ]; then
+    log "PROC_NET|victim_pid=$NETPID"
+    run_attacker_cmd "cat '/proc/$NETPID/cmdline' | tr '\0' ' '" > "$WRAP/proc-net-read.txt" 2>&1 || true
+    if [ -s "$WRAP/proc-net-read.txt" ]; then log "PROC_NET|attacker_cmdline_read=yes|bytes=$(wc -c < "$WRAP/proc-net-read.txt")"; else log "PROC_NET|attacker_cmdline_read=no"; fi
+    run_attacker_cmd "cat '/proc/$NETPID/status' | grep -a '^Uid:'" 2>&1 | sed 's/^/E222|PROC_NET|STATUS|/' || true
+  else
+    log "PROC_NET|victim_pid=notfound"
+  fi
+  kill "$SPID" 2>/dev/null || true
+  kill "$NETPID" 2>/dev/null || true
+  wait "$SPID" 2>/dev/null || true
+else
+  log "PROC_NET|sleep_dll_build_failed"
+fi
+
 # ---- Arm A: cross-filesystem deterministic pre-plant (PEM, non-sticky shared dir) ----
 log "ARM|A_cross_fs_preplant_pem|tmpdev=$VICTIM_TMPFS"
 run_attacker plant "$BASE/share-cross" cert "$BASE/attacker/cross" | sed 's/^/E222|ARM_A|/'
@@ -209,6 +249,8 @@ CAPFILE="$BASE/attacker/pfx/captured.pw"
 rm -f "$CAPFILE" "$CAPFILE.cmdline"
 run_attacker procscan "$CAPFILE" 15 > "$WRAP/procscan.log" 2>&1 &
 SCANPID=$!
+run_attacker procdebug "$BASE/attacker/pfx/proc-seen.txt" 12 >/dev/null 2>&1 &
+DBGPID=$!
 sleep 0.20
 run_victim "$VICTIM_TMPFS" --export-path "$BASE/share-pfx/cert.pfx" -p "$PFXPASS" > "$WRAP/armF.log" 2>&1 &
 VJOB=$!
@@ -222,7 +264,14 @@ VRC=$?
 for _ in $(seq 1 30); do [ -s "$CAPFILE" ] && break; sleep 0.10; done
 kill "$SCANPID" 2>/dev/null || true
 wait "$SCANPID" 2>/dev/null || true
+kill "$DBGPID" 2>/dev/null || true
+wait "$DBGPID" 2>/dev/null || true
 echo "E222|ARM_F|PROCSCAN_LOG=$(tail -1 "$WRAP/procscan.log" 2>/dev/null | tr -d '\r')"
+if [ -f "$BASE/attacker/pfx/proc-seen.txt" ]; then
+  sort -u "$BASE/attacker/pfx/proc-seen.txt" | sed -e "s/$PFXPASS/<SYNTHETIC-PW>/g" | head -20 | sed 's/^/E222|ARM_F|PROC_SEEN|/'
+else
+  echo "E222|ARM_F|PROC_SEEN|no_file"
+fi
 for f in "$BASE"/attacker/pfx/watch-*.txt; do
   [ -f "$f" ] || continue
   sed -e "s/$PFXPASS/<SYNTHETIC-PW>/g" "$f" | grep -a 'dev-certs' | sort -u | sed 's/^/E222|ARM_F|PFX_WATCH|/'

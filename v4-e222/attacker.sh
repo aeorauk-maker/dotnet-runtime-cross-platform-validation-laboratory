@@ -69,6 +69,20 @@ case "$action" in
   race)
     exec /tmp/e222-race-mt "${1:?}" "${2:?}" "${3:-8}"
     ;;
+  procdebug)
+    out="${1:?}"; duration="${2:-12}"
+    : > "$out"
+    end=$((SECONDS + duration))
+    while [ "$SECONDS" -lt "$end" ]; do
+      for f in /proc/[0-9]*/cmdline; do
+        [ -r "$f" ] || continue
+        c="$(tr '\0' ' ' < "$f" 2>/dev/null)" || continue
+        case "$c" in
+          *dev-certs*) printf '%s\n' "$c" >> "$out" ;;
+        esac
+      done
+    done
+    ;;
   procwatch)
     out="${1:?}"
     { for p in $(pgrep -u e222victim 2>/dev/null); do
