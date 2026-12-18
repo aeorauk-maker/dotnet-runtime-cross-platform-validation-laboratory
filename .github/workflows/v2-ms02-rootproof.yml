@@ -84,17 +84,18 @@ jobs:
           set -uo pipefail
           RAND_PW="V2Ms02@$(/usr/bin/openssl rand -hex 8)Aa1"
           if ! id v2attacker >/dev/null 2>&1; then
+            SYSADMIN_RC=0
             /usr/bin/sudo -n /usr/sbin/sysadminctl -addUser v2attacker -fullName "V2MS02 Attacker" \
               -password "$RAND_PW" -home /Users/v2attacker -shell /bin/zsh \
-              > "$RUNNER_TEMP/v2ms02-useradd.log" 2>&1
-            echo "sysadminctl_rc=$?"
+              > "$RUNNER_TEMP/v2ms02-useradd.log" 2>&1 || SYSADMIN_RC=$?
+            echo "sysadminctl_rc=$SYSADMIN_RC"
             if ! id v2attacker >/dev/null 2>&1; then
-              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker
-              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker UserShell /bin/zsh
-              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker RealName "V2MS02 Attacker"
-              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker UniqueID 1002
-              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker PrimaryGroupID 20
-              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker NFSHomeDirectory /Users/v2attacker
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker || true
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker UserShell /bin/zsh || true
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker RealName "V2MS02 Attacker" || true
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker UniqueID 1002 || true
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker PrimaryGroupID 20 || true
+              /usr/bin/sudo -n /usr/bin/dscl . -create /Users/v2attacker NFSHomeDirectory /Users/v2attacker || true
               /usr/bin/sudo -n /usr/bin/dscl . -passwd /Users/v2attacker "$RAND_PW" || true
               /usr/bin/sudo -n /usr/sbin/createhomedir -c -u v2attacker >/dev/null 2>&1 || true
               echo "dscl_fallback_used=yes"
@@ -112,10 +113,10 @@ jobs:
           echo "V2MS02_ATTACKER groups=$(id -Gn v2attacker)"
           case " $(id -Gn v2attacker) " in *" admin "*) echo "V2MS02_FATAL_ATTACKER_IS_ADMIN"; exit 1 ;; esac
           /usr/bin/sudo -n -u v2attacker /usr/bin/id
-          /usr/bin/sudo -n -u v2attacker /usr/bin/sudo -n true >/dev/null 2>&1
-          rc=$?
-          echo "V2MS02_ATTACKER_SUDO_RC=$rc"
-          if [ "$rc" -eq 0 ]; then echo "V2MS02_FATAL_ATTACKER_HAS_SUDO"; exit 1; fi
+          ATTACKER_SUDO_RC=0
+          /usr/bin/sudo -n -u v2attacker /usr/bin/sudo -n true >/dev/null 2>&1 || ATTACKER_SUDO_RC=$?
+          echo "V2MS02_ATTACKER_SUDO_RC=$ATTACKER_SUDO_RC"
+          if [ "$ATTACKER_SUDO_RC" -eq 0 ]; then echo "V2MS02_FATAL_ATTACKER_HAS_SUDO"; exit 1; fi
 
       - name: Prepare lab directories, monitor binary, root launcher
         shell: bash
