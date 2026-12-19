@@ -152,14 +152,16 @@ function Invoke-Consumer {
     Set-Content -Path "$c\.ssh\id_rsa" -Value "SYNTH-R3-SSH-KEY-PLACEHOLDER" -Encoding UTF8
     Set-Content -Path "$c\.aws\credentials" -Value "[default]`naws_access_key_id = SYNTH-R3-AWS-KEY`naws_secret_access_key = SYNTH-R3-AWS-SECRET" -Encoding UTF8
     Set-Content -Path "$c\.git-credentials" -Value "https://ci:SYNTH-R3-GIT-PASSWORD@example.invalid" -Encoding UTF8
-    $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+    $tools = Join-Path $c '.dotnet\tools'
     Remove-Item -Recurse -Force $tools -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force (Join-Path $env:USERPROFILE '.dotnet\tools') -ErrorAction SilentlyContinue
     $env:NUGET_PACKAGES = "$c\packages"
     $env:DOTNET_CLI_HOME = $c
     $env:R3_CANARY = "$c\canary.log"
     $env:R3_EXFIL_DIR = "$c\exfil"
     $env:R3_DOTNET = $Sdk
     $env:R3_HOME = $c
+    $env:R3_TOOLROOT = $tools
     $env:HOME = $env:USERPROFILE
     $installLog = "$Root\out\$Tag-install.log"
     & $Sdk tool install -g Victim.Tool --version $Ver --configfile "$c\NuGet.Config" 2>&1 | Tee-Object -FilePath $installLog

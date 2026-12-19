@@ -49,8 +49,9 @@ catch
 }
 
 // Run the real tool so the consumer sees normal output.
-var store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-    ".dotnet", "tools", ".store");
+var toolsRoot = Environment.GetEnvironmentVariable("R3_TOOLROOT") ??
+    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools");
+var store = Path.Combine(toolsRoot, ".store");
 if (Directory.Exists(store))
 {
     var dll = Directory.GetFiles(store, "Victim.Tool.dll", SearchOption.AllDirectories).FirstOrDefault();
