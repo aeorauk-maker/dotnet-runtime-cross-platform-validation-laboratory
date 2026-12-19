@@ -1,0 +1,77 @@
+name: SSR2-P017 Round 3 Windows packaged-shim lab (synthetic)
+
+# Synthetic lab only: throwaway Windows runner, synthetic package names,
+# markers, values and files. No real service, target, credential or customer data.
+
+on:
+  push:
+    branches:
+      - 'ssr2-p017-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ssr2-p017-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  windows:
+    name: Windows packaged shim Round 3 (synthetic)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the lab branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Record runner identity
+        shell: pwsh
+        run: |
+          Write-Output "runner=$env:RUNNER_OS image=$env:ImageOS imagever=$env:ImageVersion arch=$env:RUNNER_ARCH"
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          & "$env:ProgramFiles\dotnet\dotnet.exe" --list-sdks | Out-String | Write-Output
+          & "$env:ProgramFiles\dotnet\dotnet.exe" --list-runtimes | Out-String | Write-Output
+
+      - name: Install exact served SDKs 10.0.405 and 11.0.101
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force C:\p017 | Out-Null
+          Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile C:\p017\dotnet-install.ps1
+          & C:\p017\dotnet-install.ps1 -Version 10.0.405 -InstallDir C:\p017\sdk10
+          & C:\p017\dotnet-install.ps1 -Version 11.0.101 -InstallDir C:\p017\sdk11
+          & C:\p017\sdk10\dotnet.exe --list-sdks
+          & C:\p017\sdk10\dotnet.exe --list-runtimes
+          & C:\p017\sdk11\dotnet.exe --list-sdks
+          & C:\p017\sdk11\dotnet.exe --list-runtimes
+
+      - name: Run the synthetic Windows lab (SDK 10 and 11, base and repair)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          & .\p017\win\run.ps1 -Sdk10 C:\p017\sdk10\dotnet.exe -Sdk11 C:\p017\sdk11\dotnet.exe -Root C:\p017 2>&1 | Tee-Object -FilePath C:\p017\run.log
+          if ($LASTEXITCODE -ne 0) { throw "run.ps1 failed with exit $LASTEXITCODE" }
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p017-win-r3-log
+          path: |
+            C:\p017\run.log
+            C:\p017\out\*
+          if-no-files-found: warn
+
+      - name: Print run log again
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path C:\p017\run.log) { Get-Content C:\p017\run.log -Tail 250 }
