@@ -15,8 +15,6 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     env:
-      P019_WORK: ${{ runner.temp }}/p019
-      P019_DL: ${{ runner.temp }}/dl
       P019_REPO: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
@@ -79,11 +77,16 @@ jobs:
 
       - name: cross-user arm (uid 501 victim, uid 502 attacker, root lab arm)
         shell: bash
+        env:
+          P019_WORK: ${{ runner.temp }}/p019
+          P019_DL: ${{ runner.temp }}/dl
         run: bash p019-r3/cross.sh
 
       - name: tcc arm (grant-inheritance; best effort)
         shell: bash
         continue-on-error: true
+        env:
+          P019_WORK: ${{ runner.temp }}/p019
         run: |
           SDK="$(cat "$RUNNER_TEMP/sdkpath")"
           echo "tcc sdk=$SDK"
