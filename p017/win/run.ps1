@@ -9,6 +9,8 @@ $lab = $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
+$env:MSBUILDDISABLENODEREUSE = '1'
+$env:DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER = '1'
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 $Sdk10Ver = '10.0.405'
 $Sdk11Ver = '11.0.101'
@@ -155,7 +157,6 @@ function Invoke-Consumer {
     $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
     Remove-Item -Recurse -Force $tools -ErrorAction SilentlyContinue
     $env:NUGET_PACKAGES = "$c\packages"
-    $env:DOTNET_ROOT = (Split-Path $Sdk -Parent)
     $env:DOTNET_MULTILEVEL_LOOKUP = '0'
     $env:R3_CANARY = "$c\canary.log"
     $env:R3_EXFIL_DIR = "$c\exfil"
@@ -240,6 +241,10 @@ Invoke-Consumer -Sdk $Sdk11 -Ver '2.11.5' -Tag 'w11-path-control'
 Write-Host "== ARM w11-compile-baseline =="
 Build-Package -Sdk $Sdk11 -Pkg 'Lab.Data.R3Compile' -Ver '2.11.3' -Tag 'w11-compile'
 Invoke-Consumer -Sdk $Sdk11 -Ver '2.11.3' -Tag 'w11-compile'
+
+Write-Host "== ARM w11-selfshipped-case =="
+Build-Package -Sdk $Sdk11 -Pkg 'Lab.Data.R3ShimCase' -Ver '2.11.6' -Tag 'w11-selfshipped-case' -SelfShim
+Invoke-Consumer -Sdk $Sdk11 -Ver '2.11.6' -Tag 'w11-selfshipped-case'
 
 Write-Host "== ARM w11-default-attack =="
 Build-Package -Sdk $Sdk11 -Pkg 'Lab.Data.R3Shim' -Ver '2.11.0' -Tag 'w11-default'
