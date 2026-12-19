@@ -1,0 +1,73 @@
+name: SSR2-E020 real SQL Server retry-guard escalation (synthetic lab)
+
+# Dispatch-only. Synthetic accounts only (alice=1000 / bob=0), throwaway lab credentials, no
+# real service, no real data. A local SQL Server 2022 container is started on the runner and
+# the lab branch is checked out. Nothing here touches a network service other than nuget.org
+# and mcr.microsoft.com.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SA_PW: "Ssr2E020Sql!2026"
+  APP_PW: "Ssr2E020App!2026"
+
+jobs:
+  real-sql:
+    name: EF retrying strategy vs real SQL Server 2022 (synthetic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the SSR2-E020 lab branch
+        uses: actions/checkout@v4
+        with:
+          ref: ssr2-e020-real-20261219
+          persist-credentials: false
+
+      - name: Install the exact SDKs (10.0.405 and 11.0.101)
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          for spec in "10.0.405:$HOME/dotnet10" "11.0.101:$HOME/dotnet11"; do
+            ver="${spec%%:*}"
+            dir="${spec##*:}"
+            echo "installing $ver -> $dir"
+            bash "$RUNNER_TEMP/dotnet-install.sh" --version "$ver" --install-dir "$dir" --no-path
+            "$dir/dotnet" --version
+          done
+
+      - name: Start a real SQL Server 2022 engine (local container)
+        run: |
+          set -euo pipefail
+          sudo docker run -d --name ssr2e020-sql \
+            --publish 1433:1433 \
+            --env ACCEPT_EULA=Y \
+            --env MSSQL_SA_PASSWORD="$SA_PW" \
+            --env MSSQL_PID=Developer \
+            --memory 4g \
+            mcr.microsoft.com/mssql/server:2022-latest
+          sudo docker image inspect --format '{{.Id}}' mcr.microsoft.com/mssql/server:2022-latest > /tmp/sql-image.txt
+          sleep 5
+          sudo docker ps --filter name=ssr2e020-sql
+
+      - name: Run the SSR2-E020 real-server arms
+        run: bash ssr2-e020/lab/a-ef-real/run-ci.sh
+
+      - name: Collect server evidence
+        if: always()
+        run: |
+          mkdir -p ssr2-e020/EVIDENCE/ci
+          sudo docker logs ssr2e020-sql > ssr2-e020/EVIDENCE/ci/sql-docker.log 2>&1 || true
+          sudo docker cp ssr2e020-sql:/var/opt/mssql/log/errorlog ssr2-e020/EVIDENCE/ci/sql-errorlog.txt 2>/dev/null || true
+          cp /tmp/sql-image.txt ssr2-e020/EVIDENCE/ci/sql-image.txt 2>/dev/null || true
+          sudo docker rm -f ssr2e020-sql || true
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ssr2e020-real-sql
+          path: ssr2-e020/EVIDENCE/ci
+          if-no-files-found: warn
