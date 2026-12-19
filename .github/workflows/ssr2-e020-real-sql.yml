@@ -61,6 +61,7 @@ jobs:
           mkdir -p ssr2-e020/EVIDENCE/ci
           sudo docker logs ssr2e020-sql > ssr2-e020/EVIDENCE/ci/sql-docker.log 2>&1 || true
           sudo docker cp ssr2e020-sql:/var/opt/mssql/log/errorlog ssr2-e020/EVIDENCE/ci/sql-errorlog.txt 2>/dev/null || true
+          sudo chmod 644 ssr2-e020/EVIDENCE/ci/sql-errorlog.txt 2>/dev/null || true
           cp /tmp/sql-image.txt ssr2-e020/EVIDENCE/ci/sql-image.txt 2>/dev/null || true
           sudo docker rm -f ssr2e020-sql || true
 
