@@ -155,7 +155,8 @@ function Invoke-Consumer {
     $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
     Remove-Item -Recurse -Force $tools -ErrorAction SilentlyContinue
     $env:NUGET_PACKAGES = "$c\packages"
-    $env:DOTNET_CLI_HOME = $c
+    $env:DOTNET_ROOT = (Split-Path $Sdk -Parent)
+    $env:DOTNET_MULTILEVEL_LOOKUP = '0'
     $env:R3_CANARY = "$c\canary.log"
     $env:R3_EXFIL_DIR = "$c\exfil"
     $env:R3_DOTNET = $Sdk
