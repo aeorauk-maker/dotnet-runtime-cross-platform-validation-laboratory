@@ -1,0 +1,45 @@
+name: E057 platform validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies
+        shell: pwsh
+        run: python -m pip install --quiet pyspnego==0.13.0 pycryptodomex==3.24.2
+      - name: Validation
+        shell: pwsh
+        env:
+          E057_PROBE_TGZ: ${{ secrets.E057_PROBE_TGZ }}
+          E057_KEY: ${{ secrets.E057_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tgz = Join-Path $env:RUNNER_TEMP 'e057.tgz'
+          [IO.File]::WriteAllBytes($tgz, [Convert]::FromBase64String($env:E057_PROBE_TGZ))
+          $dir = Join-Path $env:RUNNER_TEMP 'e057'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          tar -xzf $tgz -C $dir
+          & (Join-Path $dir 'win_probe.ps1')
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pip >/dev/null
+      - name: Validation
+        env:
+          E057_PROBE_TGZ: ${{ secrets.E057_PROBE_TGZ }}
+          E057_KEY: ${{ secrets.E057_KEY }}
+        run: |
+          mkdir -p /tmp/e057
+          printf '%s' "$E057_PROBE_TGZ" | base64 -d | tar -xz -C /tmp/e057
+          sudo -E bash /tmp/e057/ubuntu_probe.sh
