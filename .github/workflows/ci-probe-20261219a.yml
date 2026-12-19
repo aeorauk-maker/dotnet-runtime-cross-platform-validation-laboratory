@@ -31,7 +31,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROBE_DIR"
-          dotnet build -c Release -nologo -v q > build.log 2>&1 || { tail -60 build.log; exit 1; }
+          pwd; ls -la
+          dotnet build ./EscSqlReal.csproj -c Release -nologo -v q > build.log 2>&1 || { tail -80 build.log; exit 1; }
           bash run-real.sh bin/Release/net10.0/EscSqlReal.dll 2>&1 | tee "$PROBE_DIR/run.log"
       - name: Upload log
         if: always()
