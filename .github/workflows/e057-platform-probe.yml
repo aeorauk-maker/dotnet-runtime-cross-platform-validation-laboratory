@@ -42,4 +42,4 @@ jobs:
         run: |
           mkdir -p /tmp/e057
           printf '%s' "$E057_PROBE_TGZ" | base64 -d | tar -xz -C /tmp/e057
-          sudo -E bash /tmp/e057/ubuntu_probe.sh
+          sudo E057_KEY="$E057_KEY" bash /tmp/e057/ubuntu_probe.sh
