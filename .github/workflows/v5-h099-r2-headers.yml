@@ -1,0 +1,126 @@
+name: v5-h099-r2 header reachability probe
+
+on:
+  push:
+    branches:
+      - 'v5-h099-r2-*'
+    paths:
+      - '.github/workflows/v5-h099-r2-headers.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Header reachability probe (inert)
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h099r2"
+          mkdir -p "$WORK" "$WORK/attack"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > app.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using Microsoft.AspNetCore.Antiforgery;
+          using Microsoft.AspNetCore.Mvc;
+
+          var builder = WebApplication.CreateBuilder(args);
+          var app = builder.Build();
+          const string all = "/tmp/v5h099r2-all.log";
+          const string exec = "/tmp/v5h099r2-exec.log";
+
+          app.Use(async (ctx, next) =>
+          {
+              var h = ctx.Request.Headers;
+              System.IO.File.AppendAllText(all,
+                  $"REQ {ctx.Request.Method} {ctx.Request.Path} origin='{h["Origin"]}' sfs='{h['Sec-Fetch-Site']}' mode='{h["Sec-Fetch-Mode"]}' dest='{h["Sec-Fetch-Dest"]}' ua='{h["User-Agent"]}'\n");
+              await next();
+          });
+
+          app.MapPost("/mutate", ([FromForm] string name, HttpContext ctx) =>
+          {
+              var h = ctx.Request.Headers;
+              System.IO.File.AppendAllText(exec,
+                  $"EXEC origin='{h["Origin"]}' sfs='{h['Sec-Fetch-Site']}' ua='{h["User-Agent"]}' name='{name}'\n");
+              return Results.Json(new { executed = true, name });
+          }).WithMetadata(new RequireAntiforgeryTokenAttribute(true));
+
+          app.MapGet("/ping", () => "pong");
+          app.Run();
+          CS
+          dotnet build -c Release -v q > /tmp/v5h099r2-build.log 2>&1 || { tail -40 /tmp/v5h099r2-build.log; exit 1; }
+          rm -f /tmp/v5h099r2-all.log /tmp/v5h099r2-exec.log
+          (ASPNETCORE_URLS=http://localhost:5099 dotnet run --no-build -c Release --project "$WORK/app.csproj" > /tmp/v5h099r2-app.log 2>&1 &)
+          ok=0
+          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:5099/ping && { ok=1; break; }; sleep 0.5; done
+          echo "APP_UP=$ok"
+          cat > "$WORK/attack/attack.html" <<'HTML'
+          <!doctype html><html><body>
+          <script>
+          function post(tag){
+            const f=document.createElement('form'); f.method='POST'; f.action='http://localhost:5099/mutate'; f.target='sink';
+            const i=document.createElement('input'); i.name='name'; i.value=tag; f.appendChild(i);
+            document.body.appendChild(f); f.submit(); f.remove();
+          }
+          window.addEventListener('load', ()=>{
+            post('form');
+            try{ fetch('http://localhost:5099/mutate',{method:'POST',mode:'no-cors',credentials:'include',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'name=fetch'}).catch(()=>{}); }catch(e){}
+            try{ navigator.sendBeacon('http://localhost:5099/mutate', new Blob(['name=beacon'],{type:'application/x-www-form-urlencoded'})); }catch(e){}
+          });
+          </script>
+          <iframe name="sink"></iframe>
+          </body></html>
+          HTML
+          (cd "$WORK/attack" && python3 -m http.server 5100 --bind 127.0.0.1 > /tmp/v5h099r2-attack.log 2>&1 &)
+          sleep 1
+          echo "== CURL arms =="
+          echo -n "CONTROL(cross-site headers): "; curl -s -o /dev/null -w "http=%{http_code}\n" -X POST http://localhost:5099/mutate -H 'Origin: https://evil.example' -H 'Sec-Fetch-Site: cross-site' --data 'name=control'
+          echo -n "ARM(absent both): "; curl -s -w " http=%{http_code}\n" -X POST http://localhost:5099/mutate --data 'name=absent'
+          echo -n "ARM(sfs none + cross Origin): "; curl -s -w " http=%{http_code}\n" -X POST http://localhost:5099/mutate -H 'Sec-Fetch-Site: none' -H 'Origin: https://evil.example' --data 'name=nonecross'
+          echo -n "ARM(sfs same-origin + cross Origin): "; curl -s -w " http=%{http_code}\n" -X POST http://localhost:5099/mutate -H 'Sec-Fetch-Site: same-origin' -H 'Origin: https://evil.example' --data 'name=sameorigincross'
+          echo "== EXEC after curl =="; cat /tmp/v5h099r2-exec.log 2>/dev/null || true
+          echo "== CHROME =="
+          for b in google-chrome google-chrome-stable chromium chromium-browser; do command -v "$b" && break; done || true
+          npm init -y > /dev/null 2>&1
+          npm i puppeteer-core@24 > /tmp/v5h099r2-npm.log 2>&1 || { tail -20 /tmp/v5h099r2-npm.log; echo NPM_FAIL; }
+          cat > browser.js <<'JS'
+          const puppeteer = require('puppeteer-core');
+          const fs = require('fs');
+          (async () => {
+            const cands = ['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser'];
+            const exe = cands.find(p => fs.existsSync(p));
+            if (!exe) { console.log('NO_CHROME_BIN'); return; }
+            const browser = await puppeteer.launch({executablePath: exe, headless: true, args: ['--no-sandbox','--disable-dev-shm-usage']});
+            const page = await browser.newPage();
+            try { await page.goto('http://127.0.0.1:5100/attack.html', {waitUntil:'load', timeout: 30000}); } catch(e) { console.log('GOTO_ERR', e.message); }
+            await new Promise(r => setTimeout(r, 5000));
+            await browser.close();
+            console.log('BROWSER_DONE');
+          })().catch(e => { console.log('BROWSER_ERR', e.message); });
+          JS
+          node browser.js 2>&1 | head -40
+          sleep 1
+          echo "== ALL REQUESTS =="; cat /tmp/v5h099r2-all.log 2>/dev/null || true
+          echo "== EXEC total =="; cat /tmp/v5h099r2-exec.log 2>/dev/null || true
+          echo "== APP TAIL =="; tail -10 /tmp/v5h099r2-app.log 2>/dev/null || true
+          pkill -f 'http://localhost:5099' 2>/dev/null || true
+          pkill -f 'http.server 5100' 2>/dev/null || true
+          echo DONE
