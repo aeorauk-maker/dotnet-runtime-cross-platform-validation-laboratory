@@ -42,10 +42,12 @@ jobs:
           sha256sum /opt/v5e022-sdk11/sdk/11.0.101/dotnet.dll 2>/dev/null || true
           sha256sum /opt/v5e022-sdk11/sdk/11.0.101/Microsoft.DotNet.Cli.dll 2>/dev/null || true
           sha256sum /opt/v5e022-sdk11/sdk/11.0.101/Microsoft.DotNet.Cli.Utils.dll 2>/dev/null || true
+          sha256sum /opt/v5e022-sdk11/sdk/11.0.101/Microsoft.DotNet.Cli.Definitions.dll 2>/dev/null || true
 
       - name: Inert out-of-tree delete-source differential and controls
         shell: bash
         run: |
+          set +e
           set -uo pipefail
           DOTNET=/opt/v5e022-sdk11/dotnet
           ROOT=/tmp/v5e022
@@ -74,7 +76,7 @@ jobs:
           sudo mkdir -p "$ROOT"/{app-flag,app-nodel,app-dryrun,app-default,app-interactive,app-custommap,app-glob,app-symlink,outside/glob/nested,outside-link,logs}
           sudo chmod 755 "$ROOT"
           sudo chown -R v5e022atk:v5e022atk "$ROOT"/app-*
-          sudo chown v5e022atk:v5e022atk "$ROOT/logs"
+          sudo chown "$(id -u):$(id -g)" "$LOGS"
           sudo chmod 700 "$OUTSIDE" "$ROOT/outside-link"
 
           echo "== root-owned sentinels outside every app source directory =="
@@ -256,10 +258,12 @@ jobs:
           grep -l -a "Delete all source files after conversion" /opt/v5e022-sdk10/sdk/10.0.405/*.dll || true
           sha256sum /opt/v5e022-sdk10/sdk/10.0.405/dotnet.dll 2>/dev/null || true
           sha256sum /opt/v5e022-sdk10/sdk/10.0.405/Microsoft.DotNet.Cli.dll 2>/dev/null || true
+          sha256sum /opt/v5e022-sdk10/sdk/10.0.405/Microsoft.DotNet.Cli.Definitions.dll 2>/dev/null || true
 
       - name: SDK 10.0.405 inert differential and default prompt
         shell: bash
         run: |
+          set +e
           set -uo pipefail
           DOTNET=/opt/v5e022-sdk10/dotnet
           ROOT=/tmp/v5e022-10
@@ -279,6 +283,7 @@ jobs:
           sudo rm -rf "$ROOT"
           sudo mkdir -p "$ROOT"/{app-flag,app-default,outside,logs}
           sudo chown -R v5e022atk10:v5e022atk10 "$ROOT"/app-*
+          sudo chown "$(id -u):$(id -g)" "$LOGS"
           sudo chmod 700 "$OUTSIDE"
           sudo sh -c "printf '// V5E022 SDK10 ABS SENTINEL\n' > '$OUTSIDE/flag-abs.cs'; chmod 600 '$OUTSIDE/flag-abs.cs'"
           sudo sh -c "printf '// V5E022 SDK10 REL SENTINEL\n' > '$OUTSIDE/flag-rel.cs'; chmod 600 '$OUTSIDE/flag-rel.cs'"
