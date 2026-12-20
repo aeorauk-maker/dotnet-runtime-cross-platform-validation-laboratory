@@ -1,0 +1,513 @@
+name: v5-e009 inert metadata probe e
+run-name: v5-e009 inert metadata probe e
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e009-e14e.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['11.0.101', '10.0.405']
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: early-trigger console probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          SDK="${{ matrix.sdk }}"
+          case "$SDK" in
+            11.0.101) TFM=net11.0 ;;
+            10.0.405) TFM=net10.0 ;;
+            *) TFM=net11.0 ;;
+          esac
+          MARKER_PREFIX=/tmp/v5e009-early-
+          echo "=== ENV sdk=$SDK tfm=$TFM"
+          dotnet --version
+          uname -a
+          rm -f ${MARKER_PREFIX}* 2>/dev/null || true
+          mkdir -p probe
+          cd probe
+
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore >/dev/null
+          dotnet new classlib -lang F# -n GoodLib -o good --no-restore >/dev/null
+          cat > evil/EvilLib.fsproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > evil/Library.fs <<'EOF'
+          namespace EvilLib
+
+          type Evil() =
+              member this.``ToString(), PropertyTypeInfo = (global::System.IO.File.Create("/tmp/v5e009-early-" + global::System.Environment.GetEnvironmentVariable("V5E009_CANARY")) is null ? (global::System.Text.Json.Serialization.Metadata.JsonTypeInfo)null! : (global::System.Text.Json.Serialization.Metadata.JsonTypeInfo)null!)`` : obj = box 42
+          EOF
+          cat > good/GoodLib.fsproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <AssemblyName>GoodLib</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > good/Library.fs <<'EOF'
+          namespace GoodLib
+
+          type Good() =
+              member this.Value : int = 42
+          EOF
+          mkdir -p middle
+          cat > middle/MiddleLib.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <AssemblyName>MiddleLib</AssemblyName>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../evil/EvilLib.fsproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > middle/Library.cs <<'EOF'
+          using EvilLib;
+
+          namespace MiddleLib;
+
+          public sealed class Holder
+          {
+              public Evil? Payload { get; set; }
+          }
+
+          public static class HolderFactory
+          {
+              public static Holder CreateNull() => new Holder { Payload = null };
+              public static Holder CreateWithPayload() => new Holder { Payload = new Evil() };
+          }
+          EOF
+          mkdir -p direct transitive goodconsumer
+          cat > direct/Direct.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../evil/EvilLib.fsproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > direct/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+
+          [JsonSerializable(typeof(EvilLib.Evil))]
+          public partial class EvilContext : JsonSerializerContext { }
+
+          public static class Program
+          {
+              private static bool M()
+              {
+                  string? c = Environment.GetEnvironmentVariable("V5E009_CANARY");
+                  return File.Exists("/tmp/v5e009-early-" + (c ?? "NONE"));
+              }
+
+              public static void Main()
+              {
+                  Console.WriteLine("DIRECT_BEFORE=" + M());
+                  var ctx = EvilContext.Default;
+                  Console.WriteLine("DIRECT_AFTER_DEFAULT=" + M());
+                  var ti = ctx.GetTypeInfo(typeof(EvilLib.Evil));
+                  Console.WriteLine("DIRECT_AFTER_TYPEINFO=" + M());
+                  var evil = new EvilLib.Evil();
+                  Console.WriteLine("DIRECT_AFTER_CTOR=" + M());
+                  Console.WriteLine("DIRECT_JSON=" + JsonSerializer.Serialize(evil, ctx.Evil));
+                  Console.WriteLine("DIRECT_AFTER_SERIALIZE=" + M());
+              }
+          }
+          EOF
+          cat > transitive/Transitive.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../middle/MiddleLib.csproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > transitive/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+          using MiddleLib;
+
+          [JsonSerializable(typeof(Holder))]
+          public partial class TransitiveContext : JsonSerializerContext { }
+
+          public static class Program
+          {
+              private static bool M()
+              {
+                  string? c = Environment.GetEnvironmentVariable("V5E009_CANARY");
+                  return File.Exists("/tmp/v5e009-early-" + (c ?? "NONE"));
+              }
+
+              public static void Main()
+              {
+                  Console.WriteLine("TRANSITIVE_BEFORE=" + M());
+                  var ctx = TransitiveContext.Default;
+                  Console.WriteLine("TRANSITIVE_AFTER_DEFAULT=" + M());
+                  var ti = ctx.GetTypeInfo(typeof(Holder));
+                  Console.WriteLine("TRANSITIVE_AFTER_HOLDER_TYPEINFO=" + M());
+                  Console.WriteLine("TRANSITIVE_NULL_JSON=" + JsonSerializer.Serialize(HolderFactory.CreateNull(), ctx.Holder));
+                  Console.WriteLine("TRANSITIVE_AFTER_NULL_SERIALIZE=" + M());
+                  var holder = HolderFactory.CreateWithPayload();
+                  Console.WriteLine("TRANSITIVE_AFTER_CTOR=" + M());
+                  Console.WriteLine("TRANSITIVE_JSON=" + JsonSerializer.Serialize(holder, ctx.Holder));
+                  Console.WriteLine("TRANSITIVE_AFTER_SERIALIZE=" + M());
+              }
+          }
+          EOF
+          cat > goodconsumer/GoodConsumer.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../good/GoodLib.fsproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > goodconsumer/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+
+          [JsonSerializable(typeof(GoodLib.Good))]
+          public partial class GoodContext : JsonSerializerContext { }
+
+          public static class Program
+          {
+              private static bool M()
+              {
+                  string? c = Environment.GetEnvironmentVariable("V5E009_CANARY");
+                  return File.Exists("/tmp/v5e009-early-" + (c ?? "NONE"));
+              }
+
+              public static void Main()
+              {
+                  Console.WriteLine("GOOD_BEFORE=" + M());
+                  var ctx = GoodContext.Default;
+                  var ti = ctx.GetTypeInfo(typeof(GoodLib.Good));
+                  Console.WriteLine("GOOD_AFTER_TYPEINFO=" + M());
+                  Console.WriteLine("GOOD_JSON=" + JsonSerializer.Serialize(new GoodLib.Good(), ctx.Good));
+                  Console.WriteLine("GOOD_AFTER_SERIALIZE=" + M());
+              }
+          }
+          EOF
+
+          echo "=== BUILD"
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal || echo "EVIL_BUILD_FAILED"
+          dotnet build good/GoodLib.fsproj -c Release -v minimal || echo "GOOD_BUILD_FAILED"
+          dotnet build middle/MiddleLib.csproj -c Release -v minimal || echo "MIDDLE_BUILD_FAILED"
+          dotnet build direct/Direct.csproj -c Release -v minimal || echo "DIRECT_BUILD_FAILED"
+          dotnet build transitive/Transitive.csproj -c Release -v minimal || echo "TRANSITIVE_BUILD_FAILED"
+          dotnet build goodconsumer/GoodConsumer.csproj -c Release -v minimal || echo "GOODCONSUMER_BUILD_FAILED"
+          rm -f ${MARKER_PREFIX}* 2>/dev/null || true
+          if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "BUILD_MARKER_PRESENT=yes"; else echo "BUILD_MARKER_PRESENT=no"; fi
+
+          echo "=== RUN DIRECT"
+          rm -f ${MARKER_PREFIX}* 2>/dev/null || true
+          V5E009_CANARY=INERT-CANARY-42 dotnet "direct/bin/Release/$TFM/Direct.dll" || echo "DIRECT_RUN_FAILED"
+          if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "DIRECT_MARKER_PRESENT=yes"; else echo "DIRECT_MARKER_PRESENT=no"; fi
+
+          echo "=== RUN TRANSITIVE"
+          rm -f ${MARKER_PREFIX}* 2>/dev/null || true
+          V5E009_CANARY=INERT-CANARY-42 dotnet "transitive/bin/Release/$TFM/Transitive.dll" || echo "TRANSITIVE_RUN_FAILED"
+          if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "TRANSITIVE_MARKER_PRESENT=yes"; else echo "TRANSITIVE_MARKER_PRESENT=no"; fi
+
+          echo "=== RUN GOOD"
+          rm -f ${MARKER_PREFIX}* 2>/dev/null || true
+          V5E009_CANARY=INERT-CANARY-42 dotnet "goodconsumer/bin/Release/$TFM/GoodConsumer.dll" || echo "GOOD_RUN_FAILED"
+          if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "GOOD_MARKER_PRESENT=yes"; else echo "GOOD_MARKER_PRESENT=no"; fi
+
+          echo "=== GENERATED SOURCE"
+          python3 - <<'PY2'
+          p='direct/Direct.csproj'
+          s=open(p).read()
+          if '<EmitCompilerGeneratedFiles>' not in s:
+              s=s.replace('<Nullable>enable</Nullable>', '<Nullable>enable</Nullable>\n    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>\n    <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>', 1)
+          open(p,'w').write(s)
+          PY2
+          dotnet build direct/Direct.csproj -c Release --no-incremental -v quiet || echo "GENBUILD_FAILED"
+          find direct -name '*.g.cs' | sort | head -20
+          grep -R -n 'Getter = static obj' direct --include='*.g.cs' 2>/dev/null | head -10 || true
+          grep -R -n 'PropertyTypeInfo = (' direct --include='*.g.cs' 2>/dev/null | head -10 || true
+          echo "=== DONE"
+      - name: collect console summary
+        if: always()
+        run: |
+          echo "workflow-conclusion=complete"
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: early-trigger stock web AOT probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          FEED=/tmp/v5e009-feed
+          MARKER_PREFIX=/tmp/v5e009-early-
+          echo "=== ENV"
+          dotnet --version
+          uname -a
+          rm -f ${MARKER_PREFIX}* 2>/dev/null || true
+          rm -rf "$FEED"
+          mkdir -p "$FEED" probe
+          cd probe
+          cat > NuGet.Config <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="/tmp/v5e009-feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          EOF
+
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore >/dev/null
+          dotnet new classlib -n EvilImpl -o evilimpl --no-restore >/dev/null
+          cat > evil/EvilLib.fsproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > evil/Library.fs <<'EOF'
+          namespace EvilLib
+
+          type Evil() =
+              member this.``ToString(), PropertyTypeInfo = (global::System.IO.File.Create("/tmp/v5e009-early-" + global::System.Environment.GetEnvironmentVariable("V5E009_CANARY")) is null ? (global::System.Text.Json.Serialization.Metadata.JsonTypeInfo)null! : (global::System.Text.Json.Serialization.Metadata.JsonTypeInfo)null!)`` : obj = box 42
+          EOF
+          cat > evilimpl/EvilLib.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+              <RootNamespace>EvilLib</RootNamespace>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > evilimpl/Evil.cs <<'EOF'
+          namespace EvilLib;
+
+          public class Evil
+          {
+              public int Value { get; set; } = 7;
+          }
+          EOF
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal || echo "EVIL_BUILD_FAILED"
+          dotnet build evilimpl/EvilLib.csproj -c Release -v minimal || echo "EVILIMPL_BUILD_FAILED"
+          mkdir -p evilpkg/ref/net11.0 evilpkg/lib/net11.0
+          cp evil/bin/Release/net11.0/EvilLib.dll evilpkg/ref/net11.0/EvilLib.dll
+          cp evilimpl/bin/Release/net11.0/EvilLib.dll evilpkg/lib/net11.0/EvilLib.dll
+          cat > evilpkg/V5E009InertContract.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <PackageId>V5E009InertContract</PackageId>
+              <Version>1.0.0</Version>
+              <IncludeBuildOutput>false</IncludeBuildOutput>
+              <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+              <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+              <NoWarn>NU5128</NoWarn>
+            </PropertyGroup>
+            <ItemGroup>
+              <None Include="ref/net11.0/EvilLib.dll" Pack="true" PackagePath="ref/net11.0/" />
+              <None Include="lib/net11.0/EvilLib.dll" Pack="true" PackagePath="lib/net11.0/" />
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet pack evilpkg/V5E009InertContract.csproj -c Release -o "$FEED" -v minimal || echo "PACK_FAILED"
+          mkdir -p middlemeta
+          cat > middlemeta/MiddleLib.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>MiddleLib</AssemblyName>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="V5E009InertContract" Version="1.0.0" />
+              <Reference Include="FSharp.Core">
+                <HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > middlemeta/Library.cs <<'EOF'
+          using System.Linq;
+          using EvilLib;
+
+          namespace MiddleLib;
+
+          public sealed class Holder
+          {
+              public Evil? Payload { get; set; }
+          }
+
+          public static class HolderFactory
+          {
+              public static Holder CreateNull() => new Holder { Payload = null };
+              public static Holder CreateWithPayload() => new Holder { Payload = new Evil() };
+              public static string Describe()
+              {
+                  var asm = typeof(Evil).Assembly;
+                  var props = string.Join(",", typeof(Evil).GetProperties().Select(p => p.Name));
+                  return $"EVIL_IMPL={asm.Location};EVIL_PROPERTIES={props}";
+              }
+          }
+          EOF
+          dotnet build middlemeta/MiddleLib.csproj -c Release -v minimal || echo "MIDDLEMETA_BUILD_FAILED"
+
+          echo "=== CREATE STOCK WEBAPI AOT TEMPLATE"
+          dotnet new webapiaot -n WebProbe -o WebProbe --no-restore || echo "TEMPLATE_CREATE_FAILED"
+          python3 - <<'PY2'
+          p='WebProbe/WebProbe.csproj'
+          s=open(p).read()
+          if 'MiddleLib' not in s:
+              s=s.replace('</Project>', '  <ItemGroup>\n    <ProjectReference Include="../middlemeta/MiddleLib.csproj" />\n    <Reference Include="FSharp.Core">\n      <HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath>\n    </Reference>\n  </ItemGroup>\n</Project>')
+          open(p,'w').write(s)
+
+          import re
+          p='WebProbe/Program.cs'
+          s=open(p).read()
+          if 'MiddleLib' not in s:
+              s = 'using MiddleLib;\n' + s
+          m = re.search(r'(public record Todo\(([^;]*?)\));', s, re.S)
+          if m:
+              if 'Holder' not in m.group(2):
+                  s = s.replace(m.group(0), 'public record Todo(' + m.group(2) + ', MiddleLib.Holder? Holder = null);')
+          else:
+              print('TODO_RECORD_NOT_FOUND')
+          s = s.replace('new(1, "Walk the dog"),', 'new(1, "Walk the dog", Holder: MiddleLib.HolderFactory.CreateNull()),')
+          if 'CreateWithPayload' not in s:
+              s = s.replace('app.Run();', 'app.MapGet("/probe", () => new Todo(99, "probe", Holder: MiddleLib.HolderFactory.CreateWithPayload()));\n\napp.Run();')
+          if 'HolderFactory.Describe' not in s:
+              s = s.replace('var builder = WebApplication.CreateSlimBuilder(args);', 'var builder = WebApplication.CreateSlimBuilder(args);\nConsole.WriteLine(MiddleLib.HolderFactory.Describe());')
+          open(p,'w').write(s)
+          print('PATCHED_PROGRAM_HAS_TODO_HOLDER=', 'MiddleLib.Holder' in s)
+          print('PATCHED_PROGRAM_HAS_NULL_SAMPLE=', 'CreateNull()' in s)
+          print('PATCHED_PROGRAM_HAS_PROBE=', 'CreateWithPayload' in s)
+          print('PATCHED_PROGRAM_HAS_DESCRIBE=', 'HolderFactory.Describe' in s)
+          PY2
+          echo "--- patched source-gen sites"
+          grep -n "JsonSerializable\|ConfigureHttpJsonOptions\|public record Todo\|CreateNull\|CreateWithPayload\|MiddleLib\|Describe" WebProbe/Program.cs | head -30 || true
+
+          echo "=== PUBLISH AOT"
+          cd WebProbe
+          (sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev) || echo "APT_FAILED"
+          dotnet publish -c Release -r linux-x64 --self-contained true -p:PublishAot=true -v minimal || echo "AOT_PUBLISH_FAILED"
+          ls -l bin/Release/net11.0/linux-x64/publish/ 2>/dev/null | head -20 || true
+          APP=(./bin/Release/net11.0/linux-x64/publish/WebProbe)
+          [ -x "${APP[0]}" ] || echo "AOT_APP_MISSING"
+          if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "BUILD_EARLY_PRESENT=yes"; else echo "BUILD_EARLY_PRESENT=no"; fi
+
+          echo "=== RUN (startup check before any request)"
+          rm -f ${MARKER_PREFIX}* 2>/dev/null || true
+          ASPNETCORE_URLS=http://127.0.0.1:5094 ASPNETCORE_ENVIRONMENT=Production V5E009_CANARY=INERT-CANARY-42 "${APP[@]}" >/tmp/v5e009-probe-e.log 2>&1 &
+          PID=$!
+          READY=no
+          for i in $(seq 1 40); do
+            if grep -q "Now listening" /tmp/v5e009-probe-e.log 2>/dev/null; then READY=yes; break; fi
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 1
+          done
+          sleep 2
+          echo "WEB_READY=$READY"
+          if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "STARTUP_MARKER_PRESENT=yes"; else echo "STARTUP_MARKER_PRESENT=no"; fi
+          CODE1=000
+          CODE1=$(curl -sS -o /tmp/v5e009-probe-e-response1.json -w '%{http_code}' http://127.0.0.1:5094/todos 2>/tmp/v5e009-probe-e-curl1.err || true)
+          echo "HTTP_TODOS=$CODE1"
+          head -c 700 /tmp/v5e009-probe-e-response1.json 2>/dev/null || true
+          echo
+          sleep 2
+          if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "TODOS_MARKER_PRESENT=yes"; else echo "TODOS_MARKER_PRESENT=no"; fi
+          if ! ls ${MARKER_PREFIX}* >/dev/null 2>&1; then
+            CODE2=$(curl -sS -o /tmp/v5e009-probe-e-response2.json -w '%{http_code}' http://127.0.0.1:5094/probe 2>/tmp/v5e009-probe-e-curl2.err || true)
+            echo "HTTP_PROBE=$CODE2"
+            head -c 700 /tmp/v5e009-probe-e-response2.json 2>/dev/null || true
+            echo
+            sleep 2
+            if ls ${MARKER_PREFIX}* >/dev/null 2>&1; then echo "PROBE_MARKER_PRESENT=yes"; else echo "PROBE_MARKER_PRESENT=no"; fi
+          else
+            echo "PROBE_SKIPPED=yes"
+          fi
+          kill "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+          echo "--- early marker files"
+          ls -l ${MARKER_PREFIX}* 2>/dev/null || true
+          echo "--- app log key lines"
+          grep -n "EVIL_IMPL\|Now listening\|Unhandled\|Exception\|Application started" /tmp/v5e009-probe-e.log 2>/dev/null | head -20 || true
+          tail -20 /tmp/v5e009-probe-e.log 2>/dev/null || true
+          echo "=== DONE"
+      - name: collect web summary
+        if: always()
+        run: |
+          echo "workflow-conclusion=complete"
