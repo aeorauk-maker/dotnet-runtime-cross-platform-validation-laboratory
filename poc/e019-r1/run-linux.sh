@@ -82,7 +82,7 @@ done
 
 echo "=== NET10 PACKAGE ARM (SDK 10.0.405, runtime 10.0.16) ==="
 ( cd "$P/pkgconsumer10" && dotnet --version && dotnet restore PkgConsumer10.csproj --source "$OUT/feed" --source https://api.nuget.org/v3/index.json --nologo -v m && dotnet build PkgConsumer10.csproj -c Release --no-restore --nologo -v m ) || exit 24
-PKG10="$P/pkgconsumer10/bin/Release/net10.0/PkgConsumer10.dll"
+PKG10="$P/pkgconsumer10/bin/Release/net10.0/PkgConsumer.dll"
 marker10="$OUT/marker-pkg10-fr.txt"; rm -f "$marker10"
 echo "=== ARM package-net10-fr ==="
 ( cd "$OUT" && E019_MARKER="$marker10" dotnet "$PKG10" fr ) 2>&1 | tee "$OUT/arm-pkg10-fr.log"
