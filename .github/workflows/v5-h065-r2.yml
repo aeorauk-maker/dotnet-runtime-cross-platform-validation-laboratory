@@ -1,0 +1,113 @@
+name: v5-h065-r2
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h065-r2.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Inert project-resolution probe
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h065r2"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > Probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <UserSecretsId>v5h065-controlled-id</UserSecretsId>
+            </PropertyGroup>
+            <Target Name="V5H065ProjectHook" BeforeTargets="_ExtractUserSecretsMetadata">
+              <Exec Command="sh -c 'printf V5H065_HOOK_EXECUTED &gt; marker.txt'" WorkingDirectory="$(MSBuildProjectDirectory)" />
+              <Message Importance="high" Text="V5H065_HOOK_EXECUTED" />
+            </Target>
+          </Project>
+          XML
+          cat > BuildHook.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <UserSecretsId>v5h065-build-hook-id</UserSecretsId>
+            </PropertyGroup>
+            <Target Name="V5H065BuildHook" BeforeTargets="Build">
+              <Exec Command="sh -c 'printf V5H065_BUILD_HOOK_EXECUTED &gt; buildhook.txt'" WorkingDirectory="$(MSBuildProjectDirectory)" />
+              <Message Importance="high" Text="V5H065_BUILD_HOOK_EXECUTED" />
+            </Target>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          Console.WriteLine("V5H065_INERT");
+          CS
+          dotnet --version
+          dotnet user-secrets --help > us-help.log 2>&1; echo "USER_SECRETS_HELP_RC=$?"
+          dotnet restore Probe.csproj --nologo > restore.log 2>&1; echo "RESTORE_RC=$?"
+          rm -f marker.txt buildhook.txt
+
+          set +e
+          dotnet user-secrets list --project Probe.csproj > project.log 2>&1
+          rc=$?
+          set -e
+          echo "PROJECT_RC=$rc"
+          if [ -f marker.txt ]; then echo "PROJECT_MARKER=PRESENT:$(cat marker.txt)"; else echo "PROJECT_MARKER=ABSENT"; fi
+          echo "PROJECT_LOG=$(tr '\n' ' ' < project.log | cut -c1-500)"
+
+          rm -f marker.txt
+          set +e
+          dotnet user-secrets list --id v5h065-controlled-id > id.log 2>&1
+          rc=$?
+          set -e
+          echo "ID_RC=$rc"
+          if [ -f marker.txt ]; then echo "ID_MARKER=PRESENT:$(cat marker.txt)"; else echo "ID_MARKER=ABSENT"; fi
+          echo "ID_LOG=$(tr '\n' ' ' < id.log | cut -c1-500)"
+
+          rm -f marker.txt
+          set +e
+          dotnet msbuild Probe.csproj -getProperty:UserSecretsId > prop.log 2>&1
+          rc=$?
+          set -e
+          echo "GETPROPERTY_RC=$rc"
+          if [ -f marker.txt ]; then echo "GETPROPERTY_MARKER=PRESENT:$(cat marker.txt)"; else echo "GETPROPERTY_MARKER=ABSENT"; fi
+          echo "GETPROPERTY_LOG=$(tr '\n' ' ' < prop.log | cut -c1-500)"
+
+          dotnet restore BuildHook.csproj --nologo > restore2.log 2>&1; echo "RESTORE2_RC=$?"
+          rm -f buildhook.txt
+          set +e
+          dotnet user-secrets list --project BuildHook.csproj > buildhook.log 2>&1
+          rc=$?
+          set -e
+          echo "BUILDHOOK_RC=$rc"
+          if [ -f buildhook.txt ]; then echo "BUILDHOOK_MARKER=PRESENT:$(cat buildhook.txt)"; else echo "BUILDHOOK_MARKER=ABSENT"; fi
+          echo "BUILDHOOK_LOG=$(tr '\n' ' ' < buildhook.log | cut -c1-500)"
+      - name: Print logs
+        if: always()
+        shell: bash
+        run: |
+          for f in us-help.log restore.log project.log id.log prop.log restore2.log buildhook.log; do
+            echo "=== $f ==="
+            cat "$RUNNER_TEMP/v5h065r2/$f" 2>/dev/null || true
+          done
