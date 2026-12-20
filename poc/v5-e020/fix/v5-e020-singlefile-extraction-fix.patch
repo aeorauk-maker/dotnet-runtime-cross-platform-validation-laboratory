@@ -1,0 +1,34 @@
+--- a/src/native/corehost/hostmisc/pal.unix.cpp	2026-12-20 21:23:49
++++ b/src/native/corehost/hostmisc/pal.unix.cpp	2026-12-20 21:23:49
+@@ -246,6 +246,31 @@
+ 
+ bool get_extraction_base_parent_directory(pal::string_t& directory)
+ {
++    // When the effective uid differs from the real uid (sudo, setuid, and
++    // similar launchers), do not derive the default extraction cache from the
++    // invoking user's HOME. The cache is user-writable and the extractor
++    // reuses existing files based only on their existence, so an elevated
++    // process must use the effective user's home instead.
++    if (geteuid() != getuid())
++    {
++        struct passwd* euid_pw = NULL;
++        errno = 0;
++        do
++        {
++            euid_pw = getpwuid(geteuid());
++        } while (euid_pw == NULL && errno == EINTR);
++
++        if (euid_pw != NULL)
++        {
++            pal::string_t effective_home(euid_pw->pw_dir);
++            if (is_read_write_able_directory(effective_home))
++            {
++                directory.assign(effective_home);
++                return true;
++            }
++        }
++    }
++
+     // check for the POSIX standard environment variable
+     if (pal::getenv(_X("HOME"), &directory))
+     {
