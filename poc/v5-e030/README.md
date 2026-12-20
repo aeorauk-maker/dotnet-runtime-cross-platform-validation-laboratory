@@ -76,7 +76,7 @@ The same mapping exists in the CoreWCF server-side `UnixDomainSocketSecurity` (C
 
 ## Upstream status and disclosure
 
-An upstream `dotnet/wcf` PR was not opened: this account has read-only permission on `dotnet/wcf`, and the repository's `SECURITY.md` asks that security issues be reported privately rather than opened as public issues. MSRC contact is prohibited for this campaign. This public validation-lab PR records the inert reproduction, evidence, and exact PR-ready patch/title/body for the affected project.
+An upstream `dotnet/wcf` PR was not opened: this account has read-only permission on `dotnet/wcf`, and the repository's `SECURITY.md` asks that security issues be reported privately rather than opened as public issues. The campaign does not contact the vendor's security response team directly. This public validation-lab PR records the inert reproduction, evidence, and exact PR-ready patch/title/body for the affected project.
 
 ## Limits
 
