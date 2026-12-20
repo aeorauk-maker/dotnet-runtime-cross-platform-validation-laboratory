@@ -20,8 +20,10 @@ jobs:
         include:
           - sdk: '10.0.405'
             tfm: 'net10.0'
+            pkg: '10.0.16'
           - sdk: '11.0.101'
             tfm: 'net11.0'
+            pkg: '11.0.1'
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
@@ -61,6 +63,9 @@ jobs:
               <Nullable>enable</Nullable>
               <LangVersion>latest</LangVersion>
             </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="System.Security.Cryptography.Pkcs" Version="${{ matrix.pkg }}" />
+            </ItemGroup>
           </Project>
           XML
           cat > "$WORK/Program.cs" <<'CS'
