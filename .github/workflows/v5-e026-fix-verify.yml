@@ -16,14 +16,14 @@ jobs:
       - name: Check out fork pull-request head
         run: |
           set -euxo pipefail
-          git clone --depth 1 --branch fix/agent-config-lock-sidecar-symlink https://github.com/aeorauk-maker/aspire.git aspire
+          git clone --depth 3 --branch fix/agent-config-lock-sidecar-symlink https://github.com/aeorauk-maker/aspire.git aspire
           cd aspire
           git log -2 --oneline
-          git diff --stat HEAD~2
+          git show --stat --oneline HEAD
       - name: Run targeted AgentConfigurationTests on the patched source
         timeout-minutes: 50
         run: |
-          set -uxo pipefail
+          set -euxo pipefail
           cd aspire
           ./dotnet.sh --info || true
           ./dotnet.sh test --project tests/Aspire.Cli.Tests/Aspire.Cli.Tests.csproj \
@@ -31,4 +31,4 @@ jobs:
             -- --filter-class '*.AgentConfigurationTests' \
             --filter-not-trait 'quarantined=true' \
             --filter-not-trait 'outerloop=true'
-          echo "FIX_TEST_EXIT=$?"
+          echo "FIX_TEST_EXIT=0"
