@@ -1,0 +1,54 @@
+diff --git a/src/libraries/System.Data.Odbc/src/Common/System/Data/Common/DbConnectionOptions.cs b/src/libraries/System.Data.Odbc/src/Common/System/Data/Common/DbConnectionOptions.cs
+index 63e9dff..5298023 100644
+--- a/src/libraries/System.Data.Odbc/src/Common/System/Data/Common/DbConnectionOptions.cs
++++ b/src/libraries/System.Data.Odbc/src/Common/System/Data/Common/DbConnectionOptions.cs
+@@ -5,6 +5,7 @@ using System.Collections;
+ using System.Collections.Generic;
+ using System.Diagnostics;
+ using System.Globalization;
++using System.IO;
+ using System.Runtime.Versioning;
+ using System.Text;
+ 
+@@ -308,7 +309,13 @@ namespace System.Data.Common
+                 }
+ 
+                 // verify root folder path is a real path without unexpected "..\"
+-                if (!ADP.GetFullPath(fullPath).StartsWith(rootFolderPath, StringComparison.Ordinal))
++                // A plain string-prefix check would accept a sibling directory whose
++                // name starts with the root folder name (for example /srv/app/data-evil
++                // for root /srv/app/data), so require a directory-separator boundary.
++                string rootFolderPathWithSeparator = Path.EndsInDirectorySeparator(rootFolderPath)
++                    ? rootFolderPath
++                    : rootFolderPath + Path.DirectorySeparatorChar;
++                if (!ADP.GetFullPath(fullPath).StartsWith(rootFolderPathWithSeparator, StringComparison.Ordinal))
+                 {
+                     throw ADP.InvalidConnectionOptionValue(keyword);
+                 }
+diff --git a/src/libraries/System.Data.OleDb/src/DbConnectionOptions.cs b/src/libraries/System.Data.OleDb/src/DbConnectionOptions.cs
+index 4be3b07..fc0bf09 100644
+--- a/src/libraries/System.Data.OleDb/src/DbConnectionOptions.cs
++++ b/src/libraries/System.Data.OleDb/src/DbConnectionOptions.cs
+@@ -5,6 +5,7 @@ using System.Collections;
+ using System.Diagnostics;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Globalization;
++using System.IO;
+ using System.Text;
+ using System.Text.RegularExpressions;
+ 
+@@ -382,7 +383,13 @@ namespace System.Data.Common
+                 }
+ 
+                 // verify root folder path is a real path without unexpected "..\"
+-                if (!ADP.GetFullPath(fullPath).StartsWith(rootFolderPath, StringComparison.Ordinal))
++                // A plain string-prefix check would accept a sibling directory whose
++                // name starts with the root folder name (for example /srv/app/data-evil
++                // for root /srv/app/data), so require a directory-separator boundary.
++                string rootFolderPathWithSeparator = Path.EndsInDirectorySeparator(rootFolderPath)
++                    ? rootFolderPath
++                    : rootFolderPath + Path.DirectorySeparatorChar;
++                if (!ADP.GetFullPath(fullPath).StartsWith(rootFolderPathWithSeparator, StringComparison.Ordinal))
+                 {
+                     throw ADP.InvalidConnectionOptionValue(keyword);
+                 }

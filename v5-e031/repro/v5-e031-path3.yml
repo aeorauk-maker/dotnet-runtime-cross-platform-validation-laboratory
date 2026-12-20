@@ -1,0 +1,328 @@
+name: v5-e031-path3
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e031-path3.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Inert path-normalization probe three
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'v5e031c'
+          $root = Join-Path $work 'data'
+          $evil = Join-Path $work 'data-evil'
+          $other = Join-Path $work 'other'
+          $app = Join-Path $work 'app'
+          New-Item -ItemType Directory -Force -Path $work, $root, $evil, $other, $app | Out-Null
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>v5e031c</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+              <PackageReference Include="System.Data.Odbc" Version="11.0.1" />
+              <PackageReference Include="System.Data.OleDb" Version="11.0.1" />
+            </ItemGroup>
+          </Project>
+          '@ | Set-Content -Path (Join-Path $app 'probe.csproj')
+          @'
+          using System;
+          using System.Collections.Generic;
+          using System.Data.Odbc;
+          using System.Data.OleDb;
+          using System.IO;
+          using System.Security.Cryptography;
+          using Microsoft.Data.SqlClient;
+
+          string root = args[0];
+          string evil = args[1];
+          string other = args[2];
+          string sep = Path.DirectorySeparatorChar.ToString();
+
+          Console.WriteLine($"DOTNET={Environment.Version}");
+          Console.WriteLine($"OS={Environment.OSVersion}");
+          Console.WriteLine($"ROOT=<{root}>");
+          Console.WriteLine($"SQLCLIENT_ASSEMBLY={typeof(SqlConnection).Assembly.GetName().Version}");
+          Console.WriteLine($"ODBC_ASSEMBLY={typeof(OdbcConnection).Assembly.GetName().Version}");
+          Console.WriteLine($"OLEDB_ASSEMBLY={typeof(OleDbConnection).Assembly.GetName().Version}");
+
+          void ProbeSql(string label, string? dataDir, string attach)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", dataDir);
+              try
+              {
+                  using var cn = new SqlConnection($"Data Source=.;AttachDbFileName={attach};Integrated Security=True");
+                  Console.WriteLine($"SQL {label} dataDir=<{dataDir ?? "<null>"}> attach=<{attach}> RESULT=ACCEPTED");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"SQL {label} dataDir=<{dataDir ?? "<null>"}> attach=<{attach}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          void ProbeOdbc(string label, string? dataDir, string ds)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", dataDir);
+              try
+              {
+                  using var cn = new OdbcConnection($"Driver={{SQL Server}};DataSource={ds}");
+                  Console.WriteLine($"ODBC {label} dataDir=<{dataDir ?? "<null>"}> ds=<{ds}> RESULT=ACCEPTED");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"ODBC {label} dataDir=<{dataDir ?? "<null>"}> ds=<{ds}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          void ProbeOleDb(string label, string? dataDir, string src)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", dataDir);
+              try
+              {
+                  using var cn = new OleDbConnection($"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={src}");
+                  Console.WriteLine($"OLEDB {label} dataDir=<{dataDir ?? "<null>"}> src=<{src}> RESULT=ACCEPTED");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"OLEDB {label} dataDir=<{dataDir ?? "<null>"}> src=<{src}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          ProbeSql("GUARD_HOSTILE_SIBLING", root, @"|DataDirectory|\..\data-evil\d1.mdf");
+          ProbeSql("GUARD_NEG_NONPREFIX", root, @"|DataDirectory|\..\other\d2.mdf");
+          ProbeSql("GUARD_REPAIR_TRAILING_SEP", root + sep, @"|DataDirectory|\..\data-evil\d3.mdf");
+          ProbeSql("GUARD_BENIGN_IN_ROOT", root, @"|DataDirectory|\d4.mdf");
+          ProbeSql("GUARD_TWO_LEVEL", root, @"|DataDirectory|\..\..\other\d5.mdf");
+          ProbeSql("GUARD_DEFAULT_UNSET", null, @"|DataDirectory|\..\data-evil\d6.mdf");
+          ProbeOdbc("GUARD_HOSTILE_SIBLING", root, @"|DataDirectory|\..\data-evil\e1.dsn");
+          ProbeOdbc("GUARD_NEG_NONPREFIX", root, @"|DataDirectory|\..\other\e2.dsn");
+          ProbeOdbc("GUARD_REPAIR_TRAILING_SEP", root + sep, @"|DataDirectory|\..\data-evil\e3.dsn");
+          ProbeOdbc("GUARD_BENIGN_IN_ROOT", root, @"|DataDirectory|\e4.dsn");
+          ProbeOleDb("GUARD_HOSTILE_SIBLING", root, @"|DataDirectory|\..\data-evil\f1.accdb");
+          ProbeOleDb("GUARD_NEG_NONPREFIX", root, @"|DataDirectory|\..\other\f2.accdb");
+          ProbeOleDb("GUARD_REPAIR_TRAILING_SEP", root + sep, @"|DataDirectory|\..\data-evil\f3.accdb");
+          ProbeOleDb("GUARD_BENIGN_IN_ROOT", root, @"|DataDirectory|\f4.accdb");
+
+          string serverCs = @"Data Source=(LocalDB)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=10;Pooling=false";
+
+          void Exec(SqlConnection c, string sql)
+          {
+              using var cmd = c.CreateCommand();
+              cmd.CommandText = sql;
+              cmd.ExecuteNonQuery();
+          }
+
+          void DetachAllUser()
+          {
+              try
+              {
+                  using var c = new SqlConnection(serverCs);
+                  c.Open();
+                  var names = new List<string>();
+                  using (var cmd = c.CreateCommand())
+                  {
+                      cmd.CommandText = "SELECT name FROM sys.databases WHERE database_id > 4";
+                      using var r = cmd.ExecuteReader();
+                      while (r.Read()) names.Add(r.GetString(0));
+                  }
+                  if (names.Count == 0) Console.WriteLine("DETACH_USER_DBS=NONE");
+                  foreach (var n in names)
+                  {
+                      try
+                      {
+                          using var cmd2 = c.CreateCommand();
+                          cmd2.CommandText = "EXEC sp_detach_db @dbname";
+                          var p = cmd2.Parameters.Add("@dbname", System.Data.SqlDbType.NVarChar, 256);
+                          p.Value = n;
+                          cmd2.ExecuteNonQuery();
+                          Console.WriteLine($"DETACH <{n}>=DONE");
+                      }
+                      catch (Exception ex)
+                      {
+                          Console.WriteLine($"DETACH <{n}>=THREW {ex.GetType().Name}: {ex.Message}");
+                      }
+                  }
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"DETACH_ALL=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          void Attach(string label, string? dataDir, string attach, string? initialCatalog, bool writeProof)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", dataDir);
+              string cs = $"Data Source=(LocalDB)\\MSSQLLocalDB;AttachDbFilename={attach};Integrated Security=True;Connect Timeout=15;Pooling=false";
+              if (!string.IsNullOrEmpty(initialCatalog)) cs += $";Initial Catalog={initialCatalog}";
+              try
+              {
+                  using var c = new SqlConnection(cs);
+                  c.Open();
+                  using (var cmd = c.CreateCommand())
+                  {
+                      cmd.CommandText = "SELECT DB_NAME(), (SELECT TOP 1 Value FROM dbo.Marker), (SELECT TOP 1 physical_name FROM sys.database_files WHERE type = 0), (SELECT COUNT(*) FROM dbo.Marker)";
+                      using var r = cmd.ExecuteReader();
+                      if (r.Read())
+                      {
+                          Console.WriteLine($"ATTACH {label} dataDir=<{dataDir ?? "<null>"}> attach=<{attach}> dbname=<{initialCatalog ?? "<auto>"}> RESULT=OPENED db=<{r.GetValue(0)}> marker=<{r.GetValue(1)}> physical=<{r.GetValue(2)}> count=<{r.GetValue(3)}>");
+                      }
+                      else
+                      {
+                          Console.WriteLine($"ATTACH {label} RESULT=OPENED_NO_ROW");
+                      }
+                  }
+                  if (writeProof)
+                  {
+                      using (var cmd2 = c.CreateCommand())
+                      {
+                          cmd2.CommandText = "INSERT INTO dbo.Marker VALUES (N'WRITE-PROOF-E031')";
+                          cmd2.ExecuteNonQuery();
+                      }
+                      using var cmd3 = c.CreateCommand();
+                      cmd3.CommandText = "SELECT COUNT(*) FROM dbo.Marker";
+                      Console.WriteLine($"ATTACH {label} WRITE_RESULT count={cmd3.ExecuteScalar()}");
+                  }
+              }
+              catch (SqlException ex)
+              {
+                  Console.WriteLine($"ATTACH {label} dataDir=<{dataDir ?? "<null>"}> attach=<{attach}> dbname=<{initialCatalog ?? "<auto>"}> RESULT=THREW SqlException Number={ex.Number} State={ex.State} Class={ex.Class} Message={ex.Message}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"ATTACH {label} dataDir=<{dataDir ?? "<null>"}> attach=<{attach}> dbname=<{initialCatalog ?? "<auto>"}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          string evilMdf = Path.Combine(evil, "tenantb.mdf");
+          string evilLdf = Path.Combine(evil, "tenantb_log.ldf");
+          string okMdf = Path.Combine(root, "ok.mdf");
+          string okLdf = Path.Combine(root, "ok_log.ldf");
+
+          bool localDb = false;
+          try
+          {
+              using var c = new SqlConnection(serverCs);
+              c.Open();
+              localDb = true;
+              Console.WriteLine("LOCALDB=OPEN");
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"LOCALDB=UNAVAILABLE {ex.GetType().Name}: {ex.Message}");
+          }
+
+          if (localDb)
+          {
+              try
+              {
+                  using var c = new SqlConnection(serverCs);
+                  c.Open();
+                  Exec(c, "IF DB_ID('v5e031b') IS NOT NULL BEGIN ALTER DATABASE [v5e031b] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [v5e031b]; END");
+                  Exec(c, $"CREATE DATABASE [v5e031b] ON PRIMARY (NAME=N'v5e031b', FILENAME=N'{evilMdf}') LOG ON (NAME=N'v5e031b_log', FILENAME=N'{evilLdf}')");
+                  Exec(c, "USE [v5e031b]; CREATE TABLE dbo.Marker(Value NVARCHAR(128)); INSERT INTO dbo.Marker VALUES (N'OUTSIDE-TENANTB-MARKER');");
+                  Exec(c, "USE master;");
+                  Exec(c, "EXEC sp_detach_db N'v5e031b'");
+                  Console.WriteLine($"LOCALDB_EVIL_CREATED mdf={File.Exists(evilMdf)} ldf={File.Exists(evilLdf)}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"LOCALDB_EVIL_STAGE=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+
+              try
+              {
+                  using var c = new SqlConnection(serverCs);
+                  c.Open();
+                  Exec(c, "IF DB_ID('v5e031ok') IS NOT NULL BEGIN ALTER DATABASE [v5e031ok] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [v5e031ok]; END");
+                  Exec(c, $"CREATE DATABASE [v5e031ok] ON PRIMARY (NAME=N'v5e031ok', FILENAME=N'{okMdf}') LOG ON (NAME=N'v5e031ok_log', FILENAME=N'{okLdf}')");
+                  Exec(c, "USE [v5e031ok]; CREATE TABLE dbo.Marker(Value NVARCHAR(128)); INSERT INTO dbo.Marker VALUES (N'INROOT-MARKER');");
+                  Exec(c, "USE master;");
+                  Exec(c, "EXEC sp_detach_db N'v5e031ok'");
+                  Console.WriteLine($"LOCALDB_OK_CREATED mdf={File.Exists(okMdf)} ldf={File.Exists(okLdf)}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"LOCALDB_OK_STAGE=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+
+              DetachAllUser();
+              string hashBefore = File.Exists(evilMdf) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(evilMdf))) : "MISSING";
+              Console.WriteLine($"EVIL_HASH_BEFORE={hashBefore}");
+
+              Attach("L1_LITERAL_ABS", root, evilMdf, "v5e031b", false);
+              DetachAllUser();
+              Attach("G2_GUARD_OUTSIDE", root, @"|DataDirectory|\..\data-evil\tenantb.mdf", "v5e031b", true);
+              DetachAllUser();
+              Attach("N3_GUARD_NONPREFIX", root, @"|DataDirectory|\..\other\tenantb.mdf", "v5e031b", false);
+              DetachAllUser();
+              Attach("R4_GUARD_TRAILING_SEP", root + sep, @"|DataDirectory|\..\data-evil\tenantb.mdf", "v5e031b", false);
+              DetachAllUser();
+              Attach("B5_GUARD_INROOT", root, @"|DataDirectory|\ok.mdf", "v5e031ok", false);
+              DetachAllUser();
+              Attach("D6_GUARD_DEFAULT_UNSET", null, @"|DataDirectory|\..\data-evil\tenantb.mdf", "v5e031b", false);
+              DetachAllUser();
+              string userSuffix = @"..\data-evil\tenantb.mdf";
+              string appDerived = "|DataDirectory|\\" + userSuffix;
+              Attach("A7_APP_DERIVED", root, appDerived, "v5e031b", false);
+              DetachAllUser();
+              Attach("F8_GUARD_FORWARD_SLASH", root, @"|DataDirectory|/../data-evil/tenantb.mdf", "v5e031b", false);
+              DetachAllUser();
+              Attach("T9_GUARD_TWO_LEVEL", root, @"|DataDirectory|\..\..\other\tenantb.mdf", "v5e031b", false);
+              DetachAllUser();
+              Attach("U10_GUARD_NO_INITIAL_CATALOG", root, @"|DataDirectory|\..\data-evil\tenantb.mdf", null, false);
+              DetachAllUser();
+
+              string hashAfter = File.Exists(evilMdf) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(evilMdf))) : "MISSING";
+              Console.WriteLine($"EVIL_HASH_AFTER={hashAfter}");
+              Console.WriteLine($"EVIL_HASH_CHANGED={hashBefore != hashAfter}");
+
+              string fixedRoot = root.EndsWith(sep, StringComparison.Ordinal) ? root : root + sep;
+              string hostileFull = Path.GetFullPath(Path.Combine(root, @"..\data-evil\tenantb.mdf"));
+              string inrootFull = Path.GetFullPath(Path.Combine(root, "ok.mdf"));
+              string nonprefixFull = Path.GetFullPath(Path.Combine(root, @"..\other\tenantb.mdf"));
+              Console.WriteLine($"FIX_SIM hostile_under_rootboundary={hostileFull.StartsWith(fixedRoot, StringComparison.Ordinal)} inroot_under_rootboundary={inrootFull.StartsWith(fixedRoot, StringComparison.Ordinal)} nonprefix_under_rootboundary={nonprefixFull.StartsWith(fixedRoot, StringComparison.Ordinal)}");
+
+              try
+              {
+                  if (File.Exists(evilMdf)) File.Delete(evilMdf);
+                  if (File.Exists(evilLdf)) File.Delete(evilLdf);
+                  if (File.Exists(okMdf)) File.Delete(okMdf);
+                  if (File.Exists(okLdf)) File.Delete(okLdf);
+                  Console.WriteLine("CLEANUP_FILES=DONE");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"CLEANUP_FILES=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+          '@ | Set-Content -Path (Join-Path $app 'Program.cs')
+          cd $app
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          $probe = Join-Path $app 'bin\Release\net11.0\v5e031c.dll'
+          dotnet $probe $root $evil $other
+          Write-Output "DONE"

@@ -1,0 +1,42 @@
+diff --git a/src/Microsoft.Data.SqlClient/src/Microsoft/Data/SqlClient/SqlConnectionOptions.cs b/src/Microsoft.Data.SqlClient/src/Microsoft/Data/SqlClient/SqlConnectionOptions.cs
+index eb31911..3a2bbb8 100644
+--- a/src/Microsoft.Data.SqlClient/src/Microsoft/Data/SqlClient/SqlConnectionOptions.cs
++++ b/src/Microsoft.Data.SqlClient/src/Microsoft/Data/SqlClient/SqlConnectionOptions.cs
+@@ -1697,7 +1697,13 @@ namespace Microsoft.Data.SqlClient
+                 fullPath = Path.Combine(rootFolderPath, fileName);
+ 
+                 // verify root folder path is a real path without unexpected "..\"
+-                if (!Path.GetFullPath(fullPath).StartsWith(rootFolderPath, StringComparison.Ordinal))
++                // A plain string-prefix check would accept a sibling directory whose
++                // name starts with the root folder name (for example C:\data-evil for
++                // root C:\data), so require a directory-separator boundary.
++                string rootFolderPathWithSeparator = Path.EndsInDirectorySeparator(rootFolderPath)
++                    ? rootFolderPath
++                    : rootFolderPath + Path.DirectorySeparatorChar;
++                if (!Path.GetFullPath(fullPath).StartsWith(rootFolderPathWithSeparator, StringComparison.Ordinal))
+                 {
+                     throw ADP.InvalidConnectionOptionValue(keyword);
+                 }
+diff --git a/src/Microsoft.Data.SqlClient/tests/FunctionalTests/SqlConnectionTest.cs b/src/Microsoft.Data.SqlClient/tests/FunctionalTests/SqlConnectionTest.cs
+index f203920..71bf442 100644
+--- a/src/Microsoft.Data.SqlClient/tests/FunctionalTests/SqlConnectionTest.cs
++++ b/src/Microsoft.Data.SqlClient/tests/FunctionalTests/SqlConnectionTest.cs
+@@ -451,6 +451,18 @@ namespace Microsoft.Data.SqlClient.Tests
+             Assert.Equal(expected, cn.ConnectionString);
+         }
+ 
++        [Theory]
++        [PlatformSpecific(TestPlatforms.Windows)]
++        [InlineData(@"C:\test")]
++        [InlineData(@"C:\test\")]
++        public void ConnectionString_AttachDbFileName_DataDirectory_SiblingPrefix_Throws(string dataDirectory)
++        {
++            AppDomain.CurrentDomain.SetData("DataDirectory", dataDirectory);
++
++            SqlConnection cn = new SqlConnection();
++            Assert.Throws<ArgumentException>(() => cn.ConnectionString = @"Data Source=.;AttachDbFileName=|DataDirectory|\..\test-other\attach.mdf");
++        }
++
+         [Fact]
+         [PlatformSpecific(TestPlatforms.Linux)]
+         public void ConnectionString_AttachDbFileName_DataDirectory_NoLinuxRootFolder()
