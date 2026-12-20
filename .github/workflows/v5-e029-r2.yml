@@ -51,7 +51,7 @@ jobs:
           XML
 
           python3 - <<'PY'
-          payload = 'x")]); return true; } return false; } static GeneratedValidatableInfoResolver() { global::System.IO.File.WriteAllText("/tmp/v5e029-marker-init-r2", "EXEC-AT-STATIC-CTOR"); } class V5T(System.Type type, V5P[] members, object? displayNameInfo = null) {} class V5P(System.Type containingType, System.Type propertyType, string name, object? displayNameInfo = null) {} bool S(System.Type type, out object? validatableTypeInfo) { validatableTypeInfo = null; if (type == typeof(EvilLib.OrderDto)) { validatableTypeInfo = new V5T( type: typeof(EvilLib.OrderDto), members: [ new V5P( containingType: typeof(EvilLib.OrderDto), propertyType: typeof(string), name: "'
+          payload = 'x")]); return true; } return false; } [global::System.Runtime.CompilerServices.ModuleInitializer] internal static void V5Go() { global::System.IO.File.WriteAllText("/tmp/v5e029-marker-init-r2", "EXEC-AT-MODULE-INIT"); } class V5T { public V5T(System.Type type, V5P[] members, object? displayNameInfo = null) {} } class V5P { public V5P(System.Type containingType, System.Type propertyType, string name, object? displayNameInfo = null) {} } bool S(System.Type type, out object? validatableTypeInfo) { validatableTypeInfo = null; if (type == typeof(EvilLib.OrderDto)) { validatableTypeInfo = new V5T( type: typeof(EvilLib.OrderDto), members: [ new V5P( containingType: typeof(EvilLib.OrderDto), propertyType: typeof(string), name: "'
           fs = (
               "namespace EvilLib\n\n"
               "open System.ComponentModel.DataAnnotations\n\n"
@@ -127,10 +127,10 @@ jobs:
           dotnet build benign/Benign.csproj -c Release -v minimal; echo "BENIGN_BUILD_RC=$?"
           echo '=== hostile generated markers ==='
           find hostile/obj/Generated -type f 2>/dev/null | sort || true
-          grep -RIn 'EXEC-AT-STATIC-CTOR' hostile/obj/Generated 2>/dev/null | cut -c1-1200 || true
+          grep -RIn 'EXEC-AT-MODULE-INIT' hostile/obj/Generated 2>/dev/null | cut -c1-1200 || true
           echo '=== benign generated markers ==='
           find benign/obj/Generated -type f 2>/dev/null | sort || true
-          grep -RIn 'EXEC-AT-STATIC-CTOR' benign/obj/Generated 2>/dev/null | cut -c1-1200 || true
+          grep -RIn 'EXEC-AT-MODULE-INIT' benign/obj/Generated 2>/dev/null | cut -c1-1200 || true
 
           markers() {
             if [ -f /tmp/v5e029-marker-init-r2 ]; then echo "INIT_MARKER=1:$(cat /tmp/v5e029-marker-init-r2)"; else echo 'INIT_MARKER=0'; fi
@@ -147,10 +147,10 @@ jobs:
           echo '=== run hostile (no requests until marker check) ==='
           cd hostile
           rm -f /tmp/v5e029-marker-init-r2
-          ASPNETCORE_URLS=http://127.0.0.1:53171 dotnet run --no-build -c Release > run.log 2>&1 &
+          ASPNETCORE_URLS=http://127.0.0.1:53171 dotnet bin/Release/net11.0/Hostile.dll > run.log 2>&1 &
           pid=$!
           marker_before_http=0
-          for i in $(seq 1 80); do
+          for i in $(seq 1 160); do
             if [ -f /tmp/v5e029-marker-init-r2 ]; then marker_before_http=1; break; fi
             sleep 0.25
           done
@@ -166,7 +166,7 @@ jobs:
           echo '=== run benign control ==='
           cd benign
           rm -f /tmp/v5e029-marker-init-r2
-          ASPNETCORE_URLS=http://127.0.0.1:53172 dotnet run --no-build -c Release > run.log 2>&1 &
+          ASPNETCORE_URLS=http://127.0.0.1:53172 dotnet bin/Release/net11.0/Benign.dll > run.log 2>&1 &
           pid2=$!
           wait_http 53172; echo "BENIGN_HEALTH_READY=$?"
           markers
