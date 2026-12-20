@@ -1,0 +1,89 @@
+name: v5-e012 r1 inert HttpListener prior-root verification
+
+on:
+  push:
+    branches:
+      - v5-e012-r1-20261220
+    paths:
+      - 'v5e012/**'
+      - '.github/workflows/v5-e012-r1-httplistener.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  linux:
+    name: Linux served ${{ matrix.sdk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install served SDK ${{ matrix.sdk }}
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version "${{ matrix.sdk }}" --install-dir "/opt/v5e012/${{ matrix.sdk }}"
+          "/opt/v5e012/${{ matrix.sdk }}/dotnet" --list-sdks
+          "/opt/v5e012/${{ matrix.sdk }}/dotnet" --list-runtimes
+          cat /etc/os-release | head -6
+      - name: Build and run inert HttpListener probe
+        env:
+          DOTNET: /opt/v5e012/${{ matrix.sdk }}/dotnet
+          TFM: ${{ matrix.tfm }}
+          OUT: ${{ github.workspace }}/v5e012-out-${{ matrix.sdk }}
+        run: |
+          set -uo pipefail
+          "$DOTNET" build v5e012/v5e012.csproj -c Release -p:ProbeTfm="$TFM" -o "$OUT"
+          "$DOTNET" "$OUT/v5e012probe.dll"
+
+  windows:
+    name: Windows control ${{ matrix.sdk }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: "11.0.101"
+            tfm: "net11.0"
+          - sdk: "10.0.405"
+            tfm: "net10.0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install served SDK ${{ matrix.sdk }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP "v5e012\${{ matrix.sdk }}"
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile (Join-Path $env:RUNNER_TEMP 'di.ps1')
+          & (Join-Path $env:RUNNER_TEMP 'di.ps1') -Version '${{ matrix.sdk }}' -InstallDir $dir
+          & (Join-Path $dir 'dotnet.exe') --list-sdks
+          & (Join-Path $dir 'dotnet.exe') --list-runtimes
+      - name: Build and run inert HttpListener probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dotnet = Join-Path $env:RUNNER_TEMP "v5e012\${{ matrix.sdk }}\dotnet.exe"
+          $out = Join-Path $env:GITHUB_WORKSPACE "v5e012-out-win-${{ matrix.sdk }}"
+          & $dotnet build v5e012/v5e012.csproj -c Release -p:ProbeTfm='${{ matrix.tfm }}' -o $out
+          & $dotnet (Join-Path $out 'v5e012probe.dll')
