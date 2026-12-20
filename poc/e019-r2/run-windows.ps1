@@ -51,7 +51,7 @@ Invoke-DotNet @("build", "$R1/gen/Gen.csproj", "-c", "Release", "--nologo", "-v"
 $GEN = "$R1/gen/bin/Release/net11.0/Gen.dll"
 $EVIL_ASM = "EvilLib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
 Invoke-DotNet @($GEN, "resources", "$OUT/Evil.resources", $EVIL_ASM, "EvilLib.Evil")
-Invoke-DotNet @($GEN, "resources", "$OUT/EvilCore.resources", $EVIL_ASM, "EvilLib.Evil")
+Invoke-DotNet @($GEN, "corepatch", "$OUT/Evil.resources", "$OUT/EvilCore.resources")
 Invoke-DotNet @($GEN, "resx", "$OUT/Form1.en.resx", $EVIL_ASM, "EvilLib.Evil", "E019R2")
 Invoke-DotNet @($GEN, "resx", "$OUT/Form1.fr.resx", $EVIL_ASM, "EvilLib.Evil", "E019R2")
 Invoke-DotNet @($GEN, "resx", "$OUT/Form1.de.resx", $EVIL_ASM, "EvilLib.Evil", "E019R2")
