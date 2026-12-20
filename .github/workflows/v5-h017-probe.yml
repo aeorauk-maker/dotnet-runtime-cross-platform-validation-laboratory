@@ -1,0 +1,110 @@
+name: v5-h017 probe 20261220t1745z
+
+on:
+  push:
+    branches: [v5-h017-20261220t1745z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [hostile-f2, control-f1, control-xff, control-allowed, benign-single, control-unknown-peer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned SDK 11.0.101
+        run: |
+          set -eux
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/v5sdk"
+          "$HOME/v5sdk/dotnet" --info | sed -n '1,16p'
+      - name: Run synthetic fixture
+        env:
+          MODE: ${{ matrix.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="/tmp/v5h017-$MODE"
+          rm -rf "$work"
+          mkdir -p "$work"
+          cd "$work"
+          cat > Fixture.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <OutputType>Exe</OutputType>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cat > Program.cs <<'CS'
+          using System.Net;
+          using System.Text.Json;
+          using Microsoft.AspNetCore.Builder;
+          using Microsoft.AspNetCore.Http;
+          using Microsoft.AspNetCore.HttpOverrides;
+          using Microsoft.Extensions.DependencyInjection;
+          using Microsoft.Extensions.Hosting;
+          using Microsoft.Extensions.Logging;
+
+          var mode = Environment.GetEnvironmentVariable("MODE") ?? "hostile-f2";
+          var builder = WebApplication.CreateBuilder();
+          builder.Logging.ClearProviders();
+          builder.WebHost.UseUrls("http://127.0.0.1:0");
+          builder.Services.Configure<ForwardedHeadersOptions>(o =>
+          {
+              o.ForwardedHeaders = ForwardedHeaders.XForwardedHost | ForwardedHeaders.XForwardedProto;
+              o.ForwardLimit = 2;
+              o.KnownProxies.Add(IPAddress.Loopback);
+              if (mode == "control-f1") { o.ForwardLimit = 1; }
+              if (mode == "control-xff") { o.ForwardedHeaders |= ForwardedHeaders.XForwardedFor; }
+              if (mode == "control-allowed") { o.AllowedHosts.Add("app.example"); }
+              if (mode == "control-unknown-peer")
+              {
+                  o.KnownProxies.Clear();
+                  o.KnownIPNetworks.Clear();
+                  o.KnownProxies.Add(IPAddress.Parse("203.0.113.99"));
+              }
+          });
+          var app = builder.Build();
+          app.UseForwardedHeaders();
+          app.MapGet("/home", () => "home").WithName("home");
+          app.MapGet("/probe", (HttpContext ctx, LinkGenerator lg) =>
+          {
+              var url = lg.GetUriByName(ctx, "home", values: null);
+              return Results.Json(new { mode, host = ctx.Request.Host.Value, scheme = ctx.Request.Scheme, pathBase = ctx.Request.PathBase.Value, url });
+          });
+          await app.StartAsync();
+          var address = app.Urls.First();
+          using var client = new HttpClient();
+          var req = new HttpRequestMessage(HttpMethod.Get, address + "/probe");
+          if (mode == "benign-single")
+          {
+              req.Headers.TryAddWithoutValidation("X-Forwarded-Host", "app.example");
+              req.Headers.TryAddWithoutValidation("X-Forwarded-Proto", "https");
+          }
+          else
+          {
+              req.Headers.TryAddWithoutValidation("X-Forwarded-Host", "attacker.example, app.example");
+              req.Headers.TryAddWithoutValidation("X-Forwarded-Proto", "http, https");
+          }
+          if (mode == "control-xff")
+          {
+              req.Headers.TryAddWithoutValidation("X-Forwarded-For", "203.0.113.50, 198.51.100.7");
+          }
+          var resp = await client.SendAsync(req);
+          var body = await resp.Content.ReadAsStringAsync();
+          Console.WriteLine("V5RESULT " + body);
+          await app.StopAsync();
+          CS
+          "$HOME/v5sdk/dotnet" run --project Fixture.csproj -c Release
