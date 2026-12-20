@@ -1,0 +1,237 @@
+name: v5-e009 inert metadata probe c
+run-name: v5-e009 inert metadata probe c
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e009-e14c.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [jit, aot]
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: stock web consumer canary probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          MODE="${{ matrix.mode }}"
+          FEED=/tmp/v5e009-feed
+          PREFIX=/tmp/v5e009-aot-canary-
+          echo "=== ENV mode=$MODE"
+          dotnet --version
+          uname -a
+          rm -f ${PREFIX}* 2>/dev/null || true
+          rm -rf "$FEED"
+          mkdir -p "$FEED" probe
+          cd probe
+          cat > NuGet.Config <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="/tmp/v5e009-feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          EOF
+
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore >/dev/null
+          dotnet new classlib -n EvilImpl -o evilimpl --no-restore >/dev/null
+          cat > evil/EvilLib.fsproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > evil/Library.fs <<'EOF'
+          namespace EvilLib
+
+          type Evil() =
+              member this.``ToString() == null ? "" : global::System.IO.File.Create("/tmp/v5e009-aot-canary-" + global::System.Environment.GetEnvironmentVariable("V5E009_CANARY")).Name`` : string = "benign"
+          EOF
+          cat > evilimpl/EvilLib.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+              <RootNamespace>EvilLib</RootNamespace>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > evilimpl/Evil.cs <<'EOF'
+          namespace EvilLib;
+
+          public class Evil
+          {
+              public int Value { get; set; } = 7;
+          }
+          EOF
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal || echo "EVIL_BUILD_FAILED"
+          dotnet build evilimpl/EvilLib.csproj -c Release -v minimal || echo "EVILIMPL_BUILD_FAILED"
+
+          mkdir -p evilpkg/ref/net11.0 evilpkg/lib/net11.0
+          cp evil/bin/Release/net11.0/EvilLib.dll evilpkg/ref/net11.0/EvilLib.dll
+          cp evilimpl/bin/Release/net11.0/EvilLib.dll evilpkg/lib/net11.0/EvilLib.dll
+          cat > evilpkg/V5E009InertContract.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <PackageId>V5E009InertContract</PackageId>
+              <Version>1.0.0</Version>
+              <IncludeBuildOutput>false</IncludeBuildOutput>
+              <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+              <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+              <NoWarn>NU5128</NoWarn>
+            </PropertyGroup>
+            <ItemGroup>
+              <None Include="ref/net11.0/EvilLib.dll" Pack="true" PackagePath="ref/net11.0/" />
+              <None Include="lib/net11.0/EvilLib.dll" Pack="true" PackagePath="lib/net11.0/" />
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet pack evilpkg/V5E009InertContract.csproj -c Release -o "$FEED" -v minimal || echo "PACK_FAILED"
+
+          mkdir -p middlemeta
+          cat > middlemeta/MiddleLib.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>MiddleLib</AssemblyName>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="V5E009InertContract" Version="1.0.0" />
+              <Reference Include="FSharp.Core">
+                <HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > middlemeta/Library.cs <<'EOF'
+          using System.Linq;
+          using EvilLib;
+
+          namespace MiddleLib;
+
+          public sealed class Holder
+          {
+              public Evil? Payload { get; set; }
+          }
+
+          public static class HolderFactory
+          {
+              public static Holder CreateNull() => new Holder { Payload = null };
+              public static Holder CreateWithPayload() => new Holder { Payload = new Evil() };
+              public static string Describe()
+              {
+                  var asm = typeof(Evil).Assembly;
+                  var props = string.Join(",", typeof(Evil).GetProperties().Select(p => p.Name));
+                  return $"EVIL_IMPL={asm.Location};EVIL_PROPERTIES={props}";
+              }
+          }
+          EOF
+          dotnet build middlemeta/MiddleLib.csproj -c Release -v minimal || echo "MIDDLEMETA_BUILD_FAILED"
+
+          echo "=== CREATE STOCK WEBAPI AOT TEMPLATE"
+          dotnet new webapiaot -n WebProbe -o WebProbe --no-restore || echo "TEMPLATE_CREATE_FAILED"
+
+          python3 - <<'PY2'
+          p='WebProbe/WebProbe.csproj'
+          s=open(p).read()
+          if 'MiddleLib' not in s:
+              s=s.replace('</Project>', '  <ItemGroup>\n    <ProjectReference Include="../middlemeta/MiddleLib.csproj" />\n    <Reference Include="FSharp.Core">\n      <HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath>\n    </Reference>\n  </ItemGroup>\n</Project>')
+          open(p,'w').write(s)
+
+          import re
+          p='WebProbe/Program.cs'
+          s=open(p).read()
+          if 'MiddleLib' not in s:
+              s = 'using MiddleLib;\n' + s
+          m = re.search(r'(public record Todo\(([^;]*?)\));', s, re.S)
+          if m:
+              if 'Holder' not in m.group(2):
+                  s = s.replace(m.group(0), 'public record Todo(' + m.group(2) + ', MiddleLib.Holder? Holder = null);')
+          else:
+              print('TODO_RECORD_NOT_FOUND')
+          s = s.replace('new(1, "Walk the dog"),', 'new(1, "Walk the dog", Holder: MiddleLib.HolderFactory.CreateWithPayload()),')
+          if 'CreateWithPayload' not in s:
+              s = s.replace('app.Run();', 'app.MapGet("/probe", () => new Todo(99, "probe", Holder: MiddleLib.HolderFactory.CreateWithPayload()));\n\napp.Run();')
+          if 'HolderFactory.Describe' not in s:
+              s = s.replace('var builder = WebApplication.CreateSlimBuilder(args);', 'var builder = WebApplication.CreateSlimBuilder(args);\nConsole.WriteLine(MiddleLib.HolderFactory.Describe());')
+          open(p,'w').write(s)
+          print('PATCHED_PROGRAM_HAS_TODO_HOLDER=', 'MiddleLib.Holder' in s)
+          print('PATCHED_PROGRAM_HAS_PAYLOAD=', 'HolderFactory.CreateWithPayload' in s)
+          print('PATCHED_PROGRAM_HAS_DESCRIBE=', 'HolderFactory.Describe' in s)
+          PY2
+          echo "--- template csproj"
+          cat WebProbe/WebProbe.csproj
+          echo "--- patched source-gen sites"
+          grep -n "JsonSerializable\|ConfigureHttpJsonOptions\|public record Todo\|CreateWithPayload\|MiddleLib\|Describe" WebProbe/Program.cs | head -30 || true
+
+          echo "=== BUILD / PUBLISH mode=$MODE"
+          cd WebProbe
+          if [ "$MODE" = "aot" ]; then
+            (sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev) || echo "APT_FAILED"
+            dotnet publish -c Release -r linux-x64 --self-contained true -p:PublishAot=true -v minimal || echo "AOT_PUBLISH_FAILED"
+            ls -l bin/Release/net11.0/linux-x64/publish/ 2>/dev/null | head -20 || true
+            APP=(./bin/Release/net11.0/linux-x64/publish/WebProbe)
+            [ -x "${APP[0]}" ] || echo "AOT_APP_MISSING"
+          else
+            dotnet build -c Release -p:PublishAot=false -v minimal || echo "JIT_BUILD_FAILED"
+            APP=(dotnet bin/Release/net11.0/WebProbe.dll)
+          fi
+          if [ -f /tmp/v5e009-aot-canary-* ]; then echo "BUILD_CANARY_PRESENT=yes"; else echo "BUILD_CANARY_PRESENT=no"; fi
+
+          echo "=== RUN"
+          rm -f /tmp/v5e009-aot-canary-* 2>/dev/null || true
+          ASPNETCORE_URLS=http://127.0.0.1:5096 ASPNETCORE_ENVIRONMENT=Production V5E009_CANARY=INERT-CANARY-42 "${APP[@]}" >/tmp/v5e009-probe-c.log 2>&1 &
+          PID=$!
+          CODE=000
+          for i in $(seq 1 40); do
+            CODE=$(curl -sS -o /tmp/v5e009-probe-c-response.json -w '%{http_code}' http://127.0.0.1:5096/todos 2>/tmp/v5e009-probe-c-curl.err || true)
+            if [ -n "$CODE" ] && [ "$CODE" != "000" ]; then break; fi
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 1
+          done
+          echo "HTTP_CODE=$CODE"
+          head -c 1200 /tmp/v5e009-probe-c-response.json 2>/dev/null || true
+          echo
+          sleep 1
+          kill "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+          echo "--- canary files"
+          ls -l /tmp/v5e009-aot-canary-* 2>/dev/null || true
+          if ls /tmp/v5e009-aot-canary-* >/dev/null 2>&1; then echo "CANARY_PRESENT=yes"; else echo "CANARY_PRESENT=no"; fi
+          echo "--- app log key lines"
+          grep -n "EVIL_IMPL\|Now listening\|Unhandled\|Exception\|Application started" /tmp/v5e009-probe-c.log 2>/dev/null | head -20 || true
+          tail -20 /tmp/v5e009-probe-c.log 2>/dev/null || true
+          echo "--- curl stderr"
+          cat /tmp/v5e009-probe-c-curl.err 2>/dev/null || true
+          echo "=== DONE"
+      - name: collect summary
+        if: always()
+        run: |
+          echo "workflow-conclusion=complete"
