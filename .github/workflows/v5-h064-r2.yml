@@ -1,0 +1,226 @@
+name: v5-h064-r2
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h064-r2.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: synthetic prefix and permission probe
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h064"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          SDK_ROOT=$(dotnet --list-sdks | awk '/^11\.0\.101 /{print $2}' | tr -d '[]')
+          SDK_VER="$SDK_ROOT/11.0.101"
+          export WORK SDK_VER
+          echo "SDK_VER_DIR=$SDK_VER"
+          dotnet --version
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>v5h064probe</AssemblyName>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using System.Globalization;
+          using System.IO.Compression;
+          using System.Reflection;
+          using System.Runtime.Loader;
+          using System.Text;
+
+          static void P(string k, object v) => Console.WriteLine(k + "=" + (v?.ToString() ?? "null"));
+          static string Flat(Exception e) => e == null ? "null" : e.GetType().FullName + ": " + e.Message;
+          static string ModeStr(string p) => Convert.ToString((int)File.GetUnixFileMode(p), 8).PadLeft(4, '0');
+
+          string work = Environment.GetEnvironmentVariable("WORK");
+          string sdkVer = Environment.GetEnvironmentVariable("SDK_VER");
+          P("DOTNET_RUNTIME", Environment.Version.ToString());
+          P("SDK_VER_DIR_EXISTS", Directory.Exists(sdkVer));
+
+          AssemblyLoadContext.Default.Resolving += (ctx, name) =>
+          {
+              string p = Path.Combine(sdkVer, name.Name + ".dll");
+              return File.Exists(p) ? ctx.LoadFromAssemblyPath(p) : null;
+          };
+
+          string[] chars = { "\u00AD", "\u200B", "\u200C", "\u200D", "\u2060", "\uFEFF", "\u180E", "\u034F", "\u061C", "\u00A0", "\u200E", "\u200F", "\u202A", "\u2061", "\u2062", "\u2063", "\u2064", "\uFE00", "\uFE0F", "\u3164", "\uFFA0", "\u2009", "\u202F" };
+          string[] cultures = { "en-US", "de-DE", "tr-TR" };
+          string chosenChar = "";
+          string chosenCulture = "";
+          foreach (string cname in cultures)
+          {
+              CultureInfo.CurrentCulture = new CultureInfo(cname);
+              CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture;
+              P("SCAN_CULTURE", cname + " current=" + CultureInfo.CurrentCulture.Name);
+              foreach (string c in chars)
+              {
+                  string prefix = Path.Combine(work, "scan-" + cname, "root") + Path.DirectorySeparatorChar;
+                  string candidate = Path.Combine(work, "scan-" + cname, "roo" + c + "t", "file");
+                  bool byDefault = candidate.StartsWith(prefix);
+                  bool explicitCC = candidate.StartsWith(prefix, StringComparison.CurrentCulture);
+                  if (byDefault || explicitCC)
+                  {
+                      P("CULTURE_SCAN_MATCH", cname + "|U+" + ((int)c[0]).ToString("X4") + "|default=" + byDefault + "|cc=" + explicitCC);
+                      if (chosenChar.Length == 0) { chosenChar = c; chosenCulture = cname; }
+                  }
+              }
+          }
+          P("CHOSEN_CHAR", chosenChar.Length == 0 ? "none" : "U+" + ((int)chosenChar[0]).ToString("X4"));
+          P("CHOSEN_CULTURE", chosenCulture);
+
+          Type cliType = null;
+          Assembly dotnetAsm = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(sdkVer, "dotnet.dll"));
+          cliType = dotnetAsm.GetType("Microsoft.DotNet.Cli.NuGetPackageDownloader.NuGetPackageDownloader", false);
+          P("TYPE_FOUND", cliType != null ? cliType.FullName : "no");
+          if (cliType == null) return;
+
+          Type dirPathType = null;
+          foreach (string f in Directory.GetFiles(sdkVer, "*.dll"))
+          {
+              string n = Path.GetFileName(f);
+              if (!n.Contains("Abstractions") && !n.Contains("Internal")) continue;
+              try
+              {
+                  Assembly a = AssemblyLoadContext.Default.LoadFromAssemblyPath(f);
+                  Type t = a.GetType("Microsoft.Extensions.EnvironmentAbstractions.DirectoryPath", false);
+                  if (t != null) { dirPathType = t; P("DIRPATH_ASSEMBLY", n); break; }
+              }
+              catch { }
+          }
+          P("DIRPATH_TYPE_FOUND", dirPathType != null);
+          if (dirPathType == null) return;
+
+          object MakeDirPath(string s) => Activator.CreateInstance(dirPathType, new object[] { s });
+
+          var ctors = cliType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+          var ctor = ctors.OrderByDescending(c => c.GetParameters().Length).First();
+          P("CTOR_PARAMS", string.Join(",", ctor.GetParameters().Select(p => p.ParameterType.FullName)));
+          object[] args = new object[ctor.GetParameters().Length];
+          args[0] = MakeDirPath(work);
+          for (int i = 1; i < args.Length; i++)
+          {
+              Type pt = ctor.GetParameters()[i].ParameterType;
+              if (pt == typeof(bool)) args[i] = false;
+              else if (pt.IsEnum) args[i] = Enum.Parse(pt, "normal");
+              else if (pt.IsValueType) args[i] = Activator.CreateInstance(pt);
+              else args[i] = null;
+          }
+          object inst;
+          try { inst = ctor.Invoke(args); P("INSTANCE", "ok"); }
+          catch (Exception ex) { P("CTOR_EX", Flat(ex.InnerException ?? ex)); return; }
+
+          MethodInfo mi = cliType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+              .Where(m => m.Name == "ExtractPackageAsync").OrderBy(m => m.GetParameters().Length).First();
+          P("METHOD_PARAMS", string.Join(",", mi.GetParameters().Select(p => p.ParameterType.FullName)));
+
+          void MakePackage(string pkgPath, string xmlPath, string extraEntry)
+          {
+              using FileStream fs = File.Create(pkgPath);
+              using ZipArchive zip = new(fs, ZipArchiveMode.Create);
+              var spec = zip.CreateEntry("v5h064probe.nuspec");
+              using (var w = new StreamWriter(spec.Open())) w.Write("<package><metadata><id>v5h064probe</id><version>1.0.0</version><authors>x</authors><description>x</description></metadata></package>");
+              if (extraEntry != null)
+              {
+                  var e = zip.CreateEntry(extraEntry);
+                  using (var w = new StreamWriter(e.Open())) w.Write("synthetic");
+              }
+              var xml = zip.CreateEntry("data/UnixFilePermissions.xml");
+              using (var w = new StreamWriter(xml.Open())) w.Write("<FileList><File Path=\"" + xmlPath + "\" Permission=\"777\" /></FileList>");
+          }
+
+          async Task RunOne(string label, string xmlPath, string extraEntry, string watchFile, string targetDir)
+          {
+              string dir = Path.Combine(work, "s-" + label);
+              Directory.CreateDirectory(dir);
+              Directory.CreateDirectory(targetDir);
+              string pkg = Path.Combine(dir, "pkg.nupkg");
+              MakePackage(pkg, xmlPath, extraEntry);
+              CultureInfo.CurrentCulture = new CultureInfo(chosenCulture == "" ? "en-US" : chosenCulture);
+              CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture;
+              P(label + "_CULTURE", CultureInfo.CurrentCulture.Name);
+              P(label + "_WATCH_EXISTS", File.Exists(watchFile));
+              if (File.Exists(watchFile)) P(label + "_BEFORE", ModeStr(watchFile));
+              P(label + "_GUARD_CC", watchFile.StartsWith(Path.GetFullPath(targetDir) + Path.DirectorySeparatorChar, StringComparison.CurrentCulture));
+              try
+              {
+                  object taskObj = mi.Invoke(inst, new object[] { pkg, MakeDirPath(targetDir) });
+                  await (Task)taskObj;
+                  P(label + "_RESULT", "completed");
+              }
+              catch (TargetInvocationException tie) { P(label + "_RESULT", "exception:" + Flat(tie.InnerException ?? tie)); }
+              catch (Exception ex) { P(label + "_RESULT", "exception:" + Flat(ex)); }
+              if (File.Exists(watchFile)) P(label + "_AFTER", ModeStr(watchFile));
+          }
+
+          if (chosenChar.Length != 0)
+          {
+              string hdir = Path.Combine(work, "s-hostile");
+              string root = Path.Combine(hdir, "root");
+              string sibling = Path.Combine(hdir, "roo" + chosenChar + "t");
+              Directory.CreateDirectory(root);
+              Directory.CreateDirectory(sibling);
+              string outsideFile = Path.Combine(sibling, "file");
+              File.WriteAllText(outsideFile, "synthetic");
+              File.SetUnixFileMode(outsideFile, (UnixFileMode)Convert.ToInt32("644", 8));
+              await RunOne("HOSTILE", "../roo" + chosenChar + "t/file", null, outsideFile, root);
+          }
+          else
+          {
+              P("HOSTILE_RESULT", "skipped-no-culture-match");
+          }
+
+          {
+              string ndir = Path.Combine(work, "s-negative");
+              string root = Path.Combine(ndir, "root");
+              string other = Path.Combine(ndir, "other");
+              Directory.CreateDirectory(root);
+              Directory.CreateDirectory(other);
+              string otherFile = Path.Combine(other, "file");
+              File.WriteAllText(otherFile, "synthetic");
+              File.SetUnixFileMode(otherFile, (UnixFileMode)Convert.ToInt32("644", 8));
+              await RunOne("NEGATIVE", "../other/file", null, otherFile, root);
+          }
+
+          {
+              string bdir = Path.Combine(work, "s-benign");
+              string root = Path.Combine(bdir, "root");
+              Directory.CreateDirectory(root);
+              string inside = Path.Combine(root, "data", "sub", "file");
+              string extra = "data/sub/file";
+              await RunOne("BENIGN", extra, extra, inside, root);
+          }
+          CS
+          dotnet build -c Release --nologo -v:minimal
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 dotnet run --no-build -c Release > probe.log 2>&1 || true
+          echo '--- probe log ---'
+          cat probe.log
+          echo '--- tail check ---'
+          grep -E '^(HOSTILE|NEGATIVE|BENIGN|CHOSEN|CULTURE_SCAN_MATCH|TYPE_FOUND|METHOD_PARAMS|CTOR_EX)' probe.log || true
+          echo '--- tree modes ---'
+          find "$WORK" -maxdepth 3 -printf '%m %p\n' 2>/dev/null | head -40 || true
