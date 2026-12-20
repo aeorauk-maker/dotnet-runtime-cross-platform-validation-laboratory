@@ -1,0 +1,108 @@
+name: v5-h095-short
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h095-short.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Probe 8.3 short-name survival of dotfile exclusion on served Windows bits
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'v5h095s'
+          $app = Join-Path $work 'app'
+          $www = Join-Path $app 'wwwroot'
+          New-Item -ItemType Directory -Force -Path $www | Out-Null
+          Set-Content -Path (Join-Path $www '.secret-longname.json') -Value 'V5H095-DOTFILE-SECRET-20261220' -NoNewline
+          Set-Content -Path (Join-Path $www '.env') -Value 'V5H095-ENV-SECRET-20261220' -NoNewline
+          Set-Content -Path (Join-Path $www 'ok.txt') -Value 'V5H095-OK' -NoNewline
+          Write-Output '--- fsutil 8dot3 ---'
+          & cmd.exe /c 'fsutil 8dot3name query C:'
+          Write-Output '--- dir /x ---'
+          & cmd.exe /c "dir /x `"$www`""
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class ShortPath {
+            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+            public static extern uint GetShortPathName(string lpszLongPath, StringBuilder lpszShortPath, uint cchBuffer);
+          }
+          '@
+          function Get-ShortPath($p) {
+            $sb = New-Object System.Text.StringBuilder 1024
+            [void][ShortPath]::GetShortPathName($p, $sb, 1024)
+            return $sb.ToString()
+          }
+          $longs = @((Join-Path $www '.secret-longname.json'), (Join-Path $www '.env'), (Join-Path $www 'ok.txt'))
+          $shorts = @()
+          foreach ($l in $longs) {
+            $s = Get-ShortPath $l
+            $leaf = Split-Path $s -Leaf
+            $shorts += $leaf
+            Write-Output "SHORT long=<$(Split-Path $l -Leaf)> short=<$(Split-Path $s -Leaf)> same=<($s -eq $l)>"
+          }
+          @'
+          {
+            "sdk": { "version": "11.0.101", "rollForward": "disable" }
+          }
+          '@ | Set-Content -Path (Join-Path $app 'global.json')
+          @'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          '@ | Set-Content -Path (Join-Path $app 'probe.csproj')
+          @'
+          var builder = WebApplication.CreateBuilder(args);
+          var app = builder.Build();
+          app.UseStaticFiles();
+          app.MapFallback((HttpContext ctx) => Results.Json(new { path = ctx.Request.Path.Value }));
+          app.Run();
+          '@ | Set-Content -Path (Join-Path $app 'Program.cs')
+          cd $app
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          $env:ASPNETCORE_URLS = 'http://127.0.0.1:53196'
+          $out = Join-Path $work 'run.log'
+          $err = Join-Path $work 'run.err'
+          $p = Start-Process dotnet -ArgumentList 'run','--no-build','-c','Release' -WorkingDirectory $app -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          Start-Sleep -Seconds 12
+          function Call($label, $path) {
+            $body = Join-Path $work "$label.body"
+            $code = & curl.exe -sS --path-as-is -o $body -w '%{http_code}' "http://127.0.0.1:53196$path"
+            $text = if (Test-Path $body) { (Get-Content -Raw $body) } else { '' }
+            Write-Output "RESULT $label PATH=$path HTTP=$code BODY=$text"
+          }
+          Call OK '/ok.txt'
+          Call DOTFILE_LONG '/.secret-longname.json'
+          Call ENV_LONG '/.env'
+          for ($i = 0; $i -lt $shorts.Count; $i++) {
+            $leaf = $shorts[$i]
+            Call "ALIAS_$i" "/$leaf"
+          }
+          try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
+          Write-Output '--- server stderr ---'
+          if (Test-Path $err) { Get-Content $err }
+          Write-Output 'DONE'
