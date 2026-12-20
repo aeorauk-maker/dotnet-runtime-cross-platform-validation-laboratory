@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0-windows;net11.0-windows</TargetFrameworks>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>WinEnum</AssemblyName>
+    <RootNamespace>WinEnum</RootNamespace>
+    <Version>1.0.0.0</Version>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);SYSLIB0011;SYSLIB0050;SYSLIB0051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Contoso.DataOnlyWinEnum" Version="1.0.0" Condition="'$(UseBenign)' != 'true'" />
+    <PackageReference Include="Contoso.DataOnlyWinEnumBenign" Version="1.0.0" Condition="'$(UseBenign)' == 'true'" />
+    <ProjectReference Include="../../e019-r1/evillib10/EvilLib10.csproj" Condition="'$(TargetFramework)' == 'net10.0-windows'" />
+    <ProjectReference Include="../../e019-r1/evillib/EvilLib.csproj" Condition="'$(TargetFramework)' == 'net11.0-windows'" />
+  </ItemGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Resources.ResourceManager.AllowCustomResourceTypes" Value="false" Condition="'$(DenyCustom)' == 'true'" />
+  </ItemGroup>
+</Project>
