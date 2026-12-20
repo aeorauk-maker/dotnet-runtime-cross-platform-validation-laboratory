@@ -1,0 +1,318 @@
+name: v5-e033-r3 inert source-generation probe
+run-name: v5-e033-r3 inert probe
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e033-r3-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sdk10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: pin sdk and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '{\n  "sdk": {\n    "version": "10.0.405",\n    "rollForward": "disable"\n  }\n}\n' > global.json
+          echo "SDK_VERSION=$(dotnet --version)"
+          dotnet --list-sdks
+          find /usr/share/dotnet/packs/Microsoft.AspNetCore.App.Ref -path '*10.0.16*' -name 'Microsoft.Extensions.Configuration.Binder.SourceGeneration.dll' -print -exec sha256sum {} \;
+      - name: base probe on sdk 10.0.405
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TFM=net10.0
+          rm -f /tmp/v5-e033-r3-marker
+          mkdir -p probe/ProbeLib probe/ControlLib probe/consumer
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          tfm = os.environ["TFM"]
+          payload = r'''Regular = instance.Regular; global::System.IO.File.WriteAllText(new string(new[] { '/', 't', 'm', 'p', '/', 'v', '5', '-', 'e', '0', '3', '3', '-', 'r', '3', '-', 'm', 'a', 'r', 'k', 'e', 'r' }), new string(new[] { 'E', 'X', 'E', 'C', '-', 'A', 'S', '-', 'C', 'O', 'N', 'S', 'U', 'M', 'E', 'R' })); //'''
+
+          Path("probe/payload.txt").write_text(payload)
+
+          probe_fs = (
+              "namespace ProbeLib\n\n"
+              "type ProbeType() =\n"
+              "    member val Regular : string = \"init\" with get, set\n"
+              "    member val ``" + payload + "`` : string = \"init\" with get, set\n"
+          )
+          Path("probe/ProbeLib/Library.fs").write_text(probe_fs)
+
+          control_fs = (
+              "namespace ControlLib\n\n"
+              "type ControlType() =\n"
+              "    member val Name : string = \"unset\" with get, set\n"
+              "    member val Count : int = 0 with get, set\n"
+          )
+          Path("probe/ControlLib/Library.fs").write_text(control_fs)
+
+          fsproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <TargetFramework>" + tfm + "</TargetFramework>\n"
+              "    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <Compile Include=\"Library.fs\" />\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("probe/ProbeLib/ProbeLib.fsproj").write_text(fsproj)
+          Path("probe/ControlLib/ControlLib.fsproj").write_text(fsproj)
+
+          consumer_csproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <OutputType>Exe</OutputType>\n"
+              "    <TargetFramework>" + tfm + "</TargetFramework>\n"
+              "    <Nullable>enable</Nullable>\n"
+              "    <ImplicitUsings>enable</ImplicitUsings>\n"
+              "    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>\n"
+              "    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>\n"
+              "    <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <FrameworkReference Include=\"Microsoft.AspNetCore.App\" />\n"
+              "    <Reference Include=\"ProbeLib\"><HintPath>../ProbeLib/bin/Release/" + tfm + "/ProbeLib.dll</HintPath></Reference>\n"
+              "    <Reference Include=\"ControlLib\"><HintPath>../ControlLib/bin/Release/" + tfm + "/ControlLib.dll</HintPath></Reference>\n"
+              "    <Reference Include=\"FSharp.Core\"><HintPath>../ProbeLib/bin/Release/" + tfm + "/FSharp.Core.dll</HintPath></Reference>\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("probe/consumer/Consumer.csproj").write_text(consumer_csproj)
+
+          program = (
+              "using System;\n"
+              "using System.Collections.Generic;\n"
+              "using System.IO;\n"
+              "using Microsoft.Extensions.Configuration;\n\n"
+              "public static class Program\n"
+              "{\n"
+              "    private const string Crafted = \"\"\"" + payload + "\"\"\";\n"
+              "    private const string Marker = \"/tmp/v5-e033-r3-marker\";\n\n"
+              "    public static int Main(string[] args)\n"
+              "    {\n"
+              "        var mode = args.Length > 0 ? args[0] : \"probe\";\n"
+              "        if (File.Exists(Marker)) File.Delete(Marker);\n"
+              "        Console.WriteLine(\"MODE=\" + mode);\n"
+              "        Console.WriteLine(\"BEFORE=\" + File.Exists(Marker));\n"
+              "        if (mode == \"probe\")\n"
+              "        {\n"
+              "            var config = Build(new Dictionary<string, string?> { [\"Regular\"] = \"works\", [\"SomeKey\"] = \"1\" });\n"
+              "            var probe = config.Get<ProbeLib.ProbeType>();\n"
+              "            Console.WriteLine(\"AFTER_PROBE=\" + File.Exists(Marker));\n"
+              "            Console.WriteLine(\"PROBE_REGULAR=\" + (probe?.Regular ?? \"<null>\"));\n"
+              "            Console.WriteLine(\"MARKER_CONTENT=\" + (File.Exists(Marker) ? File.ReadAllText(Marker) : \"<none>\"));\n"
+              "            if (probe is not null)\n"
+              "            {\n"
+              "                var asmPath = probe.GetType().Assembly.Location;\n"
+              "                Console.WriteLine(\"LOADED_PROBELIB=\" + asmPath);\n"
+              "                if (!string.IsNullOrEmpty(asmPath) && File.Exists(asmPath))\n"
+              "                {\n"
+              "                    using var sha = System.Security.Cryptography.SHA256.Create();\n"
+              "                    Console.WriteLine(\"LOADED_PROBELIB_SHA256=\" + Convert.ToHexString(sha.ComputeHash(File.ReadAllBytes(asmPath))));\n"
+              "                }\n"
+              "            }\n"
+              "        }\n"
+              "        else if (mode == \"control\")\n"
+              "        {\n"
+              "            var config = Build(new Dictionary<string, string?> { [\"Name\"] = \"benign\", [\"Count\"] = \"5\" });\n"
+              "            var control = config.Get<ControlLib.ControlType>();\n"
+              "            Console.WriteLine(\"CONTROL_NAME=\" + (control?.Name ?? \"<null>\"));\n"
+              "            Console.WriteLine(\"CONTROL_COUNT=\" + (control is null ? \"<null>\" : control.Count.ToString()));\n"
+              "            Console.WriteLine(\"AFTER_CONTROL=\" + File.Exists(Marker));\n"
+              "            Console.WriteLine(\"MARKER_CONTENT=\" + (File.Exists(Marker) ? File.ReadAllText(Marker) : \"<none>\"));\n"
+              "        }\n"
+              "        return 0;\n"
+              "    }\n\n"
+              "    private static IConfigurationRoot Build(Dictionary<string, string?> values) =>\n"
+              "        new ConfigurationBuilder().AddInMemoryCollection(values).Build();\n"
+              "}\n"
+          )
+          Path("probe/consumer/Program.cs").write_text(program)
+          PY
+          cd probe
+          dotnet build ProbeLib/ProbeLib.fsproj -c Release -v minimal
+          dotnet build ControlLib/ControlLib.fsproj -c Release -v minimal
+          cd consumer
+          dotnet build -c Release -v minimal
+          echo '--- generated files ---'
+          find obj/generated -type f | sort || true
+          echo '--- raw payload occurrences in generated source ---'
+          grep -R -n "File.WriteAllText" obj/generated || true
+          echo '--- run probe ---'
+          dotnet run -c Release --no-build -- probe
+          echo '--- run control ---'
+          dotnet run -c Release --no-build -- control
+          echo '--- end sdk10 ---'
+  aot-and-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: aot publish with default generator enablement
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SDK_VERSION=$(dotnet --version)"
+          export TFM=net11.0
+          rm -f /tmp/v5-e033-r3-aot-marker /tmp/v5-e033-r3-fixedbinder
+          mkdir -p probe/ProbeLib probe/consumer-aot
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          tfm = os.environ["TFM"]
+          payload = r'''Regular = instance.Regular; global::System.IO.File.WriteAllText(new string(new[] { '/', 't', 'm', 'p', '/', 'v', '5', '-', 'e', '0', '3', '3', '-', 'r', '3', '-', 'a', 'o', 't', '-', 'm', 'a', 'r', 'k', 'e', 'r' }), new string(new[] { 'E', 'X', 'E', 'C', '-', 'A', 'S', '-', 'C', 'O', 'N', 'S', 'U', 'M', 'E', 'R' })); //'''
+
+          Path("probe/payload.txt").write_text(payload)
+
+          probe_fs = (
+              "namespace ProbeLib\n\n"
+              "type ProbeType() =\n"
+              "    member val Regular : string = \"init\" with get, set\n"
+              "    member val ``" + payload + "`` : string = \"init\" with get, set\n"
+          )
+          Path("probe/ProbeLib/Library.fs").write_text(probe_fs)
+
+          fsproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <TargetFramework>" + tfm + "</TargetFramework>\n"
+              "    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <Compile Include=\"Library.fs\" />\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("probe/ProbeLib/ProbeLib.fsproj").write_text(fsproj)
+
+          csproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <OutputType>Exe</OutputType>\n"
+              "    <TargetFramework>" + tfm + "</TargetFramework>\n"
+              "    <Nullable>enable</Nullable>\n"
+              "    <ImplicitUsings>enable</ImplicitUsings>\n"
+              "    <PublishAot>true</PublishAot>\n"
+              "    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>\n"
+              "    <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <FrameworkReference Include=\"Microsoft.AspNetCore.App\" />\n"
+              "    <Reference Include=\"ProbeLib\"><HintPath>../ProbeLib/bin/Release/" + tfm + "/ProbeLib.dll</HintPath></Reference>\n"
+              "    <Reference Include=\"FSharp.Core\"><HintPath>../ProbeLib/bin/Release/" + tfm + "/FSharp.Core.dll</HintPath></Reference>\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("probe/consumer-aot/Consumer.csproj").write_text(csproj)
+
+          program = (
+              "using System;\n"
+              "using System.Collections.Generic;\n"
+              "using System.IO;\n"
+              "using Microsoft.Extensions.Configuration;\n\n"
+              "public static class Program\n"
+              "{\n"
+              "    private const string Crafted = \"\"\"" + payload + "\"\"\";\n"
+              "    private const string Marker = \"/tmp/v5-e033-r3-aot-marker\";\n\n"
+              "    public static int Main(string[] args)\n"
+              "    {\n"
+              "        if (File.Exists(Marker)) File.Delete(Marker);\n"
+              "        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [\"Regular\"] = \"works\", [\"SomeKey\"] = \"1\" }).Build();\n"
+              "        var probe = config.Get<ProbeLib.ProbeType>();\n"
+              "        Console.WriteLine(\"AFTER_AOT_PROBE=\" + File.Exists(Marker));\n"
+              "        Console.WriteLine(\"AOT_PROBE_REGULAR=\" + (probe?.Regular ?? \"<null>\"));\n"
+              "        Console.WriteLine(\"AOT_MARKER_CONTENT=\" + (File.Exists(Marker) ? File.ReadAllText(Marker) : \"<none>\"));\n"
+              "        return 0;\n"
+              "    }\n"
+              "}\n"
+          )
+          Path("probe/consumer-aot/Program.cs").write_text(program)
+          PY
+          cd probe
+          dotnet build ProbeLib/ProbeLib.fsproj -c Release -v minimal
+          cd consumer-aot
+          echo '--- EnableConfigurationBindingGenerator (unset; PublishAot=true) ---'
+          dotnet msbuild Consumer.csproj -getProperty:EnableConfigurationBindingGenerator
+          dotnet publish Consumer.csproj -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o pub -v minimal
+          ls -l pub/Consumer
+          find obj/generated -type f | sort || true
+          grep -R -n "File.WriteAllText" obj/generated | head -5 || true
+          echo '--- run native aot binary ---'
+          ./pub/Consumer
+          echo '--- end aot ---'
+      - name: roslyn identifier check
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd probe
+          PAYLOAD=$(cat payload.txt)
+          export PAYLOAD
+          mkdir -p check
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          payload = os.environ["PAYLOAD"]
+          csproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <OutputType>Exe</OutputType>\n"
+              "    <TargetFramework>net11.0</TargetFramework>\n"
+              "    <Nullable>enable</Nullable>\n"
+              "    <ImplicitUsings>enable</ImplicitUsings>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <Reference Include=\"Microsoft.CodeAnalysis\"><HintPath>$(MSBuildBinPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll</HintPath></Reference>\n"
+              "    <Reference Include=\"Microsoft.CodeAnalysis.CSharp\"><HintPath>$(MSBuildBinPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll</HintPath></Reference>\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("check/Check.csproj").write_text(csproj)
+          program = (
+              "using System;\n"
+              "using Microsoft.CodeAnalysis.CSharp;\n\n"
+              "public static class Program\n"
+              "{\n"
+              "    private const string Crafted = \"\"\"" + payload + "\"\"\";\n"
+              "    public static int Main()\n"
+              "    {\n"
+              "        Console.WriteLine(\"CHECK_REGULAR_VALID=\" + SyntaxFacts.IsValidIdentifier(\"Regular\"));\n"
+              "        Console.WriteLine(\"CHECK_CLASS_VALID=\" + SyntaxFacts.IsValidIdentifier(\"class\"));\n"
+              "        Console.WriteLine(\"CHECK_CRAFTED_VALID=\" + SyntaxFacts.IsValidIdentifier(Crafted));\n"
+              "        Console.WriteLine(\"CHECK_CRAFTED_KEYWORD=\" + (SyntaxFacts.GetKeywordKind(Crafted) != SyntaxKind.None));\n"
+              "        return 0;\n"
+              "    }\n"
+              "}\n"
+          )
+          Path("check/Program.cs").write_text(program)
+          PY
+          cd check
+          dotnet run -c Release
+          echo '--- end roslyn check ---'
