@@ -1,0 +1,122 @@
+name: v5-h095-field
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h095-field.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Probe StaticFiles root confinement on served Windows bits
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'v5h095'
+          $app = Join-Path $work 'app'
+          $www = Join-Path $app 'wwwroot'
+          New-Item -ItemType Directory -Force -Path $www | Out-Null
+          Set-Content -Path (Join-Path $app 'secret.txt') -Value 'V5H095-PARENT-SECRET-20261220' -NoNewline
+          Set-Content -Path (Join-Path $work 'outside.txt') -Value 'V5H095-TWO-LEVEL-SECRET-20261220' -NoNewline
+          Set-Content -Path (Join-Path $www 'ok.txt') -Value 'V5H095-OK-INSIDE-WWWROOT' -NoNewline
+          @'
+          {
+            "sdk": { "version": "11.0.101", "rollForward": "disable" }
+          }
+          '@ | Set-Content -Path (Join-Path $app 'global.json')
+          @'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          '@ | Set-Content -Path (Join-Path $app 'probe.csproj')
+          @'
+          var builder = WebApplication.CreateBuilder(args);
+          var app = builder.Build();
+          app.UseStaticFiles();
+          app.MapGet("/diag", (IWebHostEnvironment env) =>
+          {
+              var a = env.WebRootFileProvider.GetFileInfo("ok.txt");
+              var b = env.WebRootFileProvider.GetFileInfo(".. /secret.txt");
+              var c = env.WebRootFileProvider.GetFileInfo("../secret.txt");
+              return Results.Json(new
+              {
+                  webRoot = env.WebRootPath,
+                  ok = new { a.Exists, a.Length, a.PhysicalPath },
+                  spaceSegment = new { b.Exists, b.Length, b.PhysicalPath },
+                  exactDotDot = new { c.Exists, c.Length, c.PhysicalPath }
+              });
+          });
+          app.Run();
+          '@ | Set-Content -Path (Join-Path $app 'Program.cs')
+          cd $app
+          dotnet --version
+          dotnet --list-sdks
+          dotnet build -c Release --nologo -v:minimal
+          $env:ASPNETCORE_URLS = 'http://127.0.0.1:53195'
+          $out = Join-Path $work 'run.log'
+          $err = Join-Path $work 'run.err'
+          $p = Start-Process dotnet -ArgumentList 'run','--no-build','-c','Release' -WorkingDirectory $app -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          Write-Output "PID=$($p.Id)"
+          $ready = 0
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              $r = & curl.exe -sS -o $null -w '%{http_code}' 'http://127.0.0.1:53195/ok.txt'
+              if ($r -eq '200') { $ready = 1; break }
+            } catch { }
+            Start-Sleep -Milliseconds 500
+          }
+          Write-Output "READY=$ready"
+          function Call($label, $path) {
+            $body = Join-Path $work "$label.body"
+            $code = & curl.exe -sS --path-as-is -o $body -w '%{http_code}' "http://127.0.0.1:53195$path"
+            $text = if (Test-Path $body) { (Get-Content -Raw $body) } else { '' }
+            Write-Output "RESULT $label PATH=$path HTTP=$code BODY=$text"
+          }
+          function RawGet($label, $target) {
+            $client = [System.Net.Sockets.TcpClient]::new('127.0.0.1', 53195)
+            $stream = $client.GetStream()
+            $req = "GET $target HTTP/1.1`r`nHost: 127.0.0.1:53195`r`nConnection: close`r`n`r`n"
+            $bytes = [Text.Encoding]::ASCII.GetBytes($req)
+            $stream.Write($bytes, 0, $bytes.Length)
+            $reader = [IO.StreamReader]::new($stream)
+            $resp = $reader.ReadToEnd()
+            $client.Close()
+            $first = ($resp -split "`r`n")[0]
+            $has = if ($resp -match 'V5H095-PARENT-SECRET') { 'YES' } else { 'NO' }
+            $has2 = if ($resp -match 'V5H095-TWO-LEVEL-SECRET') { 'YES' } else { 'NO' }
+            Write-Output "RAW $label TARGET=$target STATUS=$first CONTAINS_APP_SECRET=$has CONTAINS_OUTSIDE_SECRET=$has2"
+          }
+          Call OK '/ok.txt'
+          Call INSIDE_MISSING '/secret.txt'
+          Call HOSTILE_SPACE '/..%20/secret.txt'
+          Call NEG_EXACT_DOTDOT '/../secret.txt'
+          Call NEG_ENCODED_SLASH '/..%2Fsecret.txt'
+          Call HOSTILE_ENCODED_DOTS '/%2e%2e%20/secret.txt'
+          Call HOSTILE_TWO '/..%20/..%20/outside.txt'
+          Call DIAG '/diag'
+          RawGet RAW_OK '/ok.txt'
+          RawGet RAW_SPACE '/..%20/secret.txt'
+          RawGet RAW_EXACT '/../secret.txt'
+          RawGet RAW_TWO '/..%20/..%20/outside.txt'
+          try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
+          Write-Output 'DONE'
