@@ -182,23 +182,29 @@ jobs:
               {
                   using var c = new SqlConnection(cs);
                   c.Open();
-                  using var cmd = c.CreateCommand();
-                  cmd.CommandText = "SELECT DB_NAME(), (SELECT TOP 1 Value FROM dbo.Marker), (SELECT TOP 1 physical_name FROM sys.database_files WHERE type = 0), (SELECT COUNT(*) FROM dbo.Marker)";
-                  using var r = cmd.ExecuteReader();
-                  if (r.Read())
+                  using (var cmd = c.CreateCommand())
                   {
-                      Console.WriteLine($"ATTACH {label} dataDir=<{dataDir ?? "<null>"}> attach=<{attach}> dbname=<{initialCatalog ?? "<auto>"}> RESULT=OPENED db=<{r.GetValue(0)}> marker=<{r.GetValue(1)}> physical=<{r.GetValue(2)}> count=<{r.GetValue(3)}>");
-                  }
-                  else
-                  {
-                      Console.WriteLine($"ATTACH {label} RESULT=OPENED_NO_ROW");
+                      cmd.CommandText = "SELECT DB_NAME(), (SELECT TOP 1 Value FROM dbo.Marker), (SELECT TOP 1 physical_name FROM sys.database_files WHERE type = 0), (SELECT COUNT(*) FROM dbo.Marker)";
+                      using var r = cmd.ExecuteReader();
+                      if (r.Read())
+                      {
+                          Console.WriteLine($"ATTACH {label} dataDir=<{dataDir ?? "<null>"}> attach=<{attach}> dbname=<{initialCatalog ?? "<auto>"}> RESULT=OPENED db=<{r.GetValue(0)}> marker=<{r.GetValue(1)}> physical=<{r.GetValue(2)}> count=<{r.GetValue(3)}>");
+                      }
+                      else
+                      {
+                          Console.WriteLine($"ATTACH {label} RESULT=OPENED_NO_ROW");
+                      }
                   }
                   if (writeProof)
                   {
-                      Exec(c, "INSERT INTO dbo.Marker VALUES (N'WRITE-PROOF-E031')");
-                      using var cmd2 = c.CreateCommand();
-                      cmd2.CommandText = "SELECT COUNT(*) FROM dbo.Marker";
-                      Console.WriteLine($"ATTACH {label} WRITE_RESULT count={cmd2.ExecuteScalar()}");
+                      using (var cmd2 = c.CreateCommand())
+                      {
+                          cmd2.CommandText = "INSERT INTO dbo.Marker VALUES (N'WRITE-PROOF-E031')";
+                          cmd2.ExecuteNonQuery();
+                      }
+                      using var cmd3 = c.CreateCommand();
+                      cmd3.CommandText = "SELECT COUNT(*) FROM dbo.Marker";
+                      Console.WriteLine($"ATTACH {label} WRITE_RESULT count={cmd3.ExecuteScalar()}");
                   }
               }
               catch (SqlException ex)
