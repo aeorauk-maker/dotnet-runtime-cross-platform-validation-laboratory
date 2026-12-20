@@ -32,4 +32,4 @@ Run: https://github.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-l
 
 `project-convert-containment.patch` is a PR-ready patch against `dotnet/sdk` `main` (`8cb73f9103d817fba5ef6473dd199226310ea9c9`). It confines `DeleteFile` to the app's source directory and resolves directory symbolic links while checking containment. Tests are included.
 
-The upstream `dotnet/sdk` PR is not opened because `dotnet/sdk/SECURITY.md` requires reporting security issues privately to MSRC, and the cell's owner directive prohibits MSRC contact. The same account's CLA status is not the blocker.
+The upstream `dotnet/sdk` PR is not opened because `dotnet/sdk/SECURITY.md` requires security issues to be reported privately rather than through a public PR. The patch is included here for review.

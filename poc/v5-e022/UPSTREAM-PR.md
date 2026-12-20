@@ -1,6 +1,6 @@
 # Upstream PR materials (`dotnet/sdk`)
 
-**Status:** not opened — repository security policy requires private MSRC reporting; the owner directive for this cell prohibits MSRC contact.
+**Status:** not opened — `dotnet/sdk/SECURITY.md` requires security issues to be reported privately; the patch and PR text are included for review.
 
 **Base:** `dotnet/sdk` `main` at `8cb73f9103d817fba5ef6473dd199226310ea9c9`.
 
