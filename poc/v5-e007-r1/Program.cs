@@ -4,13 +4,24 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
 
+var mode = Environment.GetEnvironmentVariable("PROBE_MODE") ?? "form";
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllersWithViews(options =>
 {
     options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
+    if (mode == "filterfix")
+    {
+        options.Filters.Add<MethodRewriteGuardFilter>();
+    }
 });
+if (mode == "filterfix")
+{
+    builder.Services.AddTransient<MethodRewriteGuardFilter>();
+}
 builder.Services.AddAntiforgery();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(CookieAuthenticationDefaults.AuthenticationScheme, o =>
@@ -43,7 +54,6 @@ builder.Services.AddAuthorization(o =>
 
 var app = builder.Build();
 
-var mode = Environment.GetEnvironmentVariable("PROBE_MODE") ?? "form";
 if (mode == "repair")
 {
     app.UseHttpMethodOverride(new HttpMethodOverrideOptions { FormFieldName = "_method" });
@@ -137,4 +147,55 @@ public class ProbeController : Controller
         var set = antiforgery.GetAndStoreTokens(HttpContext);
         return set.RequestToken ?? "";
     }
+}
+
+public sealed class MethodRewriteGuardFilter : IAsyncAuthorizationFilter, IOrderedFilter
+{
+    private readonly IAntiforgery _antiforgery;
+
+    public MethodRewriteGuardFilter(IAntiforgery antiforgery)
+    {
+        _antiforgery = antiforgery;
+    }
+
+    public int Order => 999;
+
+    public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
+    {
+        var method = context.HttpContext.Request.Method;
+        if (!IsSafe(method))
+        {
+            return;
+        }
+
+        var methods = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+        if (methods is null || methods.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var endpointMethod in methods)
+        {
+            if (string.Equals(endpointMethod, method, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            await _antiforgery.ValidateRequestAsync(context.HttpContext);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            context.Result = new AntiforgeryValidationFailedResult();
+        }
+    }
+
+    private static bool IsSafe(string method) =>
+        HttpMethods.IsGet(method) ||
+        HttpMethods.IsHead(method) ||
+        HttpMethods.IsOptions(method) ||
+        HttpMethods.IsTrace(method) ||
+        HttpMethods.IsQuery(method);
 }

@@ -2,6 +2,12 @@
 set -euo pipefail
 
 TFM="$1"
+case "$TFM" in
+  net11.0) SDK=11.0.101 ;;
+  net10.0) SDK=10.0.405 ;;
+  *) echo "unsupported TFM: $TFM"; exit 2 ;;
+esac
+
 WORK="$RUNNER_TEMP/v5e007r1-$TFM"
 rm -rf "$WORK"
 mkdir -p "$WORK/app" "$WORK/attack"
@@ -10,10 +16,14 @@ sed "s/__TFM__/$TFM/" "$(dirname "$0")/Probe.csproj" > "$WORK/app/Probe.csproj"
 cp "$(dirname "$0")/cross.html" "$WORK/attack/cross.html"
 cp "$(dirname "$0")/same.html" "$WORK/attack/same.html"
 cp "$(dirname "$0")/cross-none.html" "$WORK/attack/cross-none.html"
+cat > "$WORK/app/global.json" <<JSON
+{ "sdk": { "version": "$SDK", "rollForward": "disable" } }
+JSON
 
 cd "$WORK/app"
-echo "TFM=$TFM"
+echo "TFM=$TFM SDK_PIN=$SDK"
 dotnet --version
+dotnet --list-sdks
 dotnet --info | sed -n '1,12p'
 if ! dotnet build -c Release -v q > "$WORK/build.log" 2>&1; then
   tail -80 "$WORK/build.log"
@@ -46,16 +56,24 @@ wait_port() {
 
 PID_FORM=$(start_app form 5099 form)
 PID_HEADER=$(start_app header 5101 header)
-PID_REPAIR=$(start_app repair 5102 repair)
+PID_FILTER=$(start_app filterfix 5102 filterfix)
+PID_REPAIR=""
+if [ "$TFM" = "net11.0" ]; then
+  PID_REPAIR=$(start_app repair 5103 repair)
+fi
 
 cleanup() {
-  kill "$PID_FORM" "$PID_HEADER" "$PID_REPAIR" 2>/dev/null || true
+  for pid in "${PID_FORM:-}" "${PID_HEADER:-}" "${PID_FILTER:-}" "${PID_REPAIR:-}"; do
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
   pkill -f "Probe.csproj" 2>/dev/null || true
   pkill -f "http.server 5100" 2>/dev/null || true
 }
 trap cleanup EXIT
 
-for pair in "form:5099" "header:5101" "repair:5102"; do
+for pair in "form:5099" "header:5101" "filterfix:5102"; do
   name="${pair%%:*}"
   port="${pair##*:}"
   if wait_port "$port"; then
@@ -67,6 +85,16 @@ for pair in "form:5099" "header:5101" "repair:5102"; do
     exit 1
   fi
 done
+if [ -n "$PID_REPAIR" ]; then
+  if wait_port 5103; then
+    echo "READY_repair=1"
+  else
+    echo "READY_repair=0"
+    echo "== APP LOG repair =="
+    sed -n '1,120p' "$WORK/app-repair.log" || true
+    exit 1
+  fi
+fi
 
 login() {
   local port="$1" jar="$2" tag="$3"
@@ -77,19 +105,27 @@ login() {
 
 JAR_FORM="$WORK/jar-form.txt"
 JAR_HEADER="$WORK/jar-header.txt"
+JAR_FILTER="$WORK/jar-filterfix.txt"
 JAR_REPAIR="$WORK/jar-repair.txt"
 login 5099 "$JAR_FORM" form
 login 5101 "$JAR_HEADER" header
-login 5102 "$JAR_REPAIR" repair
+login 5102 "$JAR_FILTER" filterfix
+if [ -n "$PID_REPAIR" ]; then
+  login 5103 "$JAR_REPAIR" repair
+fi
 
 TOKEN_FORM=$(tr -d '\r\n' < "$WORK/token-form.txt")
-TOKEN_REPAIR=$(tr -d '\r\n' < "$WORK/token-repair.txt")
+TOKEN_FILTER=$(tr -d '\r\n' < "$WORK/token-filterfix.txt")
+TOKEN_REPAIR=$(tr -d '\r\n' < "$WORK/token-repair.txt" 2>/dev/null || true)
 echo "WHOAMI_FORM=$(cat "$WORK/whoami-form.txt")"
 echo "WHOAMI_HEADER=$(cat "$WORK/whoami-header.txt")"
-echo "WHOAMI_REPAIR=$(cat "$WORK/whoami-repair.txt")"
+echo "WHOAMI_FILTER=$(cat "$WORK/whoami-filterfix.txt")"
+if [ -n "$PID_REPAIR" ]; then
+  echo "WHOAMI_REPAIR=$(cat "$WORK/whoami-repair.txt")"
+fi
 echo "TOKEN_FORM_LEN=${#TOKEN_FORM}"
-echo "TOKEN_REPAIR_LEN=${#TOKEN_REPAIR}"
-echo "COOKIE_FORM_NAMES=$(awk '!/^#/ && NF {printf "%s,", $6}' "$JAR_FORM")"
+echo "TOKEN_FILTER_LEN=${#TOKEN_FILTER}"
+echo "COOKIE_FORM_NAMES=$(awk '$0 ~ /^#HttpOnly_/ {printf "%s,", $6} $0 !~ /^#/ && NF {printf "%s,", $6}' "$JAR_FORM")"
 
 hit() {
   local label="$1" port="$2" path="$3" jar="$4"
@@ -130,10 +166,17 @@ echo "== HEADER-MODE ARMS =="
 hit HEADER_GET_WITH_HEADER 5101 /probe/auto/header "$JAR_HEADER" -H "X-HTTP-Method-Override: GET" --data-urlencode "x=1"
 hit HEADER_GET_NO_HEADER 5101 /probe/auto/header2 "$JAR_HEADER" --data-urlencode "x=1"
 
-echo "== REPAIR-ORDER ARMS =="
-hit REPAIR_OVERRIDE_GET 5102 /probe/auto/repair-get "$JAR_REPAIR" --data-urlencode "_method=GET"
-hit REPAIR_NO_TOKEN 5102 /probe/auto/repair-no "$JAR_REPAIR" --data-urlencode "x=1"
-hit REPAIR_VALID_TOKEN 5102 /probe/auto/repair-valid "$JAR_REPAIR" --data-urlencode "_method=POST" --data-urlencode "__RequestVerificationToken=$TOKEN_REPAIR"
+echo "== FILTER-FIX ARMS =="
+hit FILTERFIX_OVERRIDE_GET 5102 /probe/auto/fix-get "$JAR_FILTER" --data-urlencode "_method=GET"
+hit FILTERFIX_NO_TOKEN 5102 /probe/auto/fix-no "$JAR_FILTER" --data-urlencode "x=1"
+hit FILTERFIX_VALID_TOKEN 5102 /probe/auto/fix-valid "$JAR_FILTER" --data-urlencode "_method=POST" --data-urlencode "__RequestVerificationToken=$TOKEN_FILTER"
+
+if [ -n "$PID_REPAIR" ]; then
+  echo "== REPAIR-ORDER ARMS =="
+  hit REPAIR_OVERRIDE_GET 5103 /probe/auto/repair-get "$JAR_REPAIR" --data-urlencode "_method=GET"
+  hit REPAIR_NO_TOKEN 5103 /probe/auto/repair-no "$JAR_REPAIR" --data-urlencode "x=1"
+  hit REPAIR_VALID_TOKEN 5103 /probe/auto/repair-valid "$JAR_REPAIR" --data-urlencode "_method=POST" --data-urlencode "__RequestVerificationToken=$TOKEN_REPAIR"
+fi
 
 echo "== EXEC BEFORE BROWSER =="
 cat "$WORK/exec-form.log" 2>/dev/null || true
@@ -141,11 +184,6 @@ cat "$WORK/exec-form.log" 2>/dev/null || true
 echo "== BROWSER =="
 (cd "$WORK/attack" && python3 -m http.server 5100 --bind 127.0.0.1 > "$WORK/attack.log" 2>&1 &)
 sleep 1
-npm init -y > /dev/null 2>&1 || true
-if ! npm i puppeteer-core@24 > "$WORK/npm.log" 2>&1; then
-  tail -20 "$WORK/npm.log"
-  echo "NPM_FAIL=1"
-fi
 cat > "$WORK/browser.js" <<'JS'
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
@@ -175,26 +213,46 @@ const fs = require('fs');
   console.log('BROWSER_DONE');
 })().catch(e => { console.log('BROWSER_ERR ' + e.message); });
 JS
-node "$WORK/browser.js" 2>&1 | head -80
+cd "$WORK"
+npm init -y > /dev/null 2>&1 || true
+if npm i puppeteer-core@24 > "$WORK/npm.log" 2>&1; then
+  node "$WORK/browser.js" 2>&1 | head -80 || true
+else
+  tail -20 "$WORK/npm.log" || true
+  echo "NPM_FAIL=1"
+fi
 
 echo "== REQ BROWSER LINES =="
 grep -E "browser-(cross|same)" "$WORK/req-form.log" 2>/dev/null || true
 echo "== EXEC FINAL =="
 cat "$WORK/exec-form.log" 2>/dev/null || true
 
+echo "== APP LOG TAILS =="
+for f in form header filterfix repair; do
+  echo "-- $f --"
+  tail -8 "$WORK/app-$f.log" 2>/dev/null || true
+done
+
 NO_OVERRIDE_CODE=$(cat "$WORK/code-NO_OVERRIDE.txt" 2>/dev/null || echo x)
 OVERRIDE_GET_CODE=$(cat "$WORK/code-OVERRIDE_GET.txt" 2>/dev/null || echo x)
 OVERRIDE_QUERY_CODE=$(cat "$WORK/code-OVERRIDE_QUERY.txt" 2>/dev/null || echo x)
 STRICT_GET_CODE=$(cat "$WORK/code-STRICT_GET.txt" 2>/dev/null || echo x)
 VALID_TOKEN_CODE=$(cat "$WORK/code-VALID_TOKEN.txt" 2>/dev/null || echo x)
+NO_COOKIE_CODE=$(cat "$WORK/code-NO_COOKIE.txt" 2>/dev/null || echo x)
 CROSS_HEADERS_AUTO_CODE=$(cat "$WORK/code-CROSS_HEADERS_AUTO.txt" 2>/dev/null || echo x)
+FILTERFIX_OVERRIDE_GET_CODE=$(cat "$WORK/code-FILTERFIX_OVERRIDE_GET.txt" 2>/dev/null || echo x)
+FILTERFIX_VALID_TOKEN_CODE=$(cat "$WORK/code-FILTERFIX_VALID_TOKEN.txt" 2>/dev/null || echo x)
 REPAIR_OVERRIDE_GET_CODE=$(cat "$WORK/code-REPAIR_OVERRIDE_GET.txt" 2>/dev/null || echo x)
+BROWSER_CROSS_EXEC=$(grep -c "AUTO id=browser-cross " "$WORK/exec-form.log" 2>/dev/null || true)
+BROWSER_SAME_EXEC=$(grep -c "AUTO id=browser-same " "$WORK/exec-form.log" 2>/dev/null || true)
+BROWSER_CROSS_NONE_EXEC=$(grep -c "AUTO id=browser-cross-none " "$WORK/exec-form.log" 2>/dev/null || true)
 
-echo "SUMMARY TFM=$TFM NO_OVERRIDE=$NO_OVERRIDE_CODE OVERRIDE_GET=$OVERRIDE_GET_CODE OVERRIDE_QUERY=$OVERRIDE_QUERY_CODE STRICT_GET=$STRICT_GET_CODE VALID_TOKEN=$VALID_TOKEN_CODE CROSS_HEADERS_AUTO=$CROSS_HEADERS_AUTO_CODE REPAIR_OVERRIDE_GET=$REPAIR_OVERRIDE_GET_CODE"
+echo "SUMMARY TFM=$TFM SDK=$SDK NO_OVERRIDE=$NO_OVERRIDE_CODE OVERRIDE_GET=$OVERRIDE_GET_CODE OVERRIDE_QUERY=$OVERRIDE_QUERY_CODE STRICT_GET=$STRICT_GET_CODE VALID_TOKEN=$VALID_TOKEN_CODE NO_COOKIE=$NO_COOKIE_CODE CROSS_HEADERS_AUTO=$CROSS_HEADERS_AUTO_CODE FILTERFIX_GET=$FILTERFIX_OVERRIDE_GET_CODE FILTERFIX_VALID=$FILTERFIX_VALID_TOKEN_CODE REPAIR_GET=$REPAIR_OVERRIDE_GET_CODE"
 
 if [ "$TFM" = "net11.0" ]; then
   CROSS_HEADERS_MINIMAL_CODE=$(cat "$WORK/code-CROSS_HEADERS_MINIMAL.txt" 2>/dev/null || echo x)
   echo "SUMMARY_MINIMAL TFM=$TFM CROSS_HEADERS_MINIMAL=$CROSS_HEADERS_MINIMAL_CODE"
 fi
 
+echo "SUMMARY_BROWSER CROSS_LAX_EXEC=$BROWSER_CROSS_EXEC SAME_LAX_EXEC=$BROWSER_SAME_EXEC CROSS_NONE_EXEC=$BROWSER_CROSS_NONE_EXEC"
 echo "DONE"
