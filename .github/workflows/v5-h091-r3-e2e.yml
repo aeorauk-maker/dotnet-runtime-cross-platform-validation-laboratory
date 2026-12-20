@@ -1,0 +1,202 @@
+name: v5-h091-r3-e2e
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h091-r3-e2e.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+      - name: Build inert UDS server (CoreWCF, credential-only posix) and client probes
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h091e2e"
+          mkdir -p "$WORK/server" "$WORK/client"
+          cd "$WORK"
+
+          cat > "$WORK/server/global.json" <<'JSON'
+          { "sdk": { "version": "10.0.405", "rollForward": "disable" } }
+          JSON
+          cat > "$WORK/server/server.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="CoreWCF.Primitives" Version="1.8.1" />
+              <PackageReference Include="CoreWCF.NetFramingBase" Version="1.8.1" />
+              <PackageReference Include="CoreWCF.UnixDomainSocket" Version="1.8.1" />
+              <FrameworkReference Include="Microsoft.AspNetCore.App" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > "$WORK/server/Program.cs" <<'CS'
+          using CoreWCF;
+          using CoreWCF.Configuration;
+          using Microsoft.Extensions.DependencyInjection;
+          using Microsoft.Extensions.Hosting;
+
+          string sock = args[0];
+
+          var builder = Host.CreateDefaultBuilder(Array.Empty<string>());
+          builder.UseUnixDomainSocket(options =>
+          {
+              options.Listen(new Uri("net.uds://" + sock));
+          });
+          builder.ConfigureServices(services =>
+          {
+              services.AddServiceModelServices();
+          });
+          var host = builder.Build();
+          host.UseServiceModel(b =>
+          {
+              b.AddService<EchoService>();
+              var udsBinding = new CoreWCF.UnixDomainSocketBinding
+              {
+                  Security = new CoreWCF.UnixDomainSocketSecurity
+                  {
+                      Mode = CoreWCF.UnixDomainSocketSecurityMode.TransportCredentialOnly,
+                      Transport = new CoreWCF.UnixDomainSocketTransportSecurity
+                      {
+                          ClientCredentialType = CoreWCF.UnixDomainSocketClientCredentialType.PosixIdentity,
+                      },
+                  },
+              };
+              b.AddServiceEndpoint<EchoService, IEchoService>(udsBinding, "net.uds://" + sock);
+          });
+          Console.WriteLine("SERVER_READY");
+          await host.RunAsync();
+
+          [ServiceContract]
+          public interface IEchoService
+          {
+              [OperationContract]
+              string Echo(string s);
+          }
+
+          public class EchoService : IEchoService
+          {
+              public string Echo(string s) => "ECHO:" + s;
+          }
+          CS
+
+          cat > "$WORK/client/global.json" <<'JSON'
+          { "sdk": { "version": "10.0.405", "rollForward": "disable" } }
+          JSON
+          cat > "$WORK/client/client.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="System.ServiceModel.UnixDomainSocket" Version="10.1.0" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > "$WORK/client/Program.cs" <<'CS'
+          using System.ServiceModel;
+          using System.ServiceModel.Channels;
+
+          string which = args[0];
+          string sock = args[1];
+          UnixDomainSocketBinding b;
+          if (which == "A")
+          {
+              b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+          }
+          else if (which == "B")
+          {
+              b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+              b.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.None;
+          }
+          else
+          {
+              b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.TransportCredentialOnly);
+              b.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.PosixIdentity;
+          }
+          Console.WriteLine($"{which}|MODE={b.Security.Mode}|CRED={b.Security.Transport.ClientCredentialType}|PROT={b.Security.Transport.ProtectionLevel}");
+          try
+          {
+              var factory = new ChannelFactory<IEchoService>(b, new EndpointAddress("net.uds://" + sock));
+              var ch = factory.CreateChannel();
+              ((IChannel)ch).Open();
+              Console.WriteLine($"{which}|OPENED");
+              var r = ch.Echo("v5h091-sentinel");
+              Console.WriteLine($"{which}|REPLY={r}");
+              ((IChannel)ch).Close();
+              factory.Close();
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"{which}|EX={ex.GetType().FullName}:{ex.Message}");
+          }
+
+          [ServiceContract]
+          public interface IEchoService
+          {
+              [OperationContract]
+              string Echo(string s);
+          }
+          CS
+
+          ( cd "$WORK/server" && dotnet build -c Release --nologo -v:minimal 2>&1 | tail -4 )
+          ( cd "$WORK/client" && dotnet build -c Release --nologo -v:minimal 2>&1 | tail -4 )
+          sudo mkdir -p /opt/v5h091e2e
+          sudo cp -a "$WORK/server/bin/Release/net10.0/." /opt/v5h091e2e/server/
+          sudo cp -a "$WORK/client/bin/Release/net10.0/." /opt/v5h091e2e/client/
+          sudo chmod -R a+rX /opt/v5h091e2e
+      - name: Run two-UID UDS probe
+        shell: bash
+        run: |
+          set -u
+          SOCK=/tmp/v5h091e2e.sock
+          rm -f "$SOCK" /tmp/v5h091e2e-server.log
+          # attacker-side server runs as uid nobody; socket is world-connectable in /tmp
+          sudo -u nobody env HOME=/tmp DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet /opt/v5h091e2e/server/server.dll "$SOCK" > /tmp/v5h091e2e-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            [ -S "$SOCK" ] && break
+            sleep 0.5
+          done
+          ls -l "$SOCK" 2>&1 || true
+          sudo chmod 777 "$SOCK" 2>/dev/null || true
+          stat -c 'SOCK_MODE=%a SOCK_OWNER=%U' "$SOCK" 2>&1 || true
+          sleep 1
+          echo "--- client A (Transport + default credential) ---"
+          ( cd /opt/v5h091e2e/client && dotnet client.dll A "$SOCK" 2>&1 | head -20 )
+          echo "--- client B (Transport + None, TLS control) ---"
+          ( cd /opt/v5h091e2e/client && dotnet client.dll B "$SOCK" 2>&1 | head -20 )
+          echo "--- client E (TransportCredentialOnly + PosixIdentity, control) ---"
+          ( cd /opt/v5h091e2e/client && dotnet client.dll E "$SOCK" 2>&1 | head -20 )
+          echo "--- server log ---"
+          tail -40 /tmp/v5h091e2e-server.log 2>/dev/null || true
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          sudo pkill -f v5h091e2e || true
+          sudo rm -f /tmp/v5h091e2e.sock /tmp/v5h091e2e-server.log || true
