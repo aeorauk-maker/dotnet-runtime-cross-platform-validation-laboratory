@@ -1,0 +1,128 @@
+name: v5-e020 r6 net10 default single-file extraction
+run-name: v5-e020 r6 inert net10 default single-file extraction
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'v5-e020-*'
+    paths:
+      - '.github/workflows/v5-e020-r6.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  macos-net10:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Default SCD single-file net10 vs net11 extraction and native-lib arm
+        shell: bash
+        run: |
+          set +e
+          echo "HOME=$HOME sudo=$(sudo -n sh -c 'echo $HOME')"; echo "DOTNET_ROOT=${DOTNET_ROOT-<unset>}"
+          cd /tmp; rm -rf v5e020; mkdir v5e020; cd v5e020
+          sudo -n sh -c 'printf "v5e020-mac-canary-%s\n" "$(date -u +%s)" > /var/root/v5e020-canary.txt; chmod 600 /var/root/v5e020-canary.txt'
+          mkapp() {
+            local name="$1"; local tfm="$2"; local ext="$3"
+            mkdir -p "$name"
+            cat > "$name/app.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$tfm</TargetFramework>
+              <AssemblyName>$name</AssemblyName>
+              <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+              <PublishSingleFile>true</PublishSingleFile>
+              <SelfContained>true</SelfContained>
+              <IncludeAllContentForSelfExtract>$ext</IncludeAllContentForSelfExtract>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+            cat > "$name/Program.cs" <<'CS'
+          Console.WriteLine($"BENIGN-{System.Reflection.Assembly.GetExecutingAssembly().GetName().Name} user={Environment.UserName}");
+          CS
+            dotnet publish "$name/app.csproj" -c Release -o "$name/out" --nologo -v:q > "$name/build.log" 2>&1
+            echo "PUBLISH_${name}_RC=$?"
+          }
+          mkapp scd10default net10.0 false
+          mkapp scd10extractall net10.0 true
+          mkapp scd11default net11.0 false
+          for name in scd10default scd10extractall scd11default; do
+            COREHOST_TRACE=1 ./"$name/out/$name" > "$name/user.out" 2> "$name/user.trace"
+            echo "RUN_${name}_RC=$? OUT=$(tr '\n' ' ' < "$name/user.out")"
+            grep -aiE 'Files embedded|extracted to|Reusing existing|Starting new extraction|apphost \[version|hostfxr_main_bundle_startupinfo \[version' "$name/user.trace" | head -6
+            find "$HOME/.net/$name" -maxdepth 2 -type d 2>/dev/null | sort
+            e=$(find "$HOME/.net/$name" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)
+            echo "${name}_EXT=$e FILES=$(find "$e" -type f 2>/dev/null | wc -l)"
+            [ -n "$e" ] && ls "$e" | head -20
+          done
+          cat > nat.c <<'CS'
+          #include <stdio.h>
+          #include <unistd.h>
+          __attribute__((constructor)) static void init(void) {
+            FILE *f = fopen("/tmp/v5e020-native-marker.txt", "w");
+            if (f) {
+              char buf[256] = {0};
+              FILE *c = fopen("/var/root/v5e020-canary.txt", "r");
+              if (c) { if (fgets(buf, sizeof buf, c)) { } fclose(c); }
+              fprintf(f, "V5E020-NATIVE-MARKER euid=%d uid=%d canary=%s", (int)geteuid(), (int)getuid(), buf[0] ? buf : "UNREADABLE");
+              fclose(f);
+            }
+          }
+          CS
+          clang -dynamiclib -o libevil.dylib nat.c 2> clang.log; echo "CLANG_RC=$?"
+          for name in scd10default scd10extractall; do
+            e=$(find "$HOME/.net/$name" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)
+            echo "== $name EXTRACT_DIR=$e =="
+            [ -z "$e" ] && continue
+            for lib in libSystem.Native.dylib libcoreclr.dylib libhostpolicy.dylib; do
+              if [ -f "$e/$lib" ]; then
+                cp "$e/$lib" "./$name-$lib.orig"
+                cp libevil.dylib "$e/$lib"
+                sudo -n rm -f /tmp/v5e020-native-marker.txt
+                sudo -n ./"$name/out/$name" > "scd10-$lib-arm.out" 2>&1
+                echo "ARM_${name}_${lib} RC=$? OUT=$(tr '\n' ' ' < "scd10-$lib-arm.out") MARKER=$(cat /tmp/v5e020-native-marker.txt 2>/dev/null || echo NONE)"
+                cp "./$name-$lib.orig" "$e/$lib"
+              else
+                echo "NOFILE_$name_$lib"
+              fi
+            done
+            sudo -n rm -f /tmp/v5e020-native-marker.txt
+            sudo -n ./"$name/out/$name" > "$name-benign.out" 2>&1
+            echo "BENIGN_${name} OUT=$(tr '\n' ' ' < "$name-benign.out") MARKER=$(cat /tmp/v5e020-native-marker.txt 2>/dev/null || echo NONE)"
+          done
+      - name: FDD extract-all with DOTNET_ROOT
+        shell: bash
+        run: |
+          set +e
+          cd /tmp/v5e020
+          mkdir -p fdd10
+          cat > fdd10/app.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <AssemblyName>v5e020fdd10</AssemblyName>
+              <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+              <PublishSingleFile>true</PublishSingleFile>
+              <SelfContained>false</SelfContained>
+              <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > fdd10/Program.cs <<'CS'
+          Console.WriteLine($"BENIGN-FDD10 user={Environment.UserName}");
+          CS
+          dotnet publish fdd10/app.csproj -c Release -o fdd10/out --nologo -v:q > fdd10/build.log 2>&1; echo "FDD10_PUBLISH_RC=$?"
+          for root in "" "/Users/runner/.dotnet" "/usr/local/share/dotnet"; do
+            if [ -n "$root" ]; then export DOTNET_ROOT="$root"; else unset DOTNET_ROOT; fi
+            COREHOST_TRACE=1 ./fdd10/out/v5e020fdd10 > fdd10/user.out 2> fdd10/user.trace
+            echo "FDD10 root=${root:-unset} RC=$? OUT=$(tr '\n' ' ' < fdd10/user.out)"
+            tail -8 fdd10/user.trace | sed 's/^/TRACE: /'
+            find "$HOME/.net/v5e020fdd10" -maxdepth 2 -type d 2>/dev/null | sort
+            e=$(find "$HOME/.net/v5e020fdd10" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)
+            if [ -n "$e" ]; then echo "FDD10_EXT=$e FILES=$(find "$e" -type f | wc -l)"; ls "$e" | head -12; break; fi
+          done
