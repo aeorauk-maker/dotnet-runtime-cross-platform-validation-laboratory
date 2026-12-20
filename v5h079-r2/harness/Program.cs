@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -14,6 +15,8 @@ namespace V5H079R2
     {
         private static volatile bool tokenAtOriginA;
         private static volatile bool tokenAtRedirectTarget;
+        private static volatile bool authAtRedirectTarget;
+        private static volatile string hostAtRedirectTarget = "";
         private static int portB;
         private static int tokenRequests;
 
@@ -45,8 +48,12 @@ namespace V5H079R2
             {
                 try
                 {
-                    var response = client.GetAsync("http://127.0.0.1:" + portA + "/index.json").GetAwaiter().GetResult();
-                    Console.WriteLine("PROBE|FINAL_STATUS=" + (int)response.StatusCode);
+                    using (var request = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:" + portA + "/index.json"))
+                    {
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "V5H079-R2-CONTROL-AUTH");
+                        var response = client.SendAsync(request).GetAwaiter().GetResult();
+                        Console.WriteLine("PROBE|FINAL_STATUS=" + (int)response.StatusCode);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -57,6 +64,8 @@ namespace V5H079R2
             Thread.Sleep(300);
             Console.WriteLine("PROBE|HEADER_ADDED_AT_SOURCE=" + tokenAtOriginA);
             Console.WriteLine("PROBE|HEADER_RECEIVED_AT_REDIRECT_TARGET=" + tokenAtRedirectTarget);
+            Console.WriteLine("PROBE|CONTROL_AUTHORIZATION_RECEIVED_AT_REDIRECT_TARGET=" + authAtRedirectTarget);
+            Console.WriteLine("PROBE|REDIRECT_TARGET_HOST=" + hostAtRedirectTarget);
             Console.WriteLine("PROBE|TOKEN_REQUEST_COUNT=" + tokenRequests);
             return 0;
         }
@@ -97,6 +106,14 @@ namespace V5H079R2
             {
                 string request = ReadHeaders(stream);
                 tokenAtRedirectTarget = HasHeader(request);
+                authAtRedirectTarget = request.IndexOf("Authorization:", StringComparison.OrdinalIgnoreCase) >= 0;
+                foreach (string line in request.Split(new[] { "\r\n" }, StringSplitOptions.None))
+                {
+                    if (line.StartsWith("Host:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hostAtRedirectTarget = line.Substring(5).Trim();
+                    }
+                }
                 Write(stream, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         }
