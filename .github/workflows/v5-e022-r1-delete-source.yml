@@ -3,6 +3,9 @@ name: v5-e022-r1-delete-source
 run-name: v5-e022-r1 inert out-of-tree delete-source probe
 
 on:
+  push:
+    paths:
+      - '.github/workflows/v5-e022-r1-delete-source.yml'
   workflow_dispatch:
 
 permissions:
