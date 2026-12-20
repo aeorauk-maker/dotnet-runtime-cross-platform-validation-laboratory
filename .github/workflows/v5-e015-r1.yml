@@ -43,6 +43,7 @@ jobs:
         shell: bash
         run: |
           set -u
+          set +e
           WORK="$RUNNER_TEMP/v5e015_r1"
           rm -rf "$WORK"
           mkdir -p "$WORK"
@@ -206,6 +207,7 @@ jobs:
         shell: bash
         run: |
           set -u
+          set +e
           WORK="$RUNNER_TEMP/v5e015_r1_sdk10"
           rm -rf "$WORK"
           mkdir -p "$WORK"
@@ -328,6 +330,7 @@ jobs:
         shell: bash
         run: |
           set -u
+          set +e
           WORK="$RUNNER_TEMP/v5e015_r1_win"
           rm -rf "$WORK"
           mkdir -p "$WORK"
