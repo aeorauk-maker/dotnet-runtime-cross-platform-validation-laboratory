@@ -171,11 +171,30 @@ jobs:
 
               private static byte[] AsSequence(byte[] value)
               {
-                  var w = new AsnWriter(AsnEncodingRules.DER);
-                  w.PushSequence();
-                  w.WriteEncodedValue(value);
-                  w.PopSequence();
-                  return w.Encode();
+                  byte[] len = EncodeLength(value.Length);
+                  byte[] result = new byte[1 + len.Length + value.Length];
+                  result[0] = 0x30;
+                  Buffer.BlockCopy(len, 0, result, 1, len.Length);
+                  Buffer.BlockCopy(value, 0, result, 1 + len.Length, value.Length);
+                  return result;
+              }
+
+              private static byte[] EncodeLength(int length)
+              {
+                  if (length < 128)
+                  {
+                      return new byte[] { (byte)length };
+                  }
+                  var bytes = new System.Collections.Generic.List<byte>();
+                  int x = length;
+                  while (x > 0)
+                  {
+                      bytes.Insert(0, (byte)(x & 0xFF));
+                      x >>= 8;
+                  }
+                  var result = new System.Collections.Generic.List<byte> { (byte)(0x80 | bytes.Count) };
+                  result.AddRange(bytes);
+                  return result.ToArray();
               }
 
               private static byte[] EncodeOctetString(byte[] value)
