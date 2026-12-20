@@ -5,7 +5,17 @@ if (Test-Path $OUT) { Remove-Item -Recurse -Force $OUT }
 New-Item -ItemType Directory -Path "$OUT/feed", "$OUT/pkg-fr/contentFiles/any/any" -Force | Out-Null
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 $env:DOTNET_NOLOGO = "1"
-$SOURCES = "$OUT/feed;https://api.nuget.org/v3/index.json"
+$cfg = "$OUT/NuGet.Config"
+@"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="$OUT/feed" />
+    <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+"@ | Set-Content -Encoding UTF8 $cfg
 
 function Invoke-DotNet {
     param([string[]]$CmdArgs)
@@ -34,7 +44,7 @@ if (Test-Path $zip) { Remove-Item $zip }
 [System.IO.Compression.ZipFile]::CreateFromDirectory("$OUT/pkg-fr", $zip)
 
 Write-Host "=== RESTORE + BUILD WINCONSUMER (in-box WindowsDesktop) ==="
-Invoke-DotNet @("restore", "$P/winconsumer/WinConsumer.csproj", "-p:RestoreSources=$SOURCES", "--nologo", "-v", "m")
+Invoke-DotNet @("restore", "$P/winconsumer/WinConsumer.csproj", "--configfile", $cfg, "--nologo", "-v", "m")
 Invoke-DotNet @("build", "$P/winconsumer/WinConsumer.csproj", "-c", "Release", "--no-restore", "--nologo", "-v", "m")
 $W = "$P/winconsumer/bin/Release/net11.0-windows/WinConsumer.dll"
 Get-ChildItem "$P/winconsumer/bin/Release/net11.0-windows" -File | Select-Object -ExpandProperty Name
@@ -57,7 +67,7 @@ foreach ($c in @("fr", "fr-FR")) {
 }
 
 Write-Host "=== CONTROL: AllowCustomResourceTypes=false in WinConsumer ==="
-Invoke-DotNet @("restore", "$P/winconsumer/WinConsumer.csproj", "-p:DenyCustom=true", "-p:RestoreSources=$SOURCES", "--nologo", "-v", "m")
+Invoke-DotNet @("restore", "$P/winconsumer/WinConsumer.csproj", "-p:DenyCustom=true", "--configfile", $cfg, "--nologo", "-v", "m")
 Invoke-DotNet @("build", "$P/winconsumer/WinConsumer.csproj", "-c", "Release", "--no-restore", "-p:DenyCustom=true", "-p:BaseOutputPath=bin-deny/", "--nologo", "-v", "m")
 $WD = "$P/winconsumer/bin-deny/Release/net11.0-windows/WinConsumer.dll"
 $markerD = "$OUT/marker-win-deny.txt"
