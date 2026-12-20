@@ -2,6 +2,8 @@ name: v5-h087-r2
 run-name: "v5-h087-r2 inert post-routing method transform probe"
 
 on:
+  push:
+    branches: [v5-h087-r2]
   workflow_dispatch:
 
 permissions:
