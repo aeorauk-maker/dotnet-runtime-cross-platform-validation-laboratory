@@ -1,0 +1,118 @@
+name: v5-h065-field
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h065-field.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Probe validation of JSON-bound fields on served SDK
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h065"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using System.ComponentModel.DataAnnotations;
+          using System.Text.Json.Serialization;
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          var app = builder.Build();
+
+          app.MapPost("/property", (PropertyEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.MapPost("/field", (FieldEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.MapPost("/plainfield", (PlainFieldEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.Run();
+
+          public class PropertyEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [AllowedValues("user")] public string Role { get; set; } = "user";
+          }
+
+          public class FieldEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [JsonInclude]
+              [AllowedValues("user")]
+              public string Role = "user";
+          }
+
+          public class PlainFieldEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [AllowedValues("user")]
+              public string Role = "user";
+          }
+
+          public partial class Program { }
+          CS
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          echo '--- generated files ---'
+          find obj/Generated -type f | sort
+          echo '--- generated Role occurrences ---'
+          grep -RIn --include='*.cs' 'Role' obj/Generated || true
+          ASPNETCORE_URLS=http://127.0.0.1:53165 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          echo "PID=$pid"
+          ready=0
+          for i in $(seq 1 40); do
+            if curl -sS -o /dev/null http://127.0.0.1:53165/property -X POST -H 'Content-Type: application/json' --data '{"Name":"n","Role":"user"}'; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "READY=$ready"
+          call() {
+            label="$1"; path="$2"; body="$3"
+            code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53165/$path" -X POST -H 'Content-Type: application/json' --data "$body" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+          }
+          call PROPERTY_INVALID property '{"Name":"n","Role":"admin"}'
+          call PROPERTY_VALID property '{"Name":"n","Role":"user"}'
+          call FIELD_INVALID field '{"Name":"n","Role":"admin"}'
+          call FIELD_VALID field '{"Name":"n","Role":"user"}'
+          call PLAINFIELD_INVALID plainfield '{"Name":"n","Role":"admin"}'
+          call PLAINFIELD_VALID plainfield '{"Name":"n","Role":"user"}'
+          kill "$pid" || true
+          wait "$pid" || true
+      - name: Print app log
+        if: always()
+        shell: bash
+        run: |
+          echo '--- app log ---'
+          cat "$RUNNER_TEMP/v5h065/run.log" 2>/dev/null || true
