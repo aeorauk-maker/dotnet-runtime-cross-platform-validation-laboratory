@@ -1,0 +1,58 @@
+name: v5-e034 r1 tar preexisting symlink verification
+
+on:
+  push:
+    branches: [v5-e034-r1-20261220t2059z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: 11.0.101
+            tfm: net11.0
+          - sdk: 10.0.405
+            tfm: net10.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned SDK
+        run: |
+          set -eux
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version "${{ matrix.sdk }}" --install-dir "$HOME/v5sdk"
+      - name: Run extraction controls
+        env:
+          TFM: ${{ matrix.tfm }}
+          SDKVER: ${{ matrix.sdk }}
+        run: |
+          set -euo pipefail
+          work="/tmp/v5e034-$SDKVER"
+          rm -rf "$work"
+          mkdir -p "$work"
+          cd "$work"
+          cat > Probe.csproj <<CSPROJ
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <OutputType>Exe</OutputType>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cp "$GITHUB_WORKSPACE/poc/v5-e034/Program.cs" Program.cs
+          "$HOME/v5sdk/dotnet" --info
+          "$HOME/v5sdk/dotnet" build -c Release
+          for mode in preexisting_default_bool preexisting_default_options preexisting_overwrite_true preexisting_ustar_default fresh_no_symlink archive_symlink_guard; do
+            echo "=== MODE $mode ==="
+            "$HOME/v5sdk/dotnet" "bin/Release/$TFM/Probe.dll" "$mode"
+          done
