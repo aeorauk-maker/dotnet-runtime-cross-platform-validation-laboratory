@@ -1,0 +1,85 @@
+From 0e815690af4130101c0e6054648f7ee957d571ff Mon Sep 17 00:00:00 2001
+From: aeorauk-maker <aeorauk-maker@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 20:58:22 +0000
+Subject: [PATCH] Reject Unix Transport mode with the Posix-effective default
+ credential
+
+On Unix, UnixDomainSocketTransportSecurity maps ClientCredentialType.Default to the UnixPosixIdentityBindingElement, which provides ProtectionLevel.None. SecurityMode.Transport therefore silently created a channel with no TLS, no message protection and no server identity verification while CreateTransportSecurity rejected only the explicit PosixIdentity value. Resolve the Default credential to its effective value before the mode/credential validation so Transport cannot downgrade to the no-op Posix upgrade. Transport with None or Certificate still builds the SslStreamSecurityBindingElement. Add unit tests for the Unix rejection and for the TLS credential types.
+---
+ .../ServiceModel/UnixDomainSocketSecurity.cs  | 12 ++++++++-
+ .../UnixDomainSocketBindingTest.cs            | 26 +++++++++++++++++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/src/System.ServiceModel.UnixDomainSocket/src/System/ServiceModel/UnixDomainSocketSecurity.cs b/src/System.ServiceModel.UnixDomainSocket/src/System/ServiceModel/UnixDomainSocketSecurity.cs
+index 39bb102c..79a8cdc0 100644
+--- a/src/System.ServiceModel.UnixDomainSocket/src/System/ServiceModel/UnixDomainSocketSecurity.cs
++++ b/src/System.ServiceModel.UnixDomainSocket/src/System/ServiceModel/UnixDomainSocketSecurity.cs
+@@ -56,9 +56,19 @@ namespace System.ServiceModel
+         {
+             if (_mode == UnixDomainSocketSecurityMode.Transport || _mode == UnixDomainSocketSecurityMode.TransportCredentialOnly)
+             {
++                // On Unix the default transport credential resolves to the Posix
++                // identity upgrade, which provides no transport protection. Treat
++                // that effective credential like the explicit PosixIdentity value
++                // and reject it under Transport instead of silently downgrading the
++                // requested security mode.
++                bool effectiveCredentialIsPosixOnly =
++                    Transport.ClientCredentialType == UnixDomainSocketClientCredentialType.PosixIdentity ||
++                    (Transport.ClientCredentialType == UnixDomainSocketClientCredentialType.Default &&
++                     !RuntimeInformation.IsOSPlatform(OSPlatform.Windows));
++
+                 if((_mode == UnixDomainSocketSecurityMode.TransportCredentialOnly && Transport.ClientCredentialType != UnixDomainSocketClientCredentialType.PosixIdentity)
+                     ||
+-                    (_mode == UnixDomainSocketSecurityMode.Transport && Transport.ClientCredentialType == UnixDomainSocketClientCredentialType.PosixIdentity))
++                    (_mode == UnixDomainSocketSecurityMode.Transport && effectiveCredentialIsPosixOnly))
+                 {
+                     throw DiagnosticUtility.ExceptionUtility.ThrowHelperError(new NotSupportedException(SR.Format(SR.UnsupportedSecuritySetting, "Mode", _mode)));
+                 }
+diff --git a/src/System.ServiceModel.UnixDomainSocket/tests/ServiceModel/UnixDomainSocketBindingTest.cs b/src/System.ServiceModel.UnixDomainSocket/tests/ServiceModel/UnixDomainSocketBindingTest.cs
+index 851af53c..2ea5fd01 100644
+--- a/src/System.ServiceModel.UnixDomainSocket/tests/ServiceModel/UnixDomainSocketBindingTest.cs
++++ b/src/System.ServiceModel.UnixDomainSocket/tests/ServiceModel/UnixDomainSocketBindingTest.cs
+@@ -4,7 +4,10 @@
+ 
+ 
+ using System;
++using System.Linq;
++using System.Runtime.InteropServices;
+ using System.ServiceModel;
++using System.ServiceModel.Channels;
+ using System.Xml;
+ using Infrastructure.Common;
+ using Xunit;
+@@ -28,6 +31,29 @@ public static class UnixDomainSocketBindingTest
+         Assert.Equal<UnixDomainSocketSecurityMode>(securityMode, binding.Security.Mode);
+     }
+ 
++    [WcfFact]
++    public static void Transport_DefaultCredential_RejectsEffectivePosixOnUnix()
++    {
++        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
++        {
++            return;
++        }
++
++        var binding = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
++        Assert.Throws<NotSupportedException>(() => binding.CreateBindingElements());
++    }
++
++    [WcfTheory]
++    [InlineData(UnixDomainSocketClientCredentialType.None)]
++    [InlineData(UnixDomainSocketClientCredentialType.Certificate)]
++    public static void Transport_ExplicitTlsCredential_ProducesSslElement(UnixDomainSocketClientCredentialType credentialType)
++    {
++        var binding = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
++        binding.Security.Transport.ClientCredentialType = credentialType;
++        var elements = binding.CreateBindingElements();
++        Assert.True(elements.Any(e => e is SslStreamSecurityBindingElement));
++    }
++
+     [WcfTheory]
+     [InlineData(TransferMode.Buffered)]
+     [InlineData(TransferMode.Streamed)]
+-- 
+2.50.1 (Apple Git-155)
+
