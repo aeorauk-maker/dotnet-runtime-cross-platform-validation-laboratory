@@ -1,0 +1,76 @@
+name: v5-e020 r4 macOS extract-all variants
+run-name: v5-e020 r4 inert macOS single-file extract-all variants
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'v5-e020-*'
+    paths:
+      - '.github/workflows/v5-e020-r4.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  macos-variants:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: FDD and SCD single-file extract-all matrix
+        shell: bash
+        run: |
+          set +e
+          echo "== identity =="; id; uname -m; echo "HOME=$HOME"; echo "sudo HOME=$(sudo -n sh -c 'echo $HOME')"; dotnet --version; dotnet --list-sdks; dotnet --list-runtimes
+          cd /tmp; rm -rf v5e020; mkdir v5e020; cd v5e020
+          sudo -n sh -c 'printf "v5e020-mac-canary-%s\n" "$(date -u +%s)" > /var/root/v5e020-canary.txt; chmod 600 /var/root/v5e020-canary.txt'
+          echo "CANARY_USER_READ=$(cat /var/root/v5e020-canary.txt 2>/dev/null || echo DENIED)"
+          mk() {
+            local name="$1"; local tfm="$2"; local scd="$3"; local ext="$4"
+            mkdir -p "$name"
+            cat > "$name/app.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$tfm</TargetFramework>
+              <AssemblyName>$name</AssemblyName>
+              <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+              <PublishSingleFile>true</PublishSingleFile>
+              <SelfContained>$scd</SelfContained>
+              <IncludeAllContentForSelfExtract>$ext</IncludeAllContentForSelfExtract>
+              <RollForward>Major</RollForward>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+            cat > "$name/Program.cs" <<'CS'
+          Console.WriteLine($"BENIGN-{System.Reflection.Assembly.GetExecutingAssembly().GetName().Name} user={Environment.UserName}");
+          CS
+            dotnet publish "$name/app.csproj" -c Release -o "$name/out" --nologo -v:q > "$name/build.log" 2>&1
+            echo "PUBLISH_${name}_RC=$?"; grep -E 'NETSDK1244' "$name/build.log" | head -1
+            ls -la "$name/out" | head -4
+            COREHOST_TRACE=1 ./"$name/out/$name" > "$name/user.out" 2> "$name/user.trace"
+            echo "RUN_${name}_RC=$? OUT=$(tr '\n' ' ' < "$name/user.out")"
+            echo "-- trace key ${name} --"
+            grep -aiE 'Files embedded|extracted to|Reusing existing|Starting new extraction|apphost \[version|hostfxr_main_bundle_startupinfo \[version|framework.*not|Unable to find|error|The specified framework' "$name/user.trace" | head -8
+            echo "-- extraction dirs ${name} --"
+            find "$HOME/.net" -maxdepth 3 -type d -name "$name" 2>/dev/null | head -5
+            find /var/folders -maxdepth 6 -type d -name "$name" 2>/dev/null | head -3
+            echo "-- done ${name} --"
+          }
+          mk fdd11 net11.0 false true
+          mk fdd10 net10.0 false true
+          mk scd11e net11.0 true true
+      - name: macOS extract-all payload under default sudo
+        shell: bash
+        run: |
+          set +e
+          cd /tmp/v5e020
+          for name in fdd11 fdd10 scd11e; do
+            ext=$(find "$HOME/.net/$name" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)
+            echo "== $name EXTRACT_DIR=$ext =="
+            if [ -n "$ext" ]; then
+              echo "OWNER=$(stat -f '%u:%g %Lp' "$ext") FILES=$(find "$ext" -type f | wc -l)"
+              ls "$ext" | head -8
+            fi
+          done
+          echo "== list all HOME .net =="; find "$HOME/.net" -maxdepth 2 -type d 2>/dev/null | sort
