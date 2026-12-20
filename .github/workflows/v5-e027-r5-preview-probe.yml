@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euxo pipefail
           curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
-          bash /tmp/di.sh --version 12.0.100-alpha.1.26618.118 --quality daily --install-dir /opt/v5e027/sdk12
+          bash /tmp/di.sh --channel 12.0 --quality daily --install-dir /opt/v5e027/sdk12
           /opt/v5e027/sdk12/dotnet --version
       - name: Inert post-fix differential
         shell: bash
