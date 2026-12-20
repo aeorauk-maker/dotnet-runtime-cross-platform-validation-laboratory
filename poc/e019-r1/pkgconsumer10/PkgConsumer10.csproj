@@ -11,7 +11,7 @@
   <ItemGroup>
     <PackageReference Include="System.Resources.Extensions" Version="10.0.16" />
     <PackageReference Include="Contoso.DataOnly" Version="1.0.0" />
-    <ProjectReference Include="../evillib/EvilLib.csproj" />
+    <ProjectReference Include="../evillib10/EvilLib10.csproj" />
   </ItemGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization" Value="false" />
