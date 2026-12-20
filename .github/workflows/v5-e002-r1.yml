@@ -114,7 +114,7 @@ jobs:
 
           marker() { if sudo -n /bin/test -e "$ROOTDIR/marker.txt"; then sudo -n /bin/cat "$ROOTDIR/marker.txt" | tr '\n' ' '; else echo ABSENT; fi; }
           clear_marker() { sudo -n /bin/rm -f "$ROOTDIR/marker.txt"; }
-          plant_parent() { printf '%s\n' '{"sdk":{"paths":["v5e002-attacker"]}}' > /tmp/global.json; chmod 644 /tmp/global.json; sudo -n chown "$NOBODY_UID:$NOBODY_GID" /tmp/global.json; }
+          plant_parent() { sudo -n /bin/rm -f /tmp/global.json; printf '%s\n' '{"sdk":{"paths":["v5e002-attacker"]}}' > /tmp/global.json; chmod 644 /tmp/global.json; sudo -n chown "$NOBODY_UID:$NOBODY_GID" /tmp/global.json; }
           remove_parent() { sudo -n /bin/rm -f /tmp/global.json; }
           show() { echo "$1_EXIT=$2"; echo "$1_OUT=$(tr '\n' ' ' < "$OUT" | head -c 1200)"; echo "$1_MARKER=$(marker)"; }
 
@@ -131,7 +131,7 @@ jobs:
           clear_marker; remove_parent
           ( cd "$EVILROOT" && sudo -n "$DOTNET_REAL_BIN" --version ) > "$OUT" 2>&1; show HOSTILE3_PROJECTDIR_VERSION $?
 
-          clear_marker
+          clear_marker; remove_parent
           printf '%s\n' '{"sdk":{"paths":["v5e002-empty"]}}' > /tmp/global.json
           chmod 644 /tmp/global.json; sudo -n chown "$NOBODY_UID:$NOBODY_GID" /tmp/global.json
           ( cd "$WORK/app" && sudo -n "$DOTNET_REAL_BIN" --version ) > "$OUT" 2>&1; show CTRL2_EMPTY_PATHS $?
@@ -142,7 +142,7 @@ jobs:
           echo "CLOSER_GLOBAL_OWNER=$(stat -c '%U:%G %a' "$WORK/app/global.json")"
           rm -f "$WORK/app/global.json"
 
-          clear_marker
+          clear_marker; remove_parent
           printf '%s\n' '{"sdk":{"paths":["$host$"]}}' > /tmp/global.json
           chmod 644 /tmp/global.json; sudo -n chown "$NOBODY_UID:$NOBODY_GID" /tmp/global.json
           ( cd "$WORK/app" && sudo -n "$DOTNET_REAL_BIN" --version ) > "$OUT" 2>&1; show REPAIR1_HOST_TOKEN $?
