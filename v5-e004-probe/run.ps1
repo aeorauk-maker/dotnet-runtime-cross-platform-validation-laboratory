@@ -93,18 +93,18 @@ foreach ($n in @('e004pool11','e004pool10','e004pool11a')) {
 Say '--- acl ---'
 foreach ($entry in @(@('e004pool11',$site11), @('e004pool10',$site10), @('e004pool11a',$site11))) {
     $pool = $entry[0]; $dir = $entry[1]
-    & icacls $root /grant "IIS AppPool\$pool:(OI)(CI)RX" /Q /T 2>&1 | ForEach-Object { Say "ICACLS=$_" }
-    & icacls $dir /grant "IIS AppPool\$pool:(OI)(CI)M" /Q /T 2>&1 | ForEach-Object { Say "ICACLS=$_" }
-    & icacls $markerDir /grant "IIS AppPool\$pool:(OI)(CI)M" /Q /T 2>&1 | ForEach-Object { Say "ICACLS=$_" }
+    & icacls $root /grant "IIS AppPool\${pool}:(OI)(CI)RX" /Q /T 2>&1 | ForEach-Object { Say "ICACLS=$_" }
+    & icacls $dir /grant "IIS AppPool\${pool}:(OI)(CI)M" /Q /T 2>&1 | ForEach-Object { Say "ICACLS=$_" }
+    & icacls $markerDir /grant "IIS AppPool\${pool}:(OI)(CI)M" /Q /T 2>&1 | ForEach-Object { Say "ICACLS=$_" }
 }
 
 Say '--- authorization rules (site level) ---'
-& $appcmd set config 'e004b11' -section:system.webServer/security/authorization /+'[accessType=''Deny'',users=''?'',roles='''',verbs=''DELETE'']' /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004b11' -section:system.webServer/security/authorization /+'[accessType=''Allow'',users=''*'',roles='''',verbs='''']' /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004b10' -section:system.webServer/security/authorization /+'[accessType=''Deny'',users=''?'',roles='''',verbs=''DELETE'']' /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004b10' -section:system.webServer/security/authorization /+'[accessType=''Allow'',users=''*'',roles='''',verbs='''']' /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004a11' -section:system.webServer/security/authorization /+'[accessType=''Deny'',users=''*'',roles='''',verbs=''DELETE,PUT,PATCH'']' /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004a11' -section:system.webServer/security/authorization /+'[accessType=''Allow'',users=''*'',roles='''',verbs=''GET,POST,HEAD'']' /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
+& $appcmd set config 'e004b11' -section:system.webServer/security/authorization "/+[accessType='Deny',users='?',roles='',verbs='DELETE']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
+& $appcmd set config 'e004b11' -section:system.webServer/security/authorization "/+[accessType='Allow',users='*',roles='',verbs='']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
+& $appcmd set config 'e004b10' -section:system.webServer/security/authorization "/+[accessType='Deny',users='?',roles='',verbs='DELETE']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
+& $appcmd set config 'e004b10' -section:system.webServer/security/authorization "/+[accessType='Allow',users='*',roles='',verbs='']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
+& $appcmd set config 'e004a11' -section:system.webServer/security/authorization "/+[accessType='Deny',users='*',roles='',verbs='DELETE,PUT,PATCH']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
+& $appcmd set config 'e004a11' -section:system.webServer/security/authorization "/+[accessType='Allow',users='*',roles='',verbs='GET,POST,HEAD']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
 foreach ($s in @('e004b11','e004b10','e004a11')) {
     Say "AUTHZ_CONFIG site=$s"
     & $appcmd list config $s -section:system.webServer/security/authorization 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
@@ -117,15 +117,17 @@ function Invoke-Probe([string]$site, [string]$label, [string]$method, [string]$u
     Remove-Item $marker -Force -ErrorAction SilentlyContinue
     $bodyFile = Join-Path $env:RUNNER_TEMP ("e004-body-" + $label + ".txt")
     $headFile = Join-Path $env:RUNNER_TEMP ("e004-head-" + $label + ".txt")
-    $args = @('-s','-D',$headFile,'-o',$bodyFile,'-w','%{http_code}','-X',$method)
-    if ($override) { $args += @('-H',"X-Http-Method-Override: $override") }
-    $args += $url
-    $code = & curl.exe @args
+    $curlArgs = @('-s','-D',$headFile,'-o',$bodyFile,'-w','%{http_code}','-X',$method)
+    if ($override) { $curlArgs += @('-H',"X-Http-Method-Override: $override") }
+    $curlArgs += $url
+    $code = & curl.exe @curlArgs
     $body = ''
     if (Test-Path $bodyFile) { $body = (Get-Content -Raw $bodyFile) -replace "`r","" -replace "`n"," " }
+    if ($null -eq $body) { $body = '' }
     if ($body.Length -gt 400) { $body = $body.Substring(0,400) }
     $head = ''
     if (Test-Path $headFile) { $head = (Get-Content -Raw $headFile) -replace "`r","" -replace "`n"," | " }
+    if ($null -eq $head) { $head = '' }
     if ($head.Length -gt 300) { $head = $head.Substring(0,300) }
     $m = '<absent>'
     if (Test-Path $marker) { $m = (Get-Content -Raw $marker).Trim() -replace "`r","" -replace "`n"," || " }
