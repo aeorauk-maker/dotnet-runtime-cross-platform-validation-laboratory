@@ -1,0 +1,17 @@
+name: V5 H037 R2 temp probe (inert)
+run-name: V5 H037 R2 temp identity probe (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: identity temp probe
+        shell: pwsh
+        run: ./v5h037/probe.ps1
