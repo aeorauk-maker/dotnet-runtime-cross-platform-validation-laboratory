@@ -199,6 +199,7 @@ internal static class Program
 
         bool guardAccepted = GuardConfigured(path);
         string exceptionType = "none";
+        string exceptionDetail = string.Empty;
         bool verifyCalled = false;
         try
         {
@@ -247,32 +248,36 @@ internal static class Program
         }
         catch (TargetInvocationException tie)
         {
-            exceptionType = tie.InnerException?.GetType().Name ?? tie.GetType().Name;
+            Exception inner = tie.InnerException ?? tie;
+            exceptionType = inner.GetType().Name;
+            exceptionDetail = Truncate(inner.GetBaseException().Message, 160);
         }
         catch (Exception ex)
         {
             exceptionType = ex.GetType().Name;
+            exceptionDetail = Truncate(ex.GetBaseException().Message, 160);
         }
         finally
         {
             SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove("srv1");
         }
 
-        // Wait for an asynchronous server capture to settle.
+        // Wait for the challenge-based authenticated retry to arrive.
         var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (s_requests.Count == before && DateTime.UtcNow < deadline)
+        while (!s_requests.Skip(before).Any(r => r.AuthPresent) && DateTime.UtcNow < deadline)
         {
             Thread.Sleep(50);
         }
 
         int after = s_requests.Count;
         var captured = s_requests.Skip(before).ToArray();
-        CapturedRequest? first = captured.FirstOrDefault();
+        CapturedRequest? authenticated = captured.FirstOrDefault(r => r.AuthPresent);
+        CapturedRequest? first = authenticated ?? captured.FirstOrDefault();
         bool hostMatches = first is not null && first.HostHeader.StartsWith(
             arm == "hostile" ? s_hostileIdnHost : TrustedHost,
             StringComparison.OrdinalIgnoreCase);
         Console.WriteLine(
-            $"ARM={arm} guard={(guardAccepted ? "ACCEPT" : "REJECT")} verifyCalled={verifyCalled} providerException={exceptionType} requests={after - before} expectedRequest={expectRequest} " +
+            $"ARM={arm} guard={(guardAccepted ? "ACCEPT" : "REJECT")} verifyCalled={verifyCalled} providerException={exceptionType} detail={exceptionDetail} requests={after - before} challengeRequests={captured.Count(r => !r.AuthPresent)} authRequests={captured.Count(r => r.AuthPresent)} expectedRequest={expectRequest} " +
             $"host={first?.HostHeader ?? "<none>"} path={first?.RequestLine ?? "<none>"} authPresent={first?.AuthPresent ?? false} tokenMatch={first?.TokenMatch ?? false} hostMatches={hostMatches} tokenCalls={credential.TokenCalls}");
     }
 
@@ -432,7 +437,12 @@ internal static class Program
                 tokenMatch = tokenBytes.AsSpan().SequenceEqual(s_expectedToken);
             }
             s_requests.Enqueue(new CapturedRequest(requestLine, host, authPresent, tokenMatch));
-            byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            byte[] response = authPresent
+                ? Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                : Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 401 Unauthorized\r\n" +
+                    "WWW-Authenticate: Bearer authorization=\"https://login.example/tenant\", resource=\"https://vault.example\"\r\n" +
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n");
             await ssl.WriteAsync(response);
             await ssl.FlushAsync();
         }
@@ -444,6 +454,12 @@ internal static class Program
         {
             client.Dispose();
         }
+    }
+
+    private static string Truncate(string text, int max)
+    {
+        string oneLine = text.Replace('\r', ' ').Replace('\n', ' ');
+        return oneLine.Length <= max ? oneLine : oneLine.Substring(0, max) + "...";
     }
 
     private static string? Header(List<string> headers, string prefix)
