@@ -44,6 +44,7 @@ jobs:
               <Nullable>disable</Nullable>
               <ImplicitUsings>enable</ImplicitUsings>
               <AssemblyName>v5h064probe</AssemblyName>
+              <NoWarn>CA1416</NoWarn>
             </PropertyGroup>
           </Project>
           XML
