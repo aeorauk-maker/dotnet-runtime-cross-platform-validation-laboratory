@@ -6,7 +6,7 @@ set -uo pipefail
 P="$(cd "$(dirname "$0")" && pwd)"
 OUT=/tmp/e019
 rm -rf "$OUT"
-mkdir -p "$OUT/feed" "$OUT/pkg-fr" "$OUT/pkg-neutral"
+mkdir -p "$OUT/feed" "$OUT/pkg-fr/contentFiles/any/any" "$OUT/pkg-neutral/contentFiles/any/any"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
 
@@ -44,7 +44,10 @@ run_arm() {
 run_arm default dotnet "$CONSUMER" object
 run_arm benign dotnet "$CONSUMER" benign
 run_arm getstring_evil dotnet "$CONSUMER" getstring_evil
-run_arm allowcustom_false env DOTNET_SYSTEM_RESOURCES_RESOURCEMANAGER_ALLOWCUSTOMRESOURCETYPES=false dotnet "$CONSUMER" object
+echo "=== BUILD DENY-CUSTOM CONSUMER ==="
+dotnet build "$P/consumer/Consumer.csproj" -c Release --nologo -v m -p:DenyCustom=true -p:BaseOutputPath=bin-deny/ || exit 16
+DENY="$P/consumer/bin-deny/Release/net11.0/Consumer.dll"
+run_arm allowcustom_false dotnet "$DENY" object
 run_arm core_reader dotnet "$CONSUMER" core
 
 echo "=== BUILD DATA-ONLY PACKAGES ==="

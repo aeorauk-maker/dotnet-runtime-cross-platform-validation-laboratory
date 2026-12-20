@@ -44,7 +44,7 @@ internal static class Program
             bw.Write(1);                  // MajorVersion
             bw.Write(0);                  // MinorVersion
             bw.Write((byte)12);           // BinaryLibrary
-            bw.Write(1);                  // LibraryId
+            bw.Write(2);                  // LibraryId (distinct from root object id 1)
             WriteLpString(bw, assemblyFullName);
             bw.Write((byte)5);            // ClassWithMembersAndTypes
             bw.Write(1);                  // ObjectId
@@ -53,7 +53,7 @@ internal static class Program
             WriteLpString(bw, "Value");
             bw.Write((byte)0);            // BinaryType.Primitive
             bw.Write((byte)8);            // PrimitiveType.Int32
-            bw.Write(1);                  // LibraryId
+            bw.Write(2);                  // LibraryId
             bw.Write(value);              // member value
             bw.Write((byte)11);           // MessageEnd
         }
