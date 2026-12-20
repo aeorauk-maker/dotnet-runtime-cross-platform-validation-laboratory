@@ -26,8 +26,8 @@ namespace V5E010E1
 {
     internal static class Program
     {
-        private const string SourceHost = "v5e010-source.example";
-        private const string TargetHost = "v5e010-target.example";
+        private const string SourceHost = "localhost";
+        private const string TargetHost = "127.0.0.1";
         private const string RawToken = "V5E010-E1-SENTINEL";
         private const string ControlAuth = "V5E010-E1-CONTROL-AUTH";
         private const int MaxRedirects = 50;
@@ -93,6 +93,16 @@ namespace V5E010E1
             Console.WriteLine("PROBE|NUGET_PROTOCOL_FILE_VERSION=" + (fvi?.FileVersion ?? "unknown"));
             Console.WriteLine("PROBE|NUGET_PROTOCOL_SHA256=" + ComputeSha256(protocolAssembly.Location));
             Console.WriteLine("PROBE|NUGET_PROTOCOL_PATH=" + protocolAssembly.Location);
+        }
+
+        private static bool ValidateLoopbackCertificate(
+            HttpRequestMessage request,
+            X509Certificate2 certificate,
+            X509Chain chain,
+            SslPolicyErrors errors)
+        {
+            return certificate != null &&
+                string.Equals(certificate.Thumbprint, _certificate.Thumbprint, StringComparison.OrdinalIgnoreCase);
         }
 
         private static void RunDirectHostile()
@@ -189,7 +199,10 @@ namespace V5E010E1
             var packageSource = new PackageSource(
                 "https://" + SourceHost + ":" + sourceServer.Port + "/");
             var tokenStore = new TokenStore();
-            var clientHandler = new HttpClientHandler();
+            var clientHandler = new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = ValidateLoopbackCertificate
+            };
             bool defaultAllowAutoRedirect = clientHandler.AllowAutoRedirect;
 
             var stsHandler = new StsAuthenticationHandler(
@@ -267,7 +280,11 @@ namespace V5E010E1
 
                 Thread.Sleep(250);
 
-                using (var plainClient = new HttpClient(new HttpClientHandler()))
+                var replayHandler = new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = ValidateLoopbackCertificate
+                };
+                using (var plainClient = new HttpClient(replayHandler))
                 {
                     plainClient.Timeout = TimeSpan.FromSeconds(30);
 
@@ -438,6 +455,7 @@ namespace V5E010E1
                     .GetResult();
 
                 allowAutoRedirect = handlerResource.ClientHandler.AllowAutoRedirect;
+                handlerResource.ClientHandler.ServerCertificateCustomValidationCallback = ValidateLoopbackCertificate;
 
                 HttpMessageHandler messageHandler = handlerResource.MessageHandler;
                 while (messageHandler is DelegatingHandler delegatingHandler)
@@ -588,7 +606,11 @@ namespace V5E010E1
             var packageSource = new PackageSource(
                 "https://" + SourceHost + ":" + sourceServer.Port + "/");
             var tokenStore = new TokenStore();
-            var clientHandler = new HttpClientHandler { AllowAutoRedirect = false };
+            var clientHandler = new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                ServerCertificateCustomValidationCallback = ValidateLoopbackCertificate
+            };
 
             var repairHandler = new RepairRedirectHandler
             {
@@ -718,7 +740,10 @@ namespace V5E010E1
             var packageSource = new PackageSource(
                 "https://" + SourceHost + ":" + sourceServer.Port + "/");
             var tokenStore = new TokenStore();
-            var clientHandler = new HttpClientHandler();
+            var clientHandler = new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = ValidateLoopbackCertificate
+            };
             var stsHandler = new StsAuthenticationHandler(
                 packageSource,
                 tokenStore,

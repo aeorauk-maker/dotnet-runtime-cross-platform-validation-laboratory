@@ -15,24 +15,15 @@ jobs:
       - name: prepare inert loopback TLS server certificate
         shell: pwsh
         run: |
-          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
-          $entry = "127.0.0.1 v5e010-source.example v5e010-target.example"
-          if (-not (Select-String -Path $hosts -Pattern "v5e010-source.example" -Quiet)) {
-            Add-Content -Path $hosts -Value $entry
-          }
-          Get-Content $hosts | Select-String "v5e010" | ForEach-Object { Write-Host "HOSTS|$($_.Line)" }
-
           $cert = New-SelfSignedCertificate `
             -Subject "CN=v5e010-loopback" `
-            -DnsName "v5e010-source.example","v5e010-target.example" `
+            -DnsName "localhost","127.0.0.1" `
             -FriendlyName "v5e010-loopback" `
             -CertStoreLocation "Cert:\CurrentUser\My" `
             -NotAfter (Get-Date).AddDays(1) `
             -KeyExportPolicy Exportable
           $pfxPass = ConvertTo-SecureString -String "v5e010-inert" -Force -AsPlainText
           Export-PfxCertificate -Cert $cert -FilePath "$env:RUNNER_TEMP\v5e010.pfx" -Password $pfxPass | Out-Null
-          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\v5e010.cer" | Out-Null
-          Import-Certificate -FilePath "$env:RUNNER_TEMP\v5e010.cer" -CertStoreLocation "Cert:\CurrentUser\Root" | Out-Null
           Write-Host "CERT|subject=$($cert.Subject)|thumb=$($cert.Thumbprint)"
           $san = ($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' } | ForEach-Object { $_.Format($true) }) -join ';'
           Write-Host "CERT|san=$san"
