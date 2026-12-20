@@ -1,0 +1,120 @@
+name: v5-h018-cors-repair
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h018-cors-repair.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Endpoint-metadata repair control for CSRF/CORS policy mismatch
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h018r2"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          rm -f /tmp/v5h018-mutations-r2.log
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using Microsoft.AspNetCore.Antiforgery;
+          using Microsoft.AspNetCore.Mvc;
+
+          var builder = WebApplication.CreateBuilder(args);
+
+          builder.Services.AddCors(o =>
+          {
+              o.AddDefaultPolicy(p => p
+                  .WithOrigins("https://default-trusted.example")
+                  .AllowCredentials());
+              o.AddPolicy("Strict", p => p
+                  .WithOrigins("https://strict-only.example")
+                  .AllowCredentials());
+          });
+
+          var app = builder.Build();
+
+          // Middleware-level (active) CORS policy; endpoints carry no CORS metadata.
+          app.UseCors("Strict");
+
+          app.MapGet("/ping", () => Results.Text("pong"));
+
+          static object Mutate(HttpContext ctx, string name)
+          {
+              var user = ctx.Request.Cookies["victimsession"] ?? "none";
+              var csrfValid = ctx.Features.Get<IAntiforgeryValidationFeature>()?.IsValid;
+              System.IO.File.AppendAllText("/tmp/v5h018-mutations-r2.log", user + "\n");
+              return new { mutated = true, name, user, csrfValid };
+          }
+
+          app.MapPost("/mutate", ([FromForm] string name, HttpContext ctx) => Results.Json(Mutate(ctx, name)))
+             .WithMetadata(new RequireAntiforgeryTokenAttribute(true));
+
+          // Repair arm: endpoint CORS metadata selects the SAME policy "Strict" for CORS and CSRF.
+          app.MapPost("/mutate-strict", ([FromForm] string name, HttpContext ctx) => Results.Json(Mutate(ctx, name)))
+             .WithMetadata(new RequireAntiforgeryTokenAttribute(true))
+             .RequireCors("Strict");
+
+          app.Run();
+          CS
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          ASPNETCORE_URLS=http://127.0.0.1:53167 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          echo "PID=$pid"
+          ready=0
+          for i in $(seq 1 50); do
+            if curl -sS -o /dev/null http://127.0.0.1:53167/ping; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "READY=$ready"
+          post() {
+            label="$1"; path="$2"; shift 2
+            code=$(curl -sS -D "$label.headers" -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53167/$path" -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'name=alice' "$@" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+            echo "  ACAO=$(grep -i '^access-control-allow-origin:' "$label.headers" 2>/dev/null | tr -d '\r' | tail -1)"
+          }
+          post B_CROSS_NOMETA mutate -H 'Origin: https://default-trusted.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post B_CROSS_META mutate-strict -H 'Origin: https://default-trusted.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post C_CROSS_NOMETA mutate -H 'Origin: https://strict-only.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post C_CROSS_META mutate-strict -H 'Origin: https://strict-only.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post D_CROSS_NOMETA mutate -H 'Origin: https://attacker.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post D_CROSS_META mutate-strict -H 'Origin: https://attacker.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          echo '--- mutations.log ---'
+          cat /tmp/v5h018-mutations-r2.log 2>/dev/null || true
+          kill "$pid" || true
+          wait "$pid" || true
+      - name: Print app log
+        if: always()
+        shell: bash
+        run: |
+          echo '--- app log ---'
+          cat "$RUNNER_TEMP/v5h018r2/run.log" 2>/dev/null || true
