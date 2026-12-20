@@ -1,0 +1,157 @@
+name: v5-h087-r2
+run-name: "v5-h087-r2 inert post-routing method transform probe"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDK 11.0.101
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/v5h087r2-install.sh
+          bash /tmp/v5h087r2-install.sh --version 11.0.101 --install-dir "$HOME/dotnet11" --no-path
+          "$HOME/dotnet11/dotnet" --version
+          "$HOME/dotnet11/dotnet" --info | sed -n '1,16p'
+
+      - name: Build and run inert MVC differential
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOTNET_ROOT="$HOME/dotnet11"
+          export PATH="$HOME/dotnet11:$PATH"
+          WORK=/tmp/v5h087r2
+          rm -rf "$WORK"
+          mkdir -p "$WORK/app"
+          cd "$WORK/app"
+
+          cat > Probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+
+          cat > Program.cs <<'CS'
+          using Microsoft.AspNetCore.Antiforgery;
+          using Microsoft.AspNetCore.Mvc;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddControllers(options =>
+          {
+              options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
+          });
+          builder.Services.AddAntiforgery();
+          var app = builder.Build();
+          app.UseHttpMethodOverride(new HttpMethodOverrideOptions { FormFieldName = "_method" });
+          app.MapControllers();
+          app.Run();
+
+          [ApiController]
+          [Route("probe")]
+          public class ProbeController : ControllerBase
+          {
+              [HttpGet("token")]
+              public string Token([FromServices] IAntiforgery antiforgery)
+              {
+                  var set = antiforgery.GetAndStoreTokens(HttpContext);
+                  return set.RequestToken ?? "";
+              }
+
+              [HttpPost("auto/{id}")]
+              public string Auto(string id)
+              {
+                  return "AUTO_EXECUTED:" + id + ":" + Request.Method;
+              }
+
+              [HttpPost("strict/{id}")]
+              [ValidateAntiForgeryToken]
+              public string Strict(string id)
+              {
+                  return "STRICT_EXECUTED:" + id + ":" + Request.Method;
+              }
+          }
+          CS
+
+          dotnet restore
+          dotnet build -c Release --no-restore
+
+          dotnet run --no-build -c Release --urls http://127.0.0.1:5187 > "$WORK/app.log" 2>&1 &
+          APP_PID=$!
+          trap 'kill $APP_PID 2>/dev/null || true' EXIT
+
+          READY=no
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null "http://127.0.0.1:5187/probe/token" 2>/dev/null; then READY=yes; break; fi
+            sleep 1
+          done
+          echo "READY=$READY"
+          if [ "$READY" != "yes" ]; then
+            echo "APP_LOG_BEGIN"
+            sed -n '1,120p' "$WORK/app.log" || true
+            echo "APP_LOG_END"
+            exit 1
+          fi
+
+          curl -sS -c "$WORK/cookies.txt" "http://127.0.0.1:5187/probe/token" > "$WORK/token.txt"
+          TOKEN=$(tr -d '\r\n' < "$WORK/token.txt")
+          echo "TOKEN_PRESENT=$([ -n "$TOKEN" ] && echo yes || echo no)"
+
+          post_code() {
+            local url="$1"; shift
+            curl -sS -o "$WORK/body.txt" -w '%{http_code}' -X POST "$url" "$@"
+          }
+
+          NO_OVERRIDE=$(post_code "http://127.0.0.1:5187/probe/auto/1" --data-urlencode "x=1")
+          echo "NO_OVERRIDE_CODE=$NO_OVERRIDE"
+          echo "NO_OVERRIDE_BODY=$(cat "$WORK/body.txt")"
+
+          OVERRIDE_GET=$(post_code "http://127.0.0.1:5187/probe/auto/2" --data-urlencode "_method=GET")
+          echo "OVERRIDE_GET_CODE=$OVERRIDE_GET"
+          echo "OVERRIDE_GET_BODY=$(cat "$WORK/body.txt")"
+
+          OVERRIDE_POST=$(post_code "http://127.0.0.1:5187/probe/auto/3" --data-urlencode "_method=POST")
+          echo "OVERRIDE_POST_CODE=$OVERRIDE_POST"
+
+          OVERRIDE_DELETE=$(post_code "http://127.0.0.1:5187/probe/auto/4" --data-urlencode "_method=DELETE")
+          echo "OVERRIDE_DELETE_CODE=$OVERRIDE_DELETE"
+
+          STRICT_GET=$(post_code "http://127.0.0.1:5187/probe/strict/5" --data-urlencode "_method=GET")
+          echo "STRICT_GET_CODE=$STRICT_GET"
+
+          VALID_TOKEN=$(curl -sS -o "$WORK/body.txt" -w '%{http_code}' -X POST \
+            -b "$WORK/cookies.txt" \
+            "http://127.0.0.1:5187/probe/auto/6" \
+            --data-urlencode "_method=POST" \
+            --data-urlencode "__RequestVerificationToken=$TOKEN")
+          echo "VALID_TOKEN_CODE=$VALID_TOKEN"
+          echo "VALID_TOKEN_BODY=$(cat "$WORK/body.txt")"
+
+          echo "APP_LOG_BEGIN"
+          sed -n '1,160p' "$WORK/app.log" || true
+          echo "APP_LOG_END"
+
+          if [ "$OVERRIDE_GET" = "200" ] && [ "$NO_OVERRIDE" = "400" ] && [ "$OVERRIDE_POST" = "400" ] && [ "$OVERRIDE_DELETE" = "400" ] && [ "$STRICT_GET" = "400" ] && [ "$VALID_TOKEN" = "200" ]; then
+            echo "VERDICT=V5H087R2_PATH_CONFIRMED"
+          else
+            echo "VERDICT=V5H087R2_PATH_NOT_CONFIRMED"
+          fi
