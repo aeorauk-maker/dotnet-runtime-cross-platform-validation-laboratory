@@ -1,0 +1,117 @@
+name: v5-h061-r2
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h061-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Probe path confinement of archive extraction on served Windows bits
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'v5h061'
+          if (Test-Path $work) { Remove-Item -Recurse -Force $work }
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $app = Join-Path $work 'app'
+          New-Item -ItemType Directory -Force -Path $app | Out-Null
+          @'
+          {
+            "sdk": { "version": "11.0.101", "rollForward": "disable" }
+          }
+          '@ | Set-Content -Path (Join-Path $app 'global.json')
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          '@ | Set-Content -Path (Join-Path $app 'probe.csproj')
+          @'
+          using System.IO.Compression;
+          using System.Text;
+
+          var work = args[0];
+          Console.WriteLine($"RUNTIME={Environment.Version} ZIPFILE_ASM={typeof(ZipFile).Assembly.Location}");
+          Console.WriteLine($"BASE={work}");
+
+          static string MakeZip(string path, string entry, string content)
+          {
+              using var fs = File.Create(path);
+              using var zip = new ZipArchive(fs, ZipArchiveMode.Create);
+              var e = zip.CreateEntry(entry, CompressionLevel.NoCompression);
+              using var s = e.Open();
+              var b = Encoding.UTF8.GetBytes(content);
+              s.Write(b, 0, b.Length);
+              return path;
+          }
+
+          var base1 = Path.Combine(work, "a1", "b1");
+          var dest1 = Path.Combine(base1, "dest");
+          var z1 = MakeZip(Path.Combine(work, "h1.zip"), ".. \\a1.txt", "V5H061-A1-MARKER");
+          Console.WriteLine($"H1 COMBINED={Path.GetFullPath(Path.Combine(dest1, ".. \\a1.txt"))}");
+          try { ZipFile.ExtractToDirectory(z1, dest1); Console.WriteLine("H1 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"H1 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"H1 OUTSIDE_EXISTS={File.Exists(Path.Combine(base1, "a1.txt"))}");
+
+          var base2 = Path.Combine(work, "a2", "b2");
+          var dest2 = Path.Combine(base2, "dest");
+          var z2 = MakeZip(Path.Combine(work, "h2.zip"), ".. \\.. \\a2.txt", "V5H061-A2-MARKER");
+          Console.WriteLine($"H2 COMBINED={Path.GetFullPath(Path.Combine(dest2, ".. \\.. \\a2.txt"))}");
+          try { ZipFile.ExtractToDirectory(z2, dest2); Console.WriteLine("H2 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"H2 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"H2 OUTSIDE_EXISTS={File.Exists(Path.Combine(work, "a2", "a2.txt"))} TOP_EXISTS={File.Exists(Path.Combine(work, "a2.txt"))}");
+
+          var base3 = Path.Combine(work, "a3", "b3");
+          var dest3 = Path.Combine(base3, "dest");
+          var target3 = Path.Combine(base3, "a3.txt");
+          File.WriteAllText(target3, "ORIGINAL-OUTSIDE");
+          var z3 = MakeZip(Path.Combine(work, "h3.zip"), ".. \\a3.txt", "OVERWRITTEN-BY-EXTRACT");
+          try { ZipFile.ExtractToDirectory(z3, dest3, overwriteFiles: true); Console.WriteLine("H3 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"H3 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"H3 TARGET_AFTER={(File.Exists(target3) ? File.ReadAllText(target3) : "<missing>")}");
+
+          var destN = Path.Combine(work, "n1", "b", "dest");
+          var zN = MakeZip(Path.Combine(work, "n1.zip"), "..\\n1.txt", "V5H061-N1");
+          try { ZipFile.ExtractToDirectory(zN, destN); Console.WriteLine("N1 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"N1 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"N1 OUTSIDE_EXISTS={File.Exists(Path.Combine(work, "n1", "n1.txt"))}");
+
+          var destP = Path.Combine(work, "p1", "b", "dest");
+          var zP = MakeZip(Path.Combine(work, "p1.zip"), "ok.txt", "V5H061-OK");
+          try { ZipFile.ExtractToDirectory(zP, destP); Console.WriteLine("P1 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"P1 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"P1 INSIDE_EXISTS={File.Exists(Path.Combine(destP, "ok.txt"))}");
+
+          var base4 = Path.Combine(work, "a4", "b4");
+          var dest4 = Path.Combine(base4, "dest");
+          var z4 = MakeZip(Path.Combine(work, "h4.zip"), ".. \\a4.txt", "V5H061-A4-MARKER");
+          try { await ZipFile.ExtractToDirectoryAsync(z4, dest4); Console.WriteLine("H4 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"H4 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"H4 OUTSIDE_EXISTS={File.Exists(Path.Combine(base4, "a4.txt"))}");
+          Console.WriteLine("DONE");
+          '@ | Set-Content -Path (Join-Path $app 'Program.cs')
+          cd $app
+          dotnet --version
+          dotnet --list-runtimes
+          dotnet run -c Release -- "$work"
