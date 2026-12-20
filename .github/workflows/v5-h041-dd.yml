@@ -1,0 +1,193 @@
+name: v5-h041-dd
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h041-dd.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Probe DataDirectory confinement guard on served bits
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'v5h041dd'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $app = Join-Path $work 'app'
+          New-Item -ItemType Directory -Force -Path $app | Out-Null
+          $root = Join-Path $work 'data'
+          $evil = Join-Path $work 'data-evil'
+          $other = Join-Path $work 'other'
+          New-Item -ItemType Directory -Force -Path $root, $evil, $other | Out-Null
+          Set-Content -Path (Join-Path $evil 'secret.mdf') -Value 'INERT-DATA-EVIL-20261220' -NoNewline
+          Set-Content -Path (Join-Path $root 'ok.mdf') -Value 'INERT-DATA-OK-20261220' -NoNewline
+          Set-Content -Path (Join-Path $other 'secret.mdf') -Value 'INERT-DATA-OTHER-20261220' -NoNewline
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>v5h041dd</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+              <PackageReference Include="System.Data.Odbc" Version="11.0.1" />
+              <PackageReference Include="System.Data.OleDb" Version="11.0.1" />
+            </ItemGroup>
+          </Project>
+          '@ | Set-Content -Path (Join-Path $app 'probe.csproj')
+          @'
+          using System;
+          using System.Data.Odbc;
+          using System.Data.OleDb;
+          using System.Data.SqlClient;
+          using System.Diagnostics;
+          using System.IO;
+
+          string root = args[0];
+          string evil = args[1];
+          string other = args[2];
+
+          void ProbeSql(string label, string dataDir, string attach)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", dataDir);
+              try
+              {
+                  var cn = new SqlConnection($"Data Source=.;AttachDbFileName={attach};Integrated Security=True");
+                  Console.WriteLine($"SQL {label} dataDir=<{dataDir}> attach=<{attach}> RESULT=ACCEPTED");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"SQL {label} dataDir=<{dataDir}> attach=<{attach}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          void ProbeOdbc(string label, string dataDir, string ds)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", dataDir);
+              try
+              {
+                  var cn = new OdbcConnection($"Driver={{SQL Server}};DataSource={ds}");
+                  Console.WriteLine($"ODBC {label} dataDir=<{dataDir}> ds=<{ds}> RESULT=ACCEPTED");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"ODBC {label} dataDir=<{dataDir}> ds=<{ds}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          void ProbeOleDb(string label, string dataDir, string src)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", dataDir);
+              try
+              {
+                  var cn = new OleDbConnection($"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={src}");
+                  Console.WriteLine($"OLEDB {label} dataDir=<{dataDir}> src=<{src}> RESULT=ACCEPTED");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"OLEDB {label} dataDir=<{dataDir}> src=<{src}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          Console.WriteLine($"DOTNET={Environment.Version}");
+          Console.WriteLine($"ROOT={root}");
+          ProbeSql("HOSTILE_SIBLING", root, @"|DataDirectory|\..\data-evil\secret.mdf");
+          ProbeSql("NEG_NONPREFIX", root, @"|DataDirectory|\..\other\secret.mdf");
+          ProbeSql("REPAIR_TRAILING_SEP", root + Path.DirectorySeparatorChar, @"|DataDirectory|\..\data-evil\secret.mdf");
+          ProbeSql("BENIGN_IN_ROOT", root, @"|DataDirectory|\ok.mdf");
+          ProbeSql("HOSTILE_TWO_LEVEL", root, @"|DataDirectory|\..\..\other\secret.mdf");
+          ProbeOdbc("HOSTILE_SIBLING", root, @"|DataDirectory|\..\data-evil\x.dsn");
+          ProbeOdbc("NEG_NONPREFIX", root, @"|DataDirectory|\..\other\x.dsn");
+          ProbeOdbc("REPAIR_TRAILING_SEP", root + Path.DirectorySeparatorChar, @"|DataDirectory|\..\data-evil\x.dsn");
+          ProbeOdbc("BENIGN_IN_ROOT", root, @"|DataDirectory|\ok.dsn");
+          ProbeOleDb("HOSTILE_SIBLING", root, @"|DataDirectory|\..\data-evil\x.accdb");
+          ProbeOleDb("NEG_NONPREFIX", root, @"|DataDirectory|\..\other\x.accdb");
+          ProbeOleDb("REPAIR_TRAILING_SEP", root + Path.DirectorySeparatorChar, @"|DataDirectory|\..\data-evil\x.accdb");
+          ProbeOleDb("BENIGN_IN_ROOT", root, @"|DataDirectory|\ok.accdb");
+
+          void Exec(SqlConnection c, string sql)
+          {
+              using var cmd = c.CreateCommand();
+              cmd.CommandText = sql;
+              cmd.ExecuteNonQuery();
+          }
+
+          bool localDb = false;
+          try
+          {
+              using var c = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=5");
+              c.Open();
+              localDb = true;
+              Console.WriteLine("LOCALDB=OPEN");
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"LOCALDB=UNAVAILABLE {ex.GetType().Name}: {ex.Message}");
+          }
+
+          if (localDb)
+          {
+              string dbName = "v5h041db";
+              string mdf = Path.Combine(evil, "secret.mdf");
+              string ldf = Path.Combine(evil, "secret_log.ldf");
+              try
+              {
+                  using (var c = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=10"))
+                  {
+                      c.Open();
+                      Exec(c, $"IF DB_ID('{dbName}') IS NOT NULL BEGIN ALTER DATABASE [{dbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{dbName}]; END");
+                      Exec(c, $"CREATE DATABASE [{dbName}] ON PRIMARY (NAME=N'{dbName}', FILENAME=N'{mdf}') LOG ON (NAME=N'{dbName}_log', FILENAME=N'{ldf}')");
+                      Exec(c, $"EXEC sp_detach_db N'{dbName}'");
+                  }
+                  Console.WriteLine($"LOCALDB_FILES mdf={File.Exists(mdf)} ldf={File.Exists(ldf)}");
+                  AppDomain.CurrentDomain.SetData("DataDirectory", root);
+                  string cs = @"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=|DataDirectory|\..\data-evil\secret.mdf;Integrated Security=True;Connect Timeout=10";
+                  try
+                  {
+                      using var c = new SqlConnection(cs);
+                      c.Open();
+                      using var cmd = c.CreateCommand();
+                      cmd.CommandText = "SELECT DB_NAME()";
+                      Console.WriteLine($"ATTACH_HOSTILE_OPENED db={cmd.ExecuteScalar()}");
+                  }
+                  catch (Exception ex)
+                  {
+                      Console.WriteLine($"ATTACH_HOSTILE_RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+                  }
+                  using (var c = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=10"))
+                  {
+                      c.Open();
+                      Exec(c, $"IF DB_ID('{dbName}') IS NOT NULL BEGIN ALTER DATABASE [{dbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{dbName}]; END");
+                  }
+                  Console.WriteLine("LOCALDB_CLEANUP=DONE");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"LOCALDB_STAGE=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+          '@ | Set-Content -Path (Join-Path $app 'Program.cs')
+          cd $app
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          dotnet bin\Release\net11.0\v5h041dd.dll $root $evil $other
+          Write-Output "DONE"
