@@ -51,7 +51,7 @@ jobs:
           {
               var h = ctx.Request.Headers;
               System.IO.File.AppendAllText(all,
-                  $"REQ {ctx.Request.Method} {ctx.Request.Path} origin='{h["Origin"]}' sfs='{h['Sec-Fetch-Site']}' mode='{h["Sec-Fetch-Mode"]}' dest='{h["Sec-Fetch-Dest"]}' ua='{h["User-Agent"]}'\n");
+                  $"REQ {ctx.Request.Method} {ctx.Request.Path} origin='{h["Origin"]}' sfs='{h["Sec-Fetch-Site"]}' mode='{h["Sec-Fetch-Mode"]}' dest='{h["Sec-Fetch-Dest"]}' ua='{h["User-Agent"]}'\n");
               await next();
           });
 
@@ -59,7 +59,7 @@ jobs:
           {
               var h = ctx.Request.Headers;
               System.IO.File.AppendAllText(exec,
-                  $"EXEC origin='{h["Origin"]}' sfs='{h['Sec-Fetch-Site']}' ua='{h["User-Agent"]}' name='{name}'\n");
+                  $"EXEC origin='{h["Origin"]}' sfs='{h["Sec-Fetch-Site"]}' ua='{h["User-Agent"]}' name='{name}'\n");
               return Results.Json(new { executed = true, name });
           }).WithMetadata(new RequireAntiforgeryTokenAttribute(true));
 
