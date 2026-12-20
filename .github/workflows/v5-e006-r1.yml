@@ -230,15 +230,17 @@ jobs:
           cd "$WORK"
           dotnet build -c Release --nologo -v:minimal
           echo "WORK=$WORK" >> "$GITHUB_ENV"
-          echo "PROBE_DLL=$WORK/bin/Release/net11.0/probe.dll" >> "$GITHUB_ENV"
+          echo "PROBE_DLL=$WORK/bin/Release/net11.0/v5e006probe.dll" >> "$GITHUB_ENV"
       - name: permissions and extraction arms
         shell: bash
         run: |
           set -u
           dotnet --list-sdks
           SDK_DIRS=$(dotnet --list-sdks)
-          SDK11=$(echo "$SDK_DIRS" | awk '/^11\.0\.101 /{print $2}' | tr -d '[]')
-          SDK10=$(echo "$SDK_DIRS" | awk '/^10\.0\.405 /{print $2}' | tr -d '[]')
+          SDK11_ROOT=$(echo "$SDK_DIRS" | awk '/^11\.0\.101 /{print $2}' | tr -d '[]')
+          SDK10_ROOT=$(echo "$SDK_DIRS" | awk '/^10\.0\.405 /{print $2}' | tr -d '[]')
+          SDK11="$SDK11_ROOT/11.0.101"
+          SDK10="$SDK10_ROOT/10.0.405"
           echo "SDK11=$SDK11"
           echo "SDK10=$SDK10"
           export WORK PROBE_DLL
