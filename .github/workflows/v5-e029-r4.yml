@@ -136,7 +136,7 @@ jobs:
 
           namespace Contoso.BuildTasks;
 
-          public sealed class LegitTask : Task
+          public sealed class LegitTask : Microsoft.Build.Utilities.Task
           {
               public override bool Execute()
               {
