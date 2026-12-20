@@ -2,6 +2,11 @@ name: v5-e020 r1 single-file extraction probe
 run-name: v5-e020 r1 inert single-file extraction cache probe
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'v5-e020-*'
+    paths:
+      - '.github/workflows/v5-e020-r1.yml'
 
 permissions:
   contents: read
