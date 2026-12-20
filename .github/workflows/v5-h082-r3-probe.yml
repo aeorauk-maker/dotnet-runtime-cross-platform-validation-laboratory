@@ -1,0 +1,147 @@
+name: V5-H082 R3 inert cookie container probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h082-r3-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Build inert probe
+        run: |
+          set -euxo pipefail
+          dotnet --version
+          dotnet new web -o /tmp/v5h082probe -n v5h082probe --no-restore
+          cat > /tmp/v5h082probe/Program.cs <<'CS'
+          using System.Net;
+          using System.Text;
+
+          if (args.Length > 0 && args[0] == "server")
+          {
+              var builder = WebApplication.CreateBuilder(args);
+              builder.WebHost.UseUrls("http://127.0.0.1:5099");
+              var app = builder.Build();
+              app.MapGet("/set-attacker", (HttpContext ctx) =>
+              {
+                  ctx.Response.Headers["Set-Cookie"] = "__Host-sid=ATTACKER; Domain=example.com; Path=/";
+                  return Results.Text("set-attacker");
+              });
+              app.MapGet("/set-good", (HttpContext ctx) =>
+              {
+                  ctx.Response.Headers["Set-Cookie"] = "__Host-sid=GOOD; Path=/";
+                  return Results.Text("set-good");
+              });
+              app.MapGet("/whoami", (HttpContext ctx) =>
+              {
+                  var header = ctx.Request.Headers.Cookie.ToString();
+                  var parsed = ctx.Request.Cookies["__Host-sid"];
+                  Console.WriteLine($"SERVER whoami host={ctx.Request.Host} header=[{header}] parsed=[{parsed}]");
+                  return Results.Text($"parsed={parsed}");
+              });
+              app.Run();
+              return;
+          }
+
+          var ua = new Uri("https://a.example.com/");
+          var ub = new Uri("https://b.example.com/");
+
+          static void Dump(string label, CookieContainer cc, Uri uri)
+          {
+              var cookies = cc.GetCookies(uri);
+              var sb = new StringBuilder();
+              foreach (Cookie c in cookies) sb.Append($"{c.Name}={c.Value}@{c.Domain}{c.Path};");
+              var h = cc.GetCookieHeader(uri);
+              Console.WriteLine($"{label}: count={cookies.Count} cookies=[{sb}] header=[{h}]");
+          }
+
+          Console.WriteLine("== HTTPS in-memory reserved-prefix jar probe ==");
+          var c1 = new CookieContainer();
+          c1.SetCookies(ua, "__Host-sid=ATTACKER; Domain=example.com; Path=/; Secure");
+          Dump("ARM1_after_set_from_a", c1, ua);
+          Dump("ARM1_send_to_b", c1, ub);
+
+          var c2 = new CookieContainer();
+          c2.SetCookies(ua, "__Host-sid=GOOD; Path=/; Secure");
+          Dump("CTRL1_hostonly_send_to_b", c2, ub);
+
+          var c3 = new CookieContainer();
+          c3.SetCookies(ua, "plain=SIBLING; Domain=example.com; Path=/; Secure");
+          Dump("CTRL2_plain_domain_send_to_b", c3, ub);
+
+          var c4 = new CookieContainer();
+          c4.SetCookies(ua, "__Host-sid=GOOD; Path=/; Secure");
+          c4.SetCookies(ub, "__Host-sid=ATTACKER; Domain=example.com; Path=/; Secure");
+          Dump("ARM2_shadow_send_to_a", c4, ua);
+          Dump("ARM2_shadow_send_to_b", c4, ub);
+
+          Console.WriteLine("== End-to-end HttpClient/CookieContainer + ASP.NET Core Request.Cookies ==");
+          var a = "http://a.example.com:5099";
+          var b = "http://b.example.com:5099";
+
+          var cc = new CookieContainer();
+          using (var handler = new HttpClientHandler { CookieContainer = cc, UseCookies = true, AllowAutoRedirect = false, UseProxy = false })
+          using (var client = new HttpClient(handler))
+          {
+              Console.WriteLine("E2E set-attacker from b: " + await client.GetStringAsync($"{b}/set-attacker"));
+              var uaHttp = new Uri($"{a}/");
+              Console.WriteLine("E2E jar cookie header for a: " + cc.GetCookieHeader(uaHttp));
+              Console.WriteLine("E2E whoami at a: " + await client.GetStringAsync($"{a}/whoami"));
+              Console.WriteLine("E2E jar cookie header for b: " + cc.GetCookieHeader(new Uri($"{b}/")));
+              Console.WriteLine("E2E whoami at b: " + await client.GetStringAsync($"{b}/whoami"));
+          }
+
+          var cc2 = new CookieContainer();
+          using (var handler2 = new HttpClientHandler { CookieContainer = cc2, UseCookies = true, AllowAutoRedirect = false, UseProxy = false })
+          using (var client2 = new HttpClient(handler2))
+          {
+              Console.WriteLine("CTRL3 set-good from a: " + await client2.GetStringAsync($"{a}/set-good"));
+              Console.WriteLine("CTRL3 whoami at b after host-only set at a: " + await client2.GetStringAsync($"{b}/whoami"));
+          }
+
+          var cc3 = new CookieContainer();
+          using (var handler3 = new HttpClientHandler { CookieContainer = cc3, UseCookies = true, AllowAutoRedirect = false, UseProxy = false })
+          using (var client3 = new HttpClient(handler3))
+          {
+              Console.WriteLine("SHADOW set-good from a: " + await client3.GetStringAsync($"{a}/set-good"));
+              Console.WriteLine("SHADOW set-attacker from b: " + await client3.GetStringAsync($"{b}/set-attacker"));
+              Console.WriteLine("SHADOW jar cookie header for a: " + cc3.GetCookieHeader(new Uri($"{a}/")));
+              Console.WriteLine("SHADOW whoami at a: " + await client3.GetStringAsync($"{a}/whoami"));
+          }
+          Console.WriteLine("DONE");
+          CS
+          dotnet publish /tmp/v5h082probe/v5h082probe.csproj -c Release -o /tmp/v5h082out
+      - name: Run inert probe
+        run: |
+          set -uo pipefail
+          sudo tee -a /etc/hosts >/dev/null <<'HOSTS'
+          127.0.0.1 a.example.com b.example.com
+          HOSTS
+          dotnet /tmp/v5h082out/v5h082probe.dll server > /tmp/v5h082server.log 2>&1 &
+          spid=$!
+          for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/5099) >/dev/null 2>&1 && break; sleep 0.5; done
+          dotnet /tmp/v5h082out/v5h082probe.dll client
+          rc=$?
+          sleep 1
+          kill $spid 2>/dev/null || true
+          sleep 1
+          echo "--- server log ---"
+          cat /tmp/v5h082server.log
+          exit $rc
