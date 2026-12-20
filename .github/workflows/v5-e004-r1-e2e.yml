@@ -1,0 +1,24 @@
+name: V5 E004 R1 inert host policy request flow probe
+run-name: V5 E004 R1 inert host policy request flow probe
+# Dispatch/push-only inert loopback probe. No external target, credential,
+# customer data or campaign/owner data. Local synthetic marker only.
+on:
+  push:
+    branches: [v5-e004-r1-20261220T2053Z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Check out probe
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run inert probe
+        shell: pwsh
+        run: ./v5-e004-probe/run.ps1

@@ -3,8 +3,6 @@ run-name: V5 E004 R1 inert Windows host probe
 # Dispatch-only, inert environment inventory. No external target, credential,
 # customer data or campaign/owner data. All paths are local to the runner.
 on:
-  push:
-    branches: [v5-e004-r1-20261220T2053Z]
   workflow_dispatch:
 
 permissions:
