@@ -1,0 +1,22 @@
+name: V5 E004 R1 inert Windows host probe
+run-name: V5 E004 R1 inert Windows host probe
+# Dispatch-only, inert environment inventory. No external target, credential,
+# customer data or campaign/owner data. All paths are local to the runner.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Check out synthetic probe
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inventory local runner
+        shell: pwsh
+        run: ./v5-e004-probe/env.ps1
