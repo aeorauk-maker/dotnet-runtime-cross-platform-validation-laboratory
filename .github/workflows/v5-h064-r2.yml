@@ -121,18 +121,18 @@ jobs:
           var ctors = cliType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
           var ctor = ctors.OrderByDescending(c => c.GetParameters().Length).First();
           P("CTOR_PARAMS", string.Join(",", ctor.GetParameters().Select(p => p.ParameterType.FullName)));
-          object[] args = new object[ctor.GetParameters().Length];
-          args[0] = MakeDirPath(work);
-          for (int i = 1; i < args.Length; i++)
+          object[] ctorArgs = new object[ctor.GetParameters().Length];
+          ctorArgs[0] = MakeDirPath(work);
+          for (int i = 1; i < ctorArgs.Length; i++)
           {
               Type pt = ctor.GetParameters()[i].ParameterType;
-              if (pt == typeof(bool)) args[i] = false;
-              else if (pt.IsEnum) args[i] = Enum.Parse(pt, "normal");
-              else if (pt.IsValueType) args[i] = Activator.CreateInstance(pt);
-              else args[i] = null;
+              if (pt == typeof(bool)) ctorArgs[i] = false;
+              else if (pt.IsEnum) ctorArgs[i] = Enum.Parse(pt, "normal");
+              else if (pt.IsValueType) ctorArgs[i] = Activator.CreateInstance(pt);
+              else ctorArgs[i] = null;
           }
           object inst;
-          try { inst = ctor.Invoke(args); P("INSTANCE", "ok"); }
+          try { inst = ctor.Invoke(ctorArgs); P("INSTANCE", "ok"); }
           catch (Exception ex) { P("CTOR_EX", Flat(ex.InnerException ?? ex)); return; }
 
           MethodInfo mi = cliType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
