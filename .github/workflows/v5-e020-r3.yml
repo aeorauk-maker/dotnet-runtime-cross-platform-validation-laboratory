@@ -154,7 +154,7 @@ jobs:
             rm -f /tmp/v5e020-mac-marker.txt
             sudo -n -H ./fdd/out/v5e020fdd > fdd/armH.out 2>&1; echo "== FDD arm H sudo -H == RC=$? OUT=$(tr '\n' ' ' < fdd/armH.out) MARKER=$(cat /tmp/v5e020-mac-marker.txt 2>/dev/null || echo NONE)"
             cp ./v5e020fdd.dll.orig "$fdd_ext/v5e020fdd.dll"
-        fi
+            fi
           mkdir -p scd
           cat > scd/app.csproj <<'XML'
           <Project Sdk="Microsoft.NET.Sdk">
