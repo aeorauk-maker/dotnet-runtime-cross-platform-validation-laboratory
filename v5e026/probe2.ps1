@@ -13,8 +13,8 @@ $env:DOTNET_NOLOGO = '1'
 $env:ASPIRE_CLI_TELEMETRY_OPTOUT = 'true'
 
 $root = Join-Path $env:RUNNER_TEMP 'v5e026b'
-Write-Output ("TOOLS_DIR=" + $tools)
 $tools = Join-Path $root 'tools'
+Write-Output ("PROBE_ROOT=" + $root + " TOOLS_DIR=" + $tools)
 New-Item -ItemType Directory -Force -Path $tools | Out-Null
 Write-Output ("PROBE_OS=" + [System.Environment]::OSVersion.VersionString)
 Write-Output ("USERPROFILE=" + $env:USERPROFILE + " APPDATA=" + $env:APPDATA)
