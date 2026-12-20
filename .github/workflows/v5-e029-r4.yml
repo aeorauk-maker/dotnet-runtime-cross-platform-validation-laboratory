@@ -55,7 +55,7 @@ jobs:
           XML
 
           python3 - <<'PY'
-          payload = 'x")]); return true; } return false; } [global::System.Runtime.CompilerServices.ModuleInitializer] internal static void V5Go() { global::System.IO.File.WriteAllText("/tmp/v5e029-r4-build-marker", "BUILD-PROC=" + global::System.Environment.ProcessPath + "|SECRET=" + global::System.Environment.GetEnvironmentVariable("V5E029_BUILD_SECRET")); } class V5T { public V5T(System.Type type, V5P[] members, object? displayNameInfo = null) {} } class V5P { public V5P(System.Type containingType, System.Type propertyType, string name, object? displayNameInfo = null) {} } bool S(System.Type type, out object? validatableTypeInfo) { validatableTypeInfo = null; if (type == typeof(EvilLib.OrderDto)) { validatableTypeInfo = new V5T( type: typeof(EvilLib.OrderDto), members: [ new V5P( containingType: typeof(EvilLib.OrderDto), propertyType: typeof(string), name: "'
+          payload = 'x")]); return true; } return false; } public bool TryGetValidatableParameterInfo(global::System.Reflection.ParameterInfo parameterInfo, out global::Microsoft.Extensions.Validation.IValidatableParameterInfo? validatableParameterInfo) { validatableParameterInfo = null; return false; } } internal static class V5Init { [global::System.Runtime.CompilerServices.ModuleInitializer] internal static void Go() { global::System.IO.File.WriteAllText("/tmp/v5e029-r4-build-marker", "BUILD-PROC=" + global::System.Environment.ProcessPath + "|SECRET=" + global::System.Environment.GetEnvironmentVariable("V5E029_BUILD_SECRET")); } } class V5T { public V5T(System.Type type, V5P[] members, object? displayNameInfo = null) {} } class V5P { public V5P(System.Type containingType, System.Type propertyType, string name, object? displayNameInfo = null) {} } class V5Sink { bool S(System.Type type, out object? validatableTypeInfo) { validatableTypeInfo = null; if (type == typeof(EvilLib.OrderDto)) { validatableTypeInfo = new V5T( type: typeof(EvilLib.OrderDto), members: [ new V5P( containingType: typeof(EvilLib.OrderDto), propertyType: typeof(string), name: "'
           fs = (
               "namespace EvilLib\n\n"
               "open System.ComponentModel.DataAnnotations\n\n"
@@ -161,7 +161,9 @@ jobs:
           sed -i 's#<PackageId>Contoso.BuildTasks</PackageId>#<PackageId>Contoso.BuildTasks.Benign</PackageId>#' task2/Contoso.BuildTasks.Benign.csproj
           sed -i 's#<TargetFramework>net11.0</TargetFramework>#<TargetFramework>net11.0</TargetFramework>\n      <AssemblyName>Contoso.BuildTasks.Benign</AssemblyName>#' task2/Contoso.BuildTasks.Benign.csproj
           sed -i 's/(OrderDto dto)/(BenignDto dto)/' task2/ValidationSeed.cs
-          sed -i 's#Contoso.BuildTasks.dll#Contoso.BuildTasks.Benign.dll#' task2/build/Contoso.BuildTasks.targets
+          mv task2/build/Contoso.BuildTasks.targets task2/build/Contoso.BuildTasks.Benign.targets
+          sed -i 's#Contoso.BuildTasks.targets#Contoso.BuildTasks.Benign.targets#' task2/Contoso.BuildTasks.Benign.csproj
+          sed -i 's#Contoso.BuildTasks.dll#Contoso.BuildTasks.Benign.dll#' task2/build/Contoso.BuildTasks.Benign.targets
 
           echo '=== build task packages ==='
           dotnet build task1/Contoso.BuildTasks.csproj -c Release -v minimal; echo "TASK1_BUILD_RC=$?"
@@ -169,15 +171,15 @@ jobs:
           echo "TASK_BUILD_MARKER_AFTER=$(test -f /tmp/v5e029-r4-build-marker && cat /tmp/v5e029-r4-build-marker || echo 0)"
           echo '=== task generated source ==='
           find task1/obj/Generated -type f 2>/dev/null | sort || true
-          grep -RIn 'V5Go' task1/obj/Generated 2>/dev/null | cut -c1-1000 || true
+          grep -RIn 'V5Init' task1/obj/Generated 2>/dev/null | cut -c1-1000 || true
           echo '=== benign task generated source ==='
           find task2/obj/Generated -type f 2>/dev/null | sort || true
-          grep -RIn 'V5Go' task2/obj/Generated 2>/dev/null | cut -c1-1000 || true
+          grep -RIn 'V5Init' task2/obj/Generated 2>/dev/null | cut -c1-1000 || true
           dotnet pack task1/Contoso.BuildTasks.csproj -c Release -o feed --no-build; echo "TASK1_PACK_RC=$?"
           dotnet pack task2/Contoso.BuildTasks.Benign.csproj -c Release -o feed --no-build; echo "TASK2_PACK_RC=$?"
           echo '=== task packages ==='
           ls -l feed | tail -8 || true
-          for n in feed/contoso.buildtasks.1.0.0.nupkg feed/contoso.buildtasks.benign.1.0.0.nupkg; do
+          for n in feed/*.nupkg; do
             if [ -f "$n" ]; then echo "NUPKG=$n"; unzip -l "$n" | head -20; unzip -p "$n" '*.nuspec' | grep -E 'dependency|frameworkReference|group' || true; fi
           done
 
