@@ -14,7 +14,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 11.0.101
+          dotnet-version: |
+            11.0.101
+            10.0.405
       - name: inert resource deserialization differential
         run: bash poc/e019-r1/run-linux.sh
       - name: Summary
@@ -22,3 +24,25 @@ jobs:
         run: |
           echo '### V5 E019 R1 inert NRBF/preserialized-resource differential' >> "$GITHUB_STEP_SUMMARY"
           echo 'All payloads are inert markers under /tmp; no real target, credential or data.' >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+      - name: inert WinForms in-box resource deserialization arm
+        shell: pwsh
+        run: pwsh -File poc/e019-r1/run-windows.ps1
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### V5 E019 R1 WindowsDesktop in-box inert resource deserialization arm'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'All payloads are inert markers under RUNNER_TEMP; no real target, credential or data.'

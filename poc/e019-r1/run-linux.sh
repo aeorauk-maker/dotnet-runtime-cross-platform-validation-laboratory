@@ -45,7 +45,7 @@ run_arm default dotnet "$CONSUMER" object
 run_arm benign dotnet "$CONSUMER" benign
 run_arm getstring_evil dotnet "$CONSUMER" getstring_evil
 echo "=== BUILD DENY-CUSTOM CONSUMER ==="
-dotnet build "$P/consumer/Consumer.csproj" -c Release --nologo -v m -p:DenyCustom=true -p:BaseOutputPath=bin-deny/ || exit 16
+EvilResourcesPath="$OUT/Evil.resources" EvilCoreResourcesPath="$OUT/EvilCore.resources" dotnet build "$P/consumer/Consumer.csproj" -c Release --nologo -v m -p:DenyCustom=true -p:BaseOutputPath=bin-deny/ || exit 16
 DENY="$P/consumer/bin-deny/Release/net11.0/Consumer.dll"
 run_arm allowcustom_false dotnet "$DENY" object
 run_arm core_reader dotnet "$CONSUMER" core
@@ -78,6 +78,16 @@ for c in fr fr-FR; do
   echo "ARM_RESULT package-$c marker=$([ -f "$marker" ] && echo yes || echo no)"
   grep -E "EXCEPTION=|GETOBJECT_TYPE=|EVIL_|SWITCH\[|MARKER_|NEUTRAL_LOGO=" "$OUT/arm-pkg-$c.log" || true
 done
+
+
+echo "=== NET10 PACKAGE ARM (SDK 10.0.405, runtime 10.0.16) ==="
+( cd "$P/pkgconsumer10" && dotnet --version && dotnet restore PkgConsumer10.csproj --source "$OUT/feed" --source https://api.nuget.org/v3/index.json --nologo -v m && dotnet build PkgConsumer10.csproj -c Release --no-restore --nologo -v m ) || exit 24
+PKG10="$P/pkgconsumer10/bin/Release/net10.0/PkgConsumer10.dll"
+marker10="$OUT/marker-pkg10-fr.txt"; rm -f "$marker10"
+echo "=== ARM package-net10-fr ==="
+( cd "$OUT" && E019_MARKER="$marker10" dotnet "$PKG10" fr ) 2>&1 | tee "$OUT/arm-pkg10-fr.log"
+echo "ARM_RESULT package-net10-fr marker=$([ -f "$marker10" ] && echo yes || echo no)"
+grep -E "EXCEPTION=|GETOBJECT_TYPE=|EVIL_|SWITCH\[|MARKER_|NEUTRAL_LOGO=" "$OUT/arm-pkg10-fr.log" || true
 
 echo "=== CONTROL: neutral package .resx collides with app Resources.resx ==="
 dotnet restore "$P/pkgconsumer/PkgConsumer.csproj" -p:UseNeutralPackage=true \
