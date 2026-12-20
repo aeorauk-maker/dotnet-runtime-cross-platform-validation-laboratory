@@ -1,0 +1,76 @@
+name: v5-h059-r3-probe
+run-name: v5-h059-r3 inert CLI forwarding probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install served SDK 11.0.101
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir /opt/v5h059
+          /opt/v5h059/dotnet --version
+          /opt/v5h059/dotnet --list-sdks
+      - name: Inert CLI forwarding probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=/opt/v5h059/dotnet
+          root=/tmp/v5h059
+          rm -rf "$root"; mkdir -p "$root/proj" "$root/emptyfeed"
+          cat > "$root/proj/App.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <RestoreSources>/tmp/v5h059/emptyfeed</RestoreSources>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > "$root/inject.props" <<'EOF'
+          <Project>
+            <Target Name="V5H059InjectedTarget" BeforeTargets="Restore;CollectPackageReferences">
+              <Message Importance="High" Text="V5H059-INJECTED-TARGET-EXECUTED user=$(USER) project=$(MSBuildProjectDirectory) lockprop=$(NuGetLockFilePath) injectprop=$(CustomBeforeMicrosoftCommonTargets)" />
+              <WriteLinesToFile File="/tmp/v5h059/INJECTED-EXECUTED.txt" Lines="V5H059-INJECTED-TARGET-EXECUTED user=$(USER) project=$(MSBuildProjectDirectory) lockprop=$(NuGetLockFilePath) injectprop=$(CustomBeforeMicrosoftCommonTargets)" Overwrite="true" />
+            </Target>
+          </Project>
+          EOF
+          echo "== identity =="; id; echo "USER=$USER"
+          echo "== arm A: semicolon value on the plain path option =="
+          rm -f "$root/INJECTED-EXECUTED.txt"
+          "$DOTNET" restore "$root/proj/App.csproj" --lock-file-path "$root/proj/lock;CustomBeforeMicrosoftCommonTargets=$root/inject.props" -v:n > "$root/armA.log" 2>&1
+          echo "ARM_A_RC=$?"
+          echo "ARM_A_MARKER_EXISTS=$(test -f "$root/INJECTED-EXECUTED.txt" && echo true || echo false)"
+          test -f "$root/INJECTED-EXECUTED.txt" && cat "$root/INJECTED-EXECUTED.txt" || true
+          echo "--- arm A log grep ---"
+          grep -n "V5H059-INJECTED-TARGET-EXECUTED\|CustomBeforeMicrosoftCommonTargets\|NuGetLockFilePath" "$root/armA.log" | head -20 || true
+          echo "== arm B: benign path value =="
+          rm -f "$root/INJECTED-EXECUTED.txt"
+          "$DOTNET" restore "$root/proj/App.csproj" --lock-file-path "$root/proj/packages.lock.json" -v:n > "$root/armB.log" 2>&1
+          echo "ARM_B_RC=$?"
+          echo "ARM_B_MARKER_EXISTS=$(test -f "$root/INJECTED-EXECUTED.txt" && echo true || echo false)"
+          echo "== arm C: escaped sibling option with the same semicolon value =="
+          rm -f "$root/INJECTED-EXECUTED.txt"
+          "$DOTNET" restore "$root/proj/App.csproj" --packages "$root/proj/pkgs;CustomBeforeMicrosoftCommonTargets=$root/inject.props" -v:n > "$root/armC.log" 2>&1
+          echo "ARM_C_RC=$?"
+          echo "ARM_C_MARKER_EXISTS=$(test -f "$root/INJECTED-EXECUTED.txt" && echo true || echo false)"
+          echo "--- arm C log grep ---"
+          grep -n "V5H059-INJECTED-TARGET-EXECUTED\|CustomBeforeMicrosoftCommonTargets" "$root/armC.log" | head -10 || true
+          echo "== arm D: explicit property syntax positive control =="
+          rm -f "$root/INJECTED-EXECUTED.txt"
+          "$DOTNET" restore "$root/proj/App.csproj" -p:NuGetLockFilePath="$root/proj/lock2;CustomBeforeMicrosoftCommonTargets=$root/inject.props" -v:n > "$root/armD.log" 2>&1
+          echo "ARM_D_RC=$?"
+          echo "ARM_D_MARKER_EXISTS=$(test -f "$root/INJECTED-EXECUTED.txt" && echo true || echo false)"
+          echo "== done =="
