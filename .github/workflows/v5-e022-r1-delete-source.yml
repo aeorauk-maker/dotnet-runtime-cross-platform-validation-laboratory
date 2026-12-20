@@ -328,3 +328,137 @@ jobs:
           echo "V5E022_SDK=10.0.405"
           echo "V5E022-10_FAIL=${FAIL}"
           exit "$FAIL"
+
+  fixsim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Simulated fixed control using the patched containment helper
+        shell: bash
+        run: |
+          set -euxo pipefail
+          rm -rf /tmp/v5e022-fixsim
+          mkdir -p /tmp/v5e022-fixsim/app /tmp/v5e022-fixsim/outside
+          printf 'in-tree' > /tmp/v5e022-fixsim/app/Util.cs
+          printf 'outside' > /tmp/v5e022-fixsim/outside/Outside.cs
+          printf 'target' > /tmp/v5e022-fixsim/outside/target.cs
+          ln -s /tmp/v5e022-fixsim/outside /tmp/v5e022-fixsim/app/link
+          ln -s /tmp/v5e022-fixsim/outside/Outside.cs /tmp/v5e022-fixsim/app/filelink.cs
+          cat > /tmp/v5e022-fixsim/Program.cs <<'CS'
+          using System;
+          using System.IO;
+
+          internal static class Guard
+          {
+              public static bool IsPathWithinDirectory(string directory, string path)
+              {
+                  string? resolvedDirectory = ResolveDirectorySymbolicLinks(directory);
+                  string fullPath = Path.GetFullPath(path);
+                  string? resolvedPathDirectory = ResolveDirectorySymbolicLinks(Path.GetDirectoryName(fullPath)!);
+                  if (resolvedDirectory is null || resolvedPathDirectory is null)
+                  {
+                      return false;
+                  }
+
+                  string resolvedPath = Path.Combine(resolvedPathDirectory, Path.GetFileName(fullPath));
+                  string relativePath = Path.GetRelativePath(resolvedDirectory, resolvedPath);
+                  return relativePath != ".."
+                      && !relativePath.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                      && !Path.IsPathRooted(relativePath);
+              }
+
+              private static string? ResolveDirectorySymbolicLinks(string directory)
+              {
+                  string fullPath = Path.GetFullPath(directory);
+                  string? root = Path.GetPathRoot(fullPath);
+                  if (string.IsNullOrEmpty(root))
+                  {
+                      return fullPath;
+                  }
+
+                  string current = root;
+                  string[] segments = fullPath[root.Length..].Split(
+                      [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                      StringSplitOptions.RemoveEmptyEntries);
+                  try
+                  {
+                      foreach (string segment in segments)
+                      {
+                          current = Path.Combine(current, segment);
+                          if (Directory.Exists(current))
+                          {
+                              var directoryInfo = new DirectoryInfo(current);
+                              if (directoryInfo.LinkTarget is not null)
+                              {
+                                  current = directoryInfo.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? current;
+                              }
+                          }
+                      }
+                  }
+                  catch (IOException)
+                  {
+                      return null;
+                  }
+                  catch (UnauthorizedAccessException)
+                  {
+                      return null;
+                  }
+
+                  return current;
+              }
+          }
+
+          internal static class Program
+          {
+              private static int Main()
+              {
+                  string root = "/tmp/v5e022-fixsim";
+                  string app = Path.Combine(root, "app");
+                  string outside = Path.Combine(root, "outside");
+                  (string Label, string Path, bool Want)[] cases =
+                  [
+                      ("IN_TREE", Path.Combine(app, "Util.cs"), true),
+                      ("OUT_TREE_REL", Path.Combine(app, "..", "outside", "Outside.cs"), false),
+                      ("OUT_TREE_ABS", Path.Combine(outside, "Outside.cs"), false),
+                      ("SYMLINK_DIR_ESCAPE", Path.Combine(app, "link", "target.cs"), false),
+                      ("FINAL_FILE_SYMLINK", Path.Combine(app, "filelink.cs"), true),
+                  ];
+
+                  int fail = 0;
+                  foreach (var testCase in cases)
+                  {
+                      bool got = Guard.IsPathWithinDirectory(app, testCase.Path);
+                      Console.WriteLine($"FIXSIM {testCase.Label} got={got} want={testCase.Want}");
+                      if (got != testCase.Want)
+                      {
+                          fail = 1;
+                      }
+                  }
+
+                  string inTree = Path.Combine(app, "Util.cs");
+                  string outsideFile = Path.Combine(outside, "Outside.cs");
+                  string symlinkTarget = Path.Combine(outside, "target.cs");
+                  string symlinkPath = Path.Combine(app, "link", "target.cs");
+                  if (Guard.IsPathWithinDirectory(app, inTree)) File.Delete(inTree);
+                  if (Guard.IsPathWithinDirectory(app, outsideFile)) File.Delete(outsideFile);
+                  if (Guard.IsPathWithinDirectory(app, symlinkPath)) File.Delete(symlinkPath);
+
+                  bool inTreeDeleted = !File.Exists(inTree);
+                  bool outsideSurvived = File.Exists(outsideFile);
+                  bool symlinkTargetSurvived = File.Exists(symlinkTarget);
+                  Console.WriteLine($"FIXSIM IN_TREE_DELETED={inTreeDeleted}");
+                  Console.WriteLine($"FIXSIM OUTSIDE_SURVIVED={outsideSurvived}");
+                  Console.WriteLine($"FIXSIM SYMLINK_TARGET_SURVIVED={symlinkTargetSurvived}");
+                  if (!inTreeDeleted || !outsideSurvived || !symlinkTargetSurvived)
+                  {
+                      fail = 1;
+                  }
+
+                  Console.WriteLine($"FIXSIM_FAIL={fail}");
+                  return fail;
+              }
+          }
+          CS
+          dotnet new console --force -o /tmp/v5e022-fixsim/proj --framework net10.0 >/dev/null
+          cp /tmp/v5e022-fixsim/Program.cs /tmp/v5e022-fixsim/proj/Program.cs
+          dotnet run --project /tmp/v5e022-fixsim/proj
