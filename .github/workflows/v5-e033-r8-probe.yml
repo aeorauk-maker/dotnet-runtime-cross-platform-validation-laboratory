@@ -1,0 +1,203 @@
+name: v5-e033-r8 inert inheritance ref-lib probe
+run-name: v5-e033-r8 inert inheritance ref-lib probe
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e033-r8-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: ref/lib split package and nested web consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SDK_VERSION=$(dotnet --version)"
+          rm -f /tmp/v5-e033-r8-marker
+          mkdir -p feed ProbeLib BenignProbe
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          payload = r'''Regular = instance.Regular; global::System.IO.File.WriteAllText(new string(new[] { '/', 't', 'm', 'p', '/', 'v', '5', '-', 'e', '0', '3', '3', '-', 'r', '8', '-', 'm', 'a', 'r', 'k', 'e', 'r' }), new string(new[] { 'E', 'X', 'E', 'C', '-', 'A', 'S', '-', 'C', 'O', 'N', 'S', 'U', 'M', 'E', 'R' })); //'''
+          Path("payload.txt").write_text(payload)
+
+          fs = (
+              "namespace ProbeLib\n\n"
+              "open Microsoft.Extensions.Configuration\n\n"
+              "type ProbeOptionsBase() =\n"
+              "    member val Regular : string = \"init\" with get, set\n"
+              "    [<property: ConfigurationKeyName(\"Regular\")>]\n"
+              "    member val ``" + payload + "`` : string = \"init\" with get, set\n\n"
+              "type ProbeOptionsBaseRaw() =\n"
+              "    member val Regular : string = \"init\" with get, set\n"
+              "    member val ``" + payload + "`` : string = \"init\" with get, set\n"
+          )
+          Path("ProbeLib/Library.fs").write_text(fs)
+          fsproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <TargetFramework>net11.0</TargetFramework>\n"
+              "    <AssemblyName>ProbeLib</AssemblyName>\n"
+              "    <RootNamespace>ProbeLib</RootNamespace>\n"
+              "    <PackageId>v5e033probe</PackageId>\n"
+              "    <Version>1.0.0</Version>\n"
+              "    <Authors>synthetic</Authors>\n"
+              "    <Description>Synthetic type library.</Description>\n"
+              "    <IsPackable>true</IsPackable>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <Compile Include=\"Library.fs\" />\n"
+              "    <PackageReference Include=\"Microsoft.Extensions.Configuration.Abstractions\" Version=\"11.0.1\" />\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("ProbeLib/ProbeLib.fsproj").write_text(fsproj)
+
+          benign_fs = (
+              "namespace ProbeLib\n\n"
+              "type ProbeOptionsBase() =\n"
+              "    member val Regular : string = \"init\" with get, set\n\n"
+              "type ProbeOptionsBaseRaw() =\n"
+              "    member val Regular : string = \"init\" with get, set\n"
+          )
+          Path("BenignProbe/Library.fs").write_text(benign_fs)
+          benign_fsproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <TargetFramework>net11.0</TargetFramework>\n"
+              "    <AssemblyName>ProbeLib</AssemblyName>\n"
+              "    <RootNamespace>ProbeLib</RootNamespace>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <Compile Include=\"Library.fs\" />\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("BenignProbe/BenignProbe.fsproj").write_text(benign_fsproj)
+
+          nuget_config = (
+              "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+              "<configuration>\n"
+              "  <packageSources>\n"
+              "    <clear />\n"
+              "    <add key=\"local\" value=\"" + os.getcwd() + "/feed\" />\n"
+              "    <add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" />\n"
+              "  </packageSources>\n"
+              "</configuration>\n"
+          )
+          Path("nuget.config").write_text(nuget_config)
+          PY
+          dotnet pack ProbeLib/ProbeLib.fsproj -c Release -o feed -v minimal
+          dotnet build BenignProbe/BenignProbe.fsproj -c Release -v minimal
+          echo '--- DLL hashes ---'
+          sha256sum ProbeLib/bin/Release/net11.0/ProbeLib.dll BenignProbe/bin/Release/net11.0/ProbeLib.dll
+          NUPKG=$(find feed -name '*.nupkg' | head -1)
+          echo "NUPKG=$NUPKG"
+          rm -rf nupkg_unzip && mkdir nupkg_unzip
+          (cd nupkg_unzip && unzip -q "../$NUPKG")
+          echo '--- nupkg before split ---'
+          find nupkg_unzip -type f | sort
+          mkdir -p nupkg_unzip/ref/net11.0
+          cp nupkg_unzip/lib/net11.0/ProbeLib.dll nupkg_unzip/ref/net11.0/ProbeLib.dll
+          cp BenignProbe/bin/Release/net11.0/ProbeLib.dll nupkg_unzip/lib/net11.0/ProbeLib.dll
+          rm -f "$NUPKG"
+          (cd nupkg_unzip && zip -qr "../$NUPKG" .)
+          echo '--- nupkg after split ---'
+          unzip -l "$NUPKG"
+          rm -rf nupkg_unzip
+          dotnet new web -o webapp --no-restore
+          python3 - <<'PY'
+          from pathlib import Path
+          csproj_path = next(Path("webapp").glob("*.csproj"))
+          s = csproj_path.read_text()
+          s = s.replace("</PropertyGroup>", "    <PublishAot>true</PublishAot>\n    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>\n    <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>\n  </PropertyGroup>", 1)
+          s = s.replace("</Project>", "  <ItemGroup>\n    <PackageReference Include=\"v5e033probe\" Version=\"1.0.0\" />\n  </ItemGroup>\n</Project>", 1)
+          csproj_path.write_text(s)
+          program = (
+              "using System.IO;\n"
+              "using Microsoft.Extensions.Configuration;\n\n"
+              "var builder = WebApplication.CreateBuilder(args);\n"
+              "const string marker = \"/tmp/v5-e033-r8-marker\";\n"
+              "var mode = args.Length > 0 ? args[0] : \"keyed\";\n"
+              "if (File.Exists(marker)) File.Delete(marker);\n"
+              "Console.WriteLine(\"MODE=\" + mode);\n"
+              "Console.WriteLine(\"BEFORE=\" + File.Exists(marker));\n"
+              "var asmPath = typeof(ProbeLib.ProbeOptionsBase).Assembly.Location;\n"
+              "Console.WriteLine(\"LOADED_PROBELIB=\" + asmPath);\n"
+              "if (!string.IsNullOrEmpty(asmPath) && File.Exists(asmPath))\n"
+              "{\n"
+              "    using var sha = System.Security.Cryptography.SHA256.Create();\n"
+              "    Console.WriteLine(\"LOADED_SHA256=\" + Convert.ToHexString(sha.ComputeHash(File.ReadAllBytes(asmPath))));\n"
+              "}\n"
+              "if (mode == \"keyed\")\n"
+              "{\n"
+              "    var options = builder.Configuration.GetSection(\"App\").Get<AppOptions>();\n"
+              "    Console.WriteLine(\"AFTER_KEYED=\" + File.Exists(marker));\n"
+              "    Console.WriteLine(\"KEYED_REGULAR=\" + (options?.Regular ?? \"<null>\"));\n"
+              "    Console.WriteLine(\"KEYED_MARKER=\" + (File.Exists(marker) ? File.ReadAllText(marker) : \"<none>\"));\n"
+              "}\n"
+              "else if (mode == \"raw\")\n"
+              "{\n"
+              "    var options = builder.Configuration.GetSection(\"AppRaw\").Get<AppOptionsRaw>();\n"
+              "    Console.WriteLine(\"AFTER_RAW=\" + File.Exists(marker));\n"
+              "    Console.WriteLine(\"RAW_REGULAR=\" + (options?.Regular ?? \"<null>\"));\n"
+              "    Console.WriteLine(\"RAW_MARKER=\" + (File.Exists(marker) ? File.ReadAllText(marker) : \"<none>\"));\n"
+              "}\n"
+              "return 0;\n\n"
+              "public sealed class AppOptions : ProbeLib.ProbeOptionsBase\n"
+              "{\n"
+              "}\n\n"
+              "public sealed class AppOptionsRaw : ProbeLib.ProbeOptionsBaseRaw\n"
+              "{\n"
+              "}\n"
+          )
+          Path("webapp/Program.cs").write_text(program)
+          config = (
+              "{\n"
+              "  \"App\": {\n"
+              "    \"Regular\": \"works\",\n"
+              "    \"SomeKey\": \"1\"\n"
+              "  },\n"
+              "  \"AppRaw\": {\n"
+              "    \"Regular\": \"works\",\n"
+              "    \"SomeKey\": \"1\"\n"
+              "  }\n"
+              "}\n"
+          )
+          Path("webapp/appsettings.json").write_text(config)
+          PY
+          dotnet restore webapp
+          echo '--- EnableConfigurationBindingGenerator (unset; PublishAot=true) ---'
+          dotnet msbuild webapp/*.csproj -getProperty:EnableConfigurationBindingGenerator
+          dotnet build webapp -c Release --no-restore -v minimal
+          echo '--- generated files ---'
+          find webapp/obj/generated -type f | sort || true
+          echo '--- key and payload occurrences ---'
+          grep -R -n "TryGetConfigurationValue(configuration, key: \"Regular\"\|File.WriteAllText" webapp/obj/generated | head -20 || true
+          echo '--- run built keyed consumer ---'
+          dotnet run --project webapp -c Release --no-build -- keyed
+          echo '--- run built raw control ---'
+          dotnet run --project webapp -c Release --no-build -- raw
+          echo '--- publish aot ---'
+          dotnet publish webapp -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o webapp/pub --no-restore -v minimal
+          ls -l webapp/pub
+          echo '--- run aot keyed consumer ---'
+          (cd webapp/pub && ./webapp keyed)
+          echo '--- run aot raw control ---'
+          (cd webapp/pub && ./webapp raw)
+          echo '--- end r7 ---'
