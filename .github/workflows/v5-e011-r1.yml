@@ -1,0 +1,186 @@
+name: v5-e011-r1 validation member matrix
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e011-r1.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Run validation member-kind matrix on served SDK
+        shell: bash
+        run: |
+          set +e
+          WORK="$RUNNER_TEMP/v5e011"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using System.ComponentModel.DataAnnotations;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          var app = builder.Build();
+
+          app.MapGet("/meta", () => Results.Json(new
+          {
+              runtime = Environment.Version.ToString(),
+              os = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+              defaultIncludeFields = new JsonSerializerOptions().IncludeFields,
+              validationAssembly = typeof(Microsoft.Extensions.Validation.ValidationOptions).Assembly.GetName().Version?.ToString(),
+          }));
+
+          app.MapPost("/property", (PropertyEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.MapPost("/field", (FieldEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.MapPost("/plainfield", (PlainFieldEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.MapPost("/internalprop", (InternalPropertyEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.MapPost("/privatefield", (PrivateFieldEnvelope e) => Results.Json(new { e.Name, role = e.RoleValue }));
+
+          app.MapPost("/admin-property", (PropertyEnvelope e) =>
+              e.Role == "admin"
+                  ? Results.Json(new { admin = true, secret = "v5e011-synthetic-admin-secret" })
+                  : Results.Json(new { admin = false, role = e.Role }));
+          app.MapPost("/admin-field", (FieldEnvelope e) =>
+              e.Role == "admin"
+                  ? Results.Json(new { admin = true, secret = "v5e011-synthetic-admin-secret" })
+                  : Results.Json(new { admin = false, role = e.Role }));
+          app.MapPost("/admin-internalprop", (InternalPropertyEnvelope e) =>
+              e.Role == "admin"
+                  ? Results.Json(new { admin = true, secret = "v5e011-synthetic-admin-secret" })
+                  : Results.Json(new { admin = false, role = e.Role }));
+          app.MapPost("/admin-privatefield", (PrivateFieldEnvelope e) =>
+              e.RoleValue == "admin"
+                  ? Results.Json(new { admin = true, secret = "v5e011-synthetic-admin-secret" })
+                  : Results.Json(new { admin = false, role = e.RoleValue }));
+          app.Run();
+
+          public class PropertyEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [AllowedValues("user")] public string Role { get; set; } = "user";
+          }
+
+          public class FieldEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [JsonInclude]
+              [AllowedValues("user")]
+              public string Role = "user";
+          }
+
+          public class PlainFieldEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [AllowedValues("user")]
+              public string Role = "user";
+          }
+
+          public class InternalPropertyEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [JsonInclude]
+              [AllowedValues("user")]
+              internal string Role { get; set; } = "user";
+          }
+
+          public class PrivateFieldEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [JsonInclude]
+              [AllowedValues("user")]
+              private string Role = "user";
+              public string RoleValue => Role;
+          }
+
+          public partial class Program { }
+          CS
+          echo '--- versions ---'
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release || true
+          dotnet build -c Release --nologo -v:minimal > build.log 2>&1
+          BUILD_RC=$?
+          cat build.log
+          echo "BUILD_RC=$BUILD_RC"
+          echo "ASP_WARNINGS=$(grep -c 'warning ASP' build.log)"
+          grep 'warning ASP' build.log || true
+          if [ "$BUILD_RC" -ne 0 ]; then exit 1; fi
+          echo '--- generated Role occurrence ---'
+          GEN=$(find obj/Generated -name 'ValidatableInfoResolver.g.cs' | head -1)
+          echo "GENERATED_FILE=$GEN"
+          grep -n 'name: "Role"' "$GEN" | tee role-lines.txt || true
+          echo "ROLE_OCCURRENCES=$(wc -l < role-lines.txt)"
+          grep -n -B14 -A8 'name: "Role"' "$GEN" || true
+          echo '--- generated name lines ---'
+          grep -n 'name: "' "$GEN" | tail -40
+          ASPNETCORE_URLS=http://127.0.0.1:53171 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null http://127.0.0.1:53171/meta; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "READY=$ready"
+          METACODE=$(curl -sS -o meta.body -w '%{http_code}' http://127.0.0.1:53171/meta || true)
+          printf 'META HTTP=%s BODY=%s\n' "$METACODE" "$(cat meta.body 2>/dev/null | tr '\n' ' ')"
+          call() {
+            label="$1"; path="$2"; body="$3"
+            code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53171/$path" -X POST -H 'Content-Type: application/json' --data "$body" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+          }
+          call PROPERTY_INVALID property '{"Name":"n","Role":"admin"}'
+          call PROPERTY_VALID property '{"Name":"n","Role":"user"}'
+          call FIELD_INVALID field '{"Name":"n","Role":"admin"}'
+          call FIELD_VALID field '{"Name":"n","Role":"user"}'
+          call PLAINFIELD_INVALID plainfield '{"Name":"n","Role":"admin"}'
+          call PLAINFIELD_VALID plainfield '{"Name":"n","Role":"user"}'
+          call INTERNAL_PROPERTY_INVALID internalprop '{"Name":"n","Role":"admin"}'
+          call INTERNAL_PROPERTY_VALID internalprop '{"Name":"n","Role":"user"}'
+          call PRIVATE_FIELD_INVALID privatefield '{"Name":"n","Role":"admin"}'
+          call PRIVATE_FIELD_VALID privatefield '{"Name":"n","Role":"user"}'
+          call ADMIN_PROPERTY_INVALID admin-property '{"Name":"n","Role":"admin"}'
+          call ADMIN_FIELD_INVALID admin-field '{"Name":"n","Role":"admin"}'
+          call ADMIN_INTERNAL_PROPERTY_INVALID admin-internalprop '{"Name":"n","Role":"admin"}'
+          call ADMIN_PRIVATE_FIELD_INVALID admin-privatefield '{"Name":"n","Role":"admin"}'
+          kill "$pid" || true
+          wait "$pid" || true
+      - name: Print app log
+        if: always()
+        shell: bash
+        run: |
+          echo '--- app log ---'
+          cat "$RUNNER_TEMP/v5e011/run.log" 2>/dev/null || true
