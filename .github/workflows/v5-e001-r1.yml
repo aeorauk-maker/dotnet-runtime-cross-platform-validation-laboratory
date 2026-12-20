@@ -1,0 +1,163 @@
+name: v5-e001 r1 inert policy-resolution verification
+
+on:
+  push:
+    branches: [v5-e001-r1-20261220t2115z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned SDK 11.0.101 and build the inert app
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/v5sdk" > /tmp/v5-di.log 2>&1
+          "$HOME/v5sdk/dotnet" --info | sed -n '1,18p'
+          cat /etc/os-release | sed -n '1,4p'
+          uname -a
+          work=/tmp/v5e001
+          rm -rf "$work"; mkdir -p "$work"; cd "$work"
+          cat > Probe.csproj <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          CSPROJ
+          cp "$GITHUB_WORKSPACE/poc/v5-e001/Program.cs" Program.cs
+          "$HOME/v5sdk/dotnet" build -c Release --nologo
+          fwdir="$HOME/v5sdk/shared/Microsoft.AspNetCore.App"
+          fwver=$(ls "$fwdir" | sort -V | tail -1)
+          echo "FRAMEWORK_DIR=$fwdir/$fwver"
+          for f in Microsoft.AspNetCore.dll Microsoft.AspNetCore.Antiforgery.dll Microsoft.AspNetCore.Cors.dll Microsoft.AspNetCore.Http.Abstractions.dll Microsoft.AspNetCore.Routing.dll; do
+            echo "SHA256 $f $(sha256sum "$fwdir/$fwver/$f" | cut -d' ' -f1)"
+          done
+      - name: Run curl matrix and real-browser same-site arm
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          work=/tmp/v5e001
+          cd "$work"
+          rm -f requests.log cookie.jar
+          "$HOME/v5sdk/dotnet" run -c Release --no-build --project "$work/Probe.csproj" > app.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do
+            if curl -s -o /dev/null http://127.0.0.1:5087/ping; then break; fi
+            sleep 0.5
+          done
+          echo "APP_ENV=$(curl -s http://127.0.0.1:5087/env)"
+          echo "APP_UP=$(test -s app.pid && echo yes || echo no)"
+          probe() {
+            local label="$1" path="$2" origin="$3" sfs="$4" usecookie="$5" email="$6"
+            local args=(-s -o "$work/body" -D "$work/hdr" -w '%{http_code}' -X POST "http://127.0.0.1:5087$path" -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode "email=$email")
+            [ -n "$origin" ] && args+=(-H "Origin: $origin")
+            [ -n "$sfs" ] && args+=(-H "Sec-Fetch-Site: $sfs")
+            [ "$usecookie" = "yes" ] && args+=(-b "$work/cookie.jar")
+            local code
+            code=$(curl "${args[@]}")
+            local acao acac body
+            acao=$(grep -i '^access-control-allow-origin:' "$work/hdr" | tr -d '\r' | tail -1)
+            acac=$(grep -i '^access-control-allow-credentials:' "$work/hdr" | tr -d '\r' | tail -1)
+            body=$(tr '\n' ' ' < "$work/body" | cut -c1-180)
+            echo "PROBE label=$label path=$path code=$code acao=[$acao] acac=[$acac] body=[$body]"
+          }
+          curl -s -D auth.hdr -c cookie.jar http://127.0.0.1:5087/auth -o auth.body
+          echo "AUTH_BODY=$(cat auth.body)"
+          echo "AUTH_SET_COOKIE=$(grep -i '^set-cookie:' auth.hdr | tr -d '\r' | sed -E 's/=[^;]*/=<redacted>/')"
+          probe D_CROSS_PLAIN /mutate https://default-trusted.example:4443 cross-site yes d-cross@example.invalid
+          echo "STATE_AFTER_D_CROSS=$(curl -s -b cookie.jar http://127.0.0.1:5087/state)"
+          probe D_CROSS_META /mutate-meta https://default-trusted.example:4443 cross-site yes d-meta@example.invalid
+          probe S_CROSS_PLAIN /mutate https://strict-trusted.example:4443 cross-site yes s-plain@example.invalid
+          probe S_CROSS_META /mutate-meta https://strict-trusted.example:4443 cross-site yes s-meta@example.invalid
+          echo "STATE_AFTER_S_META=$(curl -s -b cookie.jar http://127.0.0.1:5087/state)"
+          probe EVIL_CROSS_PLAIN /mutate https://evil.example cross-site yes evil@example.invalid
+          probe D_SAMESITE_PLAIN /mutate https://default-trusted.example:4443 same-site yes d-samesite@example.invalid
+          probe D_NOSEC_PLAIN /mutate https://default-trusted.example:4443 "" yes d-nosec@example.invalid
+          probe SAME_ORIGIN /mutate "" same-origin yes same-origin@example.invalid
+          probe NO_COOKIE /mutate https://default-trusted.example:4443 cross-site no no-cookie@example.invalid
+          echo "STATE_FINAL_CURL=$(curl -s -b cookie.jar http://127.0.0.1:5087/state)"
+          curl -s http://127.0.0.1:5087/reset > /dev/null
+          mkdir -p "$work/attack-spa" "$work/attack-other"
+          cat > "$work/attack-spa/auto.html" <<'HTML'
+          <!doctype html><html><body>
+          <form id="f" method="POST" action="http://app.example.com:5087/mutate">
+            <input type="hidden" name="email" value="browser-samesite@example.invalid">
+          </form>
+          <script>document.getElementById('f').submit();</script>
+          </body></html>
+          HTML
+          cat > "$work/attack-other/auto.html" <<'HTML'
+          <!doctype html><html><body>
+          <form id="f" method="POST" action="http://app.example.com:5087/mutate">
+            <input type="hidden" name="email" value="browser-untrusted@example.invalid">
+          </form>
+          <script>document.getElementById('f').submit();</script>
+          </body></html>
+          HTML
+          (cd "$work/attack-spa" && python3 -m http.server 5100 --bind 127.0.0.1 > "$work/attack-spa.log" 2>&1 &)
+          (cd "$work/attack-other" && python3 -m http.server 5101 --bind 127.0.0.1 > "$work/attack-other.log" 2>&1 &)
+          sleep 1
+          npm init -y > /dev/null 2>&1 || true
+          npm i puppeteer-core@24 > npm.log 2>&1 || { echo NPM_FAIL; tail -20 npm.log; }
+          cat > browser.js <<'JS'
+          const puppeteer = require('puppeteer-core');
+          const fs = require('fs');
+          (async () => {
+            const cands = ['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser'];
+            const exe = cands.find(p => fs.existsSync(p));
+            if (!exe) { console.log('NO_CHROME_BIN'); return; }
+            const browser = await puppeteer.launch({
+              executablePath: exe, headless: true,
+              args: ['--no-sandbox','--disable-setuid-sandbox','--disable-gpu','--disable-dev-shm-usage','--no-proxy-server',
+                '--disable-features=TrackingProtection3pcd,ThirdPartyCookieDeprecation,PrivacySandboxSettings4',
+                '--host-resolver-rules=MAP app.example.com 127.0.0.1, MAP spa.example.com 127.0.0.1, MAP other.example.com 127.0.0.1']
+            });
+            console.log('BROWSER_VERSION=' + await browser.version());
+            const page = await browser.newPage();
+            await page.goto('http://app.example.com:5087/auth', {waitUntil:'load', timeout:30000});
+            const cdp = await page.createCDPSession();
+            const cookieResult = await cdp.send('Network.getAllCookies');
+            console.log('BROWSER_COOKIES=' + JSON.stringify(cookieResult.cookies.filter(c => c.domain === 'app.example.com').map(c => ({name:c.name,domain:c.domain,path:c.path,sameSite:c.sameSite,httpOnly:c.httpOnly,secure:c.secure}))));
+            await page.goto('http://spa.example.com:5100/auto.html', {waitUntil:'load', timeout:30000});
+            await new Promise(r => setTimeout(r, 4000));
+            console.log('TRUSTED_PAGE_URL=' + page.url());
+            let s = await page.evaluate(async () => { const r = await fetch('http://app.example.com:5087/state', {credentials:'include'}); return await r.text(); }).catch(e => 'ERR ' + e.message);
+            console.log('BROWSER_TRUSTED_STATE=' + s);
+            await page.goto('http://app.example.com:5087/reset', {waitUntil:'load', timeout:30000});
+            await page.goto('http://other.example.com:5101/auto.html', {waitUntil:'load', timeout:30000});
+            await new Promise(r => setTimeout(r, 4000));
+            console.log('UNTRUSTED_PAGE_URL=' + page.url());
+            s = await page.evaluate(async () => { const r = await fetch('http://app.example.com:5087/state', {credentials:'include'}); return await r.text(); }).catch(e => 'ERR ' + e.message);
+            console.log('BROWSER_UNTRUSTED_STATE=' + s);
+            await browser.close();
+            console.log('BROWSER_DONE');
+          })().catch(e => { console.log('BROWSER_ERR ' + e.message); process.exitCode = 1; });
+          JS
+          node browser.js 2>&1 | head -60
+          echo "STATE_AFTER_BROWSER=$(curl -s -b cookie.jar http://127.0.0.1:5087/state)"
+          echo "REQUESTS_TAIL_BEGIN"
+          tail -40 requests.log
+          echo "REQUESTS_TAIL_END"
+          echo "CORS_DENY_LOG=$(grep -c 'does not have permission' app.log)"
+          kill "$(cat app.pid)" 2>/dev/null || true
+          pkill -f 'http.server 5100' 2>/dev/null || true
+          pkill -f 'http.server 5101' 2>/dev/null || true
+          sleep 1
+          echo DONE
