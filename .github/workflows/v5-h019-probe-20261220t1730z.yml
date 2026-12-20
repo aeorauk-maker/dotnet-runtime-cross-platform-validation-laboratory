@@ -38,46 +38,46 @@ jobs:
           </Project>
           CSPROJ
           cat > Program.cs <<'CS'
-using System.Security.Claims;
-using System.Text.Encodings.Web;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
+          using System.Security.Claims;
+          using System.Text.Encodings.Web;
+          using Microsoft.AspNetCore.Authentication;
+          using Microsoft.AspNetCore.Mvc;
+          using Microsoft.Extensions.Options;
 
-var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.UseUrls("http://127.0.0.1:5087");
-builder.Services.AddCors(o =>
-{
-    o.AddDefaultPolicy(p => p.WithOrigins("https://b.example").AllowCredentials());
-    o.AddPolicy("Strict", p => p.WithOrigins("https://a.example").AllowCredentials());
-});
-builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", null);
-builder.Services.AddAuthorization();
-var app = builder.Build();
-app.UseCors("Strict");
-app.UseAuthentication();
-app.UseAuthorization();
-app.MapPost("/mutate", ([FromForm] string name, HttpContext ctx) =>
-    Results.Ok($"HANDLER_RAN user={ctx.User.Identity?.Name} name={name}"));
-app.MapPost("/mutate-meta", ([FromForm] string name, HttpContext ctx) =>
-    Results.Ok($"HANDLER_RAN_META user={ctx.User.Identity?.Name} name={name}")).RequireCors("Strict");
-app.Run();
+          var builder = WebApplication.CreateBuilder(args);
+          builder.WebHost.UseUrls("http://127.0.0.1:5087");
+          builder.Services.AddCors(o =>
+          {
+              o.AddDefaultPolicy(p => p.WithOrigins("https://b.example").AllowCredentials());
+              o.AddPolicy("Strict", p => p.WithOrigins("https://a.example").AllowCredentials());
+          });
+          builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", null);
+          builder.Services.AddAuthorization();
+          var app = builder.Build();
+          app.UseCors("Strict");
+          app.UseAuthentication();
+          app.UseAuthorization();
+          app.MapPost("/mutate", ([FromForm] string name, HttpContext ctx) =>
+              Results.Ok($"HANDLER_RAN user={ctx.User.Identity?.Name} name={name}"));
+          app.MapPost("/mutate-meta", ([FromForm] string name, HttpContext ctx) =>
+              Results.Ok($"HANDLER_RAN_META user={ctx.User.Identity?.Name} name={name}")).RequireCors("Strict");
+          app.Run();
 
-public sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
-{
-    public TestAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
-        : base(options, logger, encoder) { }
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
-    {
-        if (Request.Cookies.TryGetValue("v5session", out var user) && user == "alice")
-        {
-            var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "alice") }, Scheme.Name);
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
-        }
-        return Task.FromResult(AuthenticateResult.NoResult());
-    }
-}
-CS
+          public sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
+          {
+              public TestAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+                  : base(options, logger, encoder) { }
+              protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+              {
+                  if (Request.Cookies.TryGetValue("v5session", out var user) && user == "alice")
+                  {
+                      var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "alice") }, Scheme.Name);
+                      return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+                  }
+                  return Task.FromResult(AuthenticateResult.NoResult());
+              }
+          }
+          CS
           "$HOME/v5sdk/dotnet" build -c Release --nologo
       - name: Run probe
         shell: bash
