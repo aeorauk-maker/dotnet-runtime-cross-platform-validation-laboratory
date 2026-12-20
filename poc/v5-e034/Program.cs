@@ -48,11 +48,13 @@ var rc = 0;
 string? exception = null;
 try
 {
+#if NET11_0_OR_GREATER
     if (mode == "preexisting_default_options")
     {
         TarFile.ExtractToDirectory(archive, dest, new TarExtractOptions());
     }
     else
+#endif
     {
         TarFile.ExtractToDirectory(archive, dest, overwriteFiles: mode == "preexisting_overwrite_true");
     }

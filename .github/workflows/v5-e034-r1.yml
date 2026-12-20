@@ -52,7 +52,9 @@ jobs:
           cp "$GITHUB_WORKSPACE/poc/v5-e034/Program.cs" Program.cs
           "$HOME/v5sdk/dotnet" --info
           "$HOME/v5sdk/dotnet" build -c Release
-          for mode in preexisting_default_bool preexisting_default_options preexisting_overwrite_true preexisting_ustar_default fresh_no_symlink archive_symlink_guard; do
+          modes="preexisting_default_bool preexisting_overwrite_true preexisting_ustar_default fresh_no_symlink archive_symlink_guard"
+          if [ "$TFM" = "net11.0" ]; then modes="preexisting_default_options $modes"; fi
+          for mode in $modes; do
             echo "=== MODE $mode ==="
             "$HOME/v5sdk/dotnet" "bin/Release/$TFM/Probe.dll" "$mode"
           done
