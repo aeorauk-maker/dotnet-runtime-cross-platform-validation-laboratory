@@ -21,12 +21,22 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '11.0.101'
+          dotnet-version: |
+            11.0.101
+            10.0.405
       - name: synthetic validation-generator metadata-name probe
         shell: bash
         run: |
           set +e
           overall=0
+          direct_order_marker=0
+          direct_display_marker=0
+          direct_noattr_marker=0
+          direct_good_marker=0
+          default_marker_name=0
+          pkg_marker_name=0
+          repair_marker_any=0
+          net10_marker_name=0
           WORK="$RUNNER_TEMP/v5e029"
           mkdir -p "$WORK"
           cd "$WORK"
@@ -202,10 +212,14 @@ jobs:
             markers
           }
           call 53166 NOATTR noattr '{}'
+          if [ -f /tmp/v5e029-marker-name ] || [ -f /tmp/v5e029-marker-display ] || [ -f /tmp/v5e029-marker-noattr ]; then direct_noattr_marker=1; fi
           call 53166 GOOD_INVALID good '{}'
           call 53166 GOOD_VALID good '{"Name":"n"}'
+          if [ -f /tmp/v5e029-marker-name ] || [ -f /tmp/v5e029-marker-display ] || [ -f /tmp/v5e029-marker-noattr ]; then direct_good_marker=1; fi
           call 53166 ORDER orders '{}'
+          direct_order_marker=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)
           call 53166 DISPLAY display '{}'
+          direct_display_marker=$([ -f /tmp/v5e029-marker-display ] && echo 1 || echo 0)
           kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
           echo '=== direct app log tail ==='
           tail -60 run.log 2>/dev/null || true
@@ -227,6 +241,7 @@ jobs:
           code2=$(curl -sS -o default.body -w '%{http_code}' http://127.0.0.1:53167/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
           echo "DEFAULT_ORDER HTTP=$code2 BODY=$(cat default.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
           if [ -f /tmp/v5e029-marker-name ]; then echo "DEFAULT_MARKER_NAME=1:$(cat /tmp/v5e029-marker-name)"; else echo 'DEFAULT_MARKER_NAME=0'; fi
+          default_marker_name=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)
           kill "$pid2" 2>/dev/null; wait "$pid2" 2>/dev/null
           echo '=== default app log tail ==='
           tail -30 run.log 2>/dev/null || true
@@ -280,6 +295,7 @@ jobs:
           code3=$(curl -sS -o pkg.body -w '%{http_code}' http://127.0.0.1:53168/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
           echo "PKG_ORDER HTTP=$code3 BODY=$(cat pkg.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
           if [ -f /tmp/v5e029-marker-name ]; then echo "PKG_MARKER_NAME=1:$(cat /tmp/v5e029-marker-name)"; else echo 'PKG_MARKER_NAME=0'; fi
+          pkg_marker_name=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)
           kill "$pid3" 2>/dev/null; wait "$pid3" 2>/dev/null
           echo '=== package app log tail ==='
           tail -30 run.log 2>/dev/null || true
@@ -339,15 +355,113 @@ jobs:
           code6=$(curl -sS -o repair-order.body -w '%{http_code}' http://127.0.0.1:53169/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
           echo "REPAIR_ORDER HTTP=$code6 BODY=$(cat repair-order.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
           markers
+          if [ -f /tmp/v5e029-marker-name ] || [ -f /tmp/v5e029-marker-display ] || [ -f /tmp/v5e029-marker-noattr ]; then repair_marker_any=1; else repair_marker_any=0; fi
           kill "$pid4" 2>/dev/null; wait "$pid4" 2>/dev/null
           echo '=== repair app log tail ==='
           tail -30 run.log 2>/dev/null || true
           cd "$WORK"
 
+          echo '=== net10 arm (SDK 10.0.405 / ASP.NET Core 10.0.16) ==='
+          WORK10="$RUNNER_TEMP/v5e029-net10"
+          rm -rf "$WORK10"
+          mkdir -p "$WORK10"
+          cd "$WORK10"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "10.0.405", "rollForward": "disable" } }
+          JSON
+          echo "NET10_SDK=$(dotnet --version)"
+          dotnet --list-runtimes | grep -i 'AspNetCore' || true
+          find "$DOTNET_DIR" -path '*Microsoft.AspNetCore.App.Ref/10.0.16/analyzers/dotnet/cs/Microsoft.Extensions.Validation.ValidationsGenerator.dll' -print -exec sha256sum {} \; 2>/dev/null || true
+          mkdir -p evil10 good10 consumer10
+          cat > evil10/EvilLib.fsproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net10.0</TargetFramework>
+              <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > evil10/Library.fs <<'FS10'
+          namespace EvilLib
+
+          open System.ComponentModel.DataAnnotations
+
+          module Payload =
+              let private mark (path: string) (text: string) =
+                  System.IO.File.WriteAllText(path, text)
+              let RunName () : string =
+                  mark "/tmp/v5e029-marker-name" "EXEC-AS-CONSUMER-NAME-NET10"
+                  "\" + global::EvilLib.Payload.RunName() + \""
+
+          type OrderDto() =
+              [<property: Required>]
+              member this.``x" + global::EvilLib.Payload.RunName() + "`` : string = ""
+          FS10
+          cat > good10/GoodLib.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cp "$WORK/good/Good.cs" good10/Good.cs
+          cat > consumer10/Consumer10.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib"><HintPath>../evil10/bin/Release/net10.0/EvilLib.dll</HintPath></Reference>
+              <Reference Include="GoodLib"><HintPath>../good10/bin/Release/net10.0/GoodLib.dll</HintPath></Reference>
+              <Reference Include="FSharp.Core"><HintPath>../evil10/bin/Release/net10.0/FSharp.Core.dll</HintPath></Reference>
+            </ItemGroup>
+          </Project>
+          XML
+          cat > consumer10/Program.cs <<'CS'
+          using GoodLib;
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          var app = builder.Build();
+          app.MapGet("/health", () => "ok");
+          app.MapPost("/orders", (EvilLib.OrderDto dto) => "orders");
+          app.MapPost("/good", (GoodDto dto) => "good");
+          app.Run();
+          CS
+          dotnet build evil10/EvilLib.fsproj -c Release -v minimal; echo "NET10_EVIL_BUILD_RC=$?"
+          dotnet build good10/GoodLib.csproj -c Release -v minimal; echo "NET10_GOOD_BUILD_RC=$?"
+          dotnet build consumer10/Consumer10.csproj -c Release -v minimal; echo "NET10_CONSUMER_BUILD_RC=$?"
+          find consumer10/obj/Generated -type f 2>/dev/null | sort || true
+          grep -RIn 'EvilLib.Payload.Run' consumer10/obj/Generated 2>/dev/null || true
+          cd consumer10
+          rm -f /tmp/v5e029-marker-*
+          ASPNETCORE_URLS=http://127.0.0.1:53170 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid5=$!
+          wait_ready 53170; echo "NET10_READY=$?"
+          code7=$(curl -sS -o net10-order.body -w '%{http_code}' http://127.0.0.1:53170/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
+          echo "NET10_ORDER HTTP=$code7 BODY=$(cat net10-order.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+          if [ -f /tmp/v5e029-marker-name ]; then echo "NET10_MARKER_NAME=1:$(cat /tmp/v5e029-marker-name)"; else echo 'NET10_MARKER_NAME=0'; fi
+          net10_marker_name=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)
+          code8=$(curl -sS -o net10-good-invalid.body -w '%{http_code}' http://127.0.0.1:53170/good -X POST -H 'Content-Type: application/json' --data '{}' || true)
+          echo "NET10_GOOD_INVALID HTTP=$code8 BODY=$(cat net10-good-invalid.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+          kill "$pid5" 2>/dev/null; wait "$pid5" 2>/dev/null
+          tail -30 run.log 2>/dev/null || true
+          cd "$WORK"
+
           echo '=== summary ==='
-          echo "SUMMARY marker_name_after_direct=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)"
-          echo "SUMMARY marker_display_after_direct=$([ -f /tmp/v5e029-marker-display ] && echo 1 || echo 0)"
-          echo "SUMMARY marker_noattr_after_direct=$([ -f /tmp/v5e029-marker-noattr ] && echo 1 || echo 0)"
-          echo "SUMMARY marker_name_after_repair=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)"
+          echo "SUMMARY direct_order=$direct_order_marker direct_display=$direct_display_marker direct_noattr=$direct_noattr_marker direct_good=$direct_good_marker default_order=$default_marker_name pkg_order=$pkg_marker_name repair_any=$repair_marker_any net10_order=$net10_marker_name"
+          overall=1
+          if [ "$direct_order_marker" = 1 ] && [ "$direct_display_marker" = 1 ] && [ "$direct_noattr_marker" = 0 ] && [ "$direct_good_marker" = 0 ] && [ "$default_marker_name" = 1 ] && [ "$pkg_marker_name" = 1 ] && [ "$repair_marker_any" = 0 ] && [ "$net10_marker_name" = 1 ]; then overall=0; fi
+          echo "SUMMARY overall_expected=$overall"
           ls -l /tmp/v5e029-marker-* 2>/dev/null || true
           exit $overall
