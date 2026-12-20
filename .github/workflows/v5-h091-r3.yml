@@ -1,0 +1,186 @@
+name: v5-h091-r3
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h091-r3.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Probe UnixDomainSocketBinding transport mapping
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h091"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > Program.cs <<'CS'
+          using System.ServiceModel;
+          using System.ServiceModel.Channels;
+
+          static void Show(string label, UnixDomainSocketBinding b)
+          {
+              try
+              {
+                  var elems = b.CreateBindingElements();
+                  Console.WriteLine($"{label}|MODE={b.Security.Mode}|CRED={b.Security.Transport.ClientCredentialType}|PROT={b.Security.Transport.ProtectionLevel}|ELEMS={string.Join(",", elems.Select(e => e.GetType().Name))}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"{label}|MODE={b.Security.Mode}|CRED={b.Security.Transport.ClientCredentialType}|PROT={b.Security.Transport.ProtectionLevel}|EX={ex.GetType().FullName}:{ex.Message}");
+              }
+          }
+
+          if (args.Length >= 3 && args[0] == "connect")
+          {
+              string which = args[1];
+              string path = args[2];
+              UnixDomainSocketBinding b;
+              if (which == "A")
+              {
+                  b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+              }
+              else if (which == "B")
+              {
+                  b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+                  b.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.None;
+              }
+              else
+              {
+                  b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.TransportCredentialOnly);
+                  b.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.PosixIdentity;
+              }
+              Console.WriteLine($"{which}|MODE={b.Security.Mode}|CRED={b.Security.Transport.ClientCredentialType}|PROT={b.Security.Transport.ProtectionLevel}");
+              try
+              {
+                  var factory = new ChannelFactory<IProbe>(b, new EndpointAddress("net.uds://" + path));
+                  var ch = factory.CreateChannel();
+                  ((IChannel)ch).Open();
+                  Console.WriteLine($"{which}|OPENED");
+                  try
+                  {
+                      var r = ch.Echo("x");
+                      Console.WriteLine($"{which}|REPLY={r}");
+                  }
+                  catch (Exception ex)
+                  {
+                      Console.WriteLine($"{which}|CALL_EX={ex.GetType().FullName}:{ex.Message}");
+                  }
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"{which}|OPEN_EX={ex.GetType().FullName}:{ex.Message}");
+              }
+              return;
+          }
+
+          Show("A_TRANSPORT_DEFAULT", new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport));
+          var bn = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+          bn.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.None;
+          Show("B_TRANSPORT_NONE", bn);
+          var bc = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+          bc.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.Certificate;
+          Show("C_TRANSPORT_CERT", bc);
+          var bp = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+          bp.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.PosixIdentity;
+          Show("D_TRANSPORT_POSIX", bp);
+          var be = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.TransportCredentialOnly);
+          be.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.PosixIdentity;
+          Show("E_CREDONLY_POSIX", be);
+          var bd = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.TransportCredentialOnly);
+          Show("F_CREDONLY_DEFAULT", bd);
+          Show("G_CTOR_DEFAULT", new UnixDomainSocketBinding());
+
+          [ServiceContract]
+          public interface IProbe
+          {
+              [OperationContract]
+              string Echo(string s);
+          }
+          CS
+          for TFM in net10.0 net11.0; do
+            SDK=10.0.405
+            [ "$TFM" = "net11.0" ] && SDK=11.0.101
+            D="$WORK/$TFM"
+            mkdir -p "$D"
+            cp "$WORK/Program.cs" "$D/Program.cs"
+            cat > "$D/global.json" <<JSON
+          { "sdk": { "version": "$SDK", "rollForward": "disable" } }
+          JSON
+            cat > "$D/probe.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="System.ServiceModel.UnixDomainSocket" Version="10.1.0" />
+            </ItemGroup>
+          </Project>
+          XML
+            ( cd "$D" && dotnet --version && dotnet build -c Release --nologo -v:minimal 2>&1 | tail -4 && dotnet run --no-build -c Release )
+          done
+      - name: Connect probes (first bytes)
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h091"
+          BIN="$WORK/net10.0/bin/Release/net10.0/probe"
+          for WHICH in A B E; do
+            SOCK="/tmp/v5h091-$WHICH.sock"
+            rm -f "$SOCK" "/tmp/v5h091-$WHICH.bytes"
+            python3 - "$SOCK" "/tmp/v5h091-$WHICH.bytes" <<'PY' &
+          import socket, sys
+          p, out = sys.argv[1], sys.argv[2]
+          s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+          s.bind(p)
+          s.listen(1)
+          s.settimeout(8)
+          try:
+              c, _ = s.accept()
+              c.settimeout(3)
+              try:
+                  data = c.recv(64)
+              except Exception:
+                  data = b""
+              open(out, "wb").write(data)
+              c.close()
+          except Exception as e:
+              open(out, "wb").write(b"")
+              print("LISTENER_EX", type(e).__name__, e)
+          s.close()
+          PY
+            LPID=$!
+            sleep 0.4
+            echo "--- connect $WHICH ---"
+            ( cd "$WORK/net10.0" && timeout 20 "$BIN" connect "$WHICH" "$SOCK" 2>&1 | head -20 || true )
+            wait "$LPID" 2>/dev/null || true
+            echo "FIRST_$WHICH=$(od -An -tx1 -v "/tmp/v5h091-$WHICH.bytes" 2>/dev/null | tr -d ' \n' | head -c 128)"
+          done
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          rm -f /tmp/v5h091-*.sock /tmp/v5h091-*.bytes || true
+          pkill -f 'v5h091' || true
