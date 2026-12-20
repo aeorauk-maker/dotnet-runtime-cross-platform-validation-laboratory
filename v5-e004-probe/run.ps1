@@ -100,11 +100,8 @@ foreach ($entry in @(@('e004pool11',$site11), @('e004pool10',$site10), @('e004po
 
 Say '--- authorization rules (site level) ---'
 & $appcmd set config 'e004b11' -section:system.webServer/security/authorization "/+[accessType='Deny',users='?',roles='',verbs='DELETE']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004b11' -section:system.webServer/security/authorization "/+[accessType='Allow',users='*',roles='',verbs='']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
 & $appcmd set config 'e004b10' -section:system.webServer/security/authorization "/+[accessType='Deny',users='?',roles='',verbs='DELETE']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004b10' -section:system.webServer/security/authorization "/+[accessType='Allow',users='*',roles='',verbs='']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
 & $appcmd set config 'e004a11' -section:system.webServer/security/authorization "/+[accessType='Deny',users='*',roles='',verbs='DELETE,PUT,PATCH']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
-& $appcmd set config 'e004a11' -section:system.webServer/security/authorization "/+[accessType='Allow',users='*',roles='',verbs='GET,POST,HEAD']" /commit:apphost 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
 foreach ($s in @('e004b11','e004b10','e004a11')) {
     Say "AUTHZ_CONFIG site=$s"
     & $appcmd list config $s -section:system.webServer/security/authorization 2>&1 | ForEach-Object { Say "AUTHZ=$_" }
@@ -122,16 +119,33 @@ function Invoke-Probe([string]$site, [string]$label, [string]$method, [string]$u
     $curlArgs += $url
     $code = & curl.exe @curlArgs
     $body = ''
-    if (Test-Path $bodyFile) { $body = (Get-Content -Raw $bodyFile) -replace "`r","" -replace "`n"," " }
+    if (Test-Path $bodyFile) {
+        $rawBody = Get-Content -Raw $bodyFile -ErrorAction SilentlyContinue
+        if ($null -ne $rawBody) {
+            $body = (@($rawBody) -join ' ')
+            $body = $body -replace "`r","" -replace "`n"," "
+        }
+    }
     if ($null -eq $body) { $body = '' }
+    $body = [string]$body
     if ($body.Length -gt 400) { $body = $body.Substring(0,400) }
     $head = ''
-    if (Test-Path $headFile) { $head = (Get-Content -Raw $headFile) -replace "`r","" -replace "`n"," | " }
+    if (Test-Path $headFile) {
+        $rawHead = Get-Content -Raw $headFile -ErrorAction SilentlyContinue
+        if ($null -ne $rawHead) {
+            $head = (@($rawHead) -join ' ')
+            $head = $head -replace "`r","" -replace "`n"," | "
+        }
+    }
     if ($null -eq $head) { $head = '' }
+    $head = [string]$head
     if ($head.Length -gt 300) { $head = $head.Substring(0,300) }
     $m = '<absent>'
-    if (Test-Path $marker) { $m = (Get-Content -Raw $marker).Trim() -replace "`r","" -replace "`n"," || " }
-    Say "RESULT site=$site label=$label http=$code marker=$m body=$($body.Trim())"
+    if (Test-Path $marker) {
+        $rawMarker = Get-Content -Raw $marker -ErrorAction SilentlyContinue
+        if ($null -ne $rawMarker) { $m = ((@($rawMarker) -join ' ').Trim() -replace "`r","" -replace "`n"," || ") }
+    }
+    Say "RESULT site=$site label=$label http=$code marker=$m body=$body"
 }
 
 Say '--- requests ---'
