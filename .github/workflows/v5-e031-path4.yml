@@ -1,0 +1,196 @@
+name: v5-e031-path4
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e031-path4.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Inert path-normalization probe four
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'v5e031d'
+          $root = Join-Path $work 'data'
+          $evil = Join-Path $work 'data-evil'
+          $app = Join-Path $work 'app'
+          New-Item -ItemType Directory -Force -Path $work, $root, $evil, $app | Out-Null
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>v5e031d</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+            </ItemGroup>
+          </Project>
+          '@ | Set-Content -Path (Join-Path $app 'probe.csproj')
+          @'
+          using System;
+          using System.Collections.Generic;
+          using System.IO;
+          using Microsoft.Data.SqlClient;
+
+          string root = args[0];
+          string evil = args[1];
+          string sep = Path.DirectorySeparatorChar.ToString();
+          string serverCs = @"Data Source=(LocalDB)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=10;Pooling=false";
+
+          Console.WriteLine($"DOTNET={Environment.Version}");
+          Console.WriteLine($"ROOT=<{root}>");
+
+          void Exec(SqlConnection c, string sql)
+          {
+              using var cmd = c.CreateCommand();
+              cmd.CommandText = sql;
+              cmd.ExecuteNonQuery();
+          }
+
+          void DetachAllUser()
+          {
+              try
+              {
+                  using var c = new SqlConnection(serverCs);
+                  c.Open();
+                  var names = new List<string>();
+                  using (var cmd = c.CreateCommand())
+                  {
+                      cmd.CommandText = "SELECT name FROM sys.databases WHERE database_id > 4";
+                      using var r = cmd.ExecuteReader();
+                      while (r.Read()) names.Add(r.GetString(0));
+                  }
+                  if (names.Count == 0) Console.WriteLine("DETACH_USER_DBS=NONE");
+                  foreach (var n in names)
+                  {
+                      try
+                      {
+                          using var cmd2 = c.CreateCommand();
+                          cmd2.CommandText = "EXEC sp_detach_db @dbname";
+                          var p = cmd2.Parameters.Add("@dbname", System.Data.SqlDbType.NVarChar, 256);
+                          p.Value = n;
+                          cmd2.ExecuteNonQuery();
+                          Console.WriteLine($"DETACH <{n}>=DONE");
+                      }
+                      catch (Exception ex)
+                      {
+                          Console.WriteLine($"DETACH <{n}>=THREW {ex.GetType().Name}: {ex.Message}");
+                      }
+                  }
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"DETACH_ALL=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          void Attach(string label, string valueSuffix, bool explicitCatalog)
+          {
+              AppDomain.CurrentDomain.SetData("DataDirectory", root);
+              string fullManaged;
+              try { fullManaged = Path.GetFullPath(Path.Combine(root, valueSuffix)); }
+              catch (Exception ex) { fullManaged = "ERR:" + ex.Message; }
+              string fixedRoot = root.EndsWith(sep, StringComparison.Ordinal) ? root : root + sep;
+              Console.WriteLine($"MANAGED {label} suffix=<{valueSuffix}> full=<{fullManaged}> startsRoot=<{fullManaged.StartsWith(root, StringComparison.Ordinal)}> startsFixedRoot=<{fullManaged.StartsWith(fixedRoot, StringComparison.Ordinal)}>");
+              string attach = @"|DataDirectory|\" + valueSuffix;
+              string cs = $"Data Source=(LocalDB)\\MSSQLLocalDB;AttachDbFilename={attach};Integrated Security=True;Connect Timeout=15;Pooling=false";
+              if (explicitCatalog) cs += ";Initial Catalog=v5e031b";
+              try
+              {
+                  using var c = new SqlConnection(cs);
+                  c.Open();
+                  using (var cmd = c.CreateCommand())
+                  {
+                      cmd.CommandText = "SELECT DB_NAME(), (SELECT TOP 1 Value FROM dbo.Marker), (SELECT TOP 1 physical_name FROM sys.database_files WHERE type = 0)";
+                      using var r = cmd.ExecuteReader();
+                      if (r.Read())
+                      {
+                          Console.WriteLine($"ATTACH {label} suffix=<{valueSuffix}> catalog=<{explicitCatalog}> RESULT=OPENED db=<{r.GetValue(0)}> marker=<{r.GetValue(1)}> physical=<{r.GetValue(2)}>");
+                      }
+                      else
+                      {
+                          Console.WriteLine($"ATTACH {label} RESULT=OPENED_NO_ROW");
+                      }
+                  }
+              }
+              catch (SqlException ex)
+              {
+                  Console.WriteLine($"ATTACH {label} suffix=<{valueSuffix}> catalog=<{explicitCatalog}> RESULT=THREW SqlException Number={ex.Number} State={ex.State} Class={ex.Class} Message={ex.Message}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"ATTACH {label} suffix=<{valueSuffix}> catalog=<{explicitCatalog}> RESULT=THREW {ex.GetType().Name}: {ex.Message}");
+              }
+          }
+
+          try
+          {
+              using var c = new SqlConnection(serverCs);
+              c.Open();
+              string evilMdf = Path.Combine(evil, "tenantb.mdf");
+              string evilLdf = Path.Combine(evil, "tenantb_log.ldf");
+              Exec(c, "IF DB_ID('v5e031b') IS NOT NULL BEGIN ALTER DATABASE [v5e031b] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [v5e031b]; END");
+              Exec(c, $"CREATE DATABASE [v5e031b] ON PRIMARY (NAME=N'v5e031b', FILENAME=N'{evilMdf}') LOG ON (NAME=N'v5e031b_log', FILENAME=N'{evilLdf}')");
+              Exec(c, "USE [v5e031b]; CREATE TABLE dbo.Marker(Value NVARCHAR(128)); INSERT INTO dbo.Marker VALUES (N'OUTSIDE-MARKER');");
+              Exec(c, "USE master;");
+              Exec(c, "EXEC sp_detach_db N'v5e031b'");
+              Console.WriteLine($"LOCALDB_EVIL_CREATED mdf={File.Exists(evilMdf)} ldf={File.Exists(evilLdf)}");
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"LOCALDB_EVIL_STAGE=THREW {ex.GetType().Name}: {ex.Message}");
+          }
+
+          DetachAllUser();
+          Attach("C1_DOTDOT", @"..\data-evil\tenantb.mdf", true);
+          DetachAllUser();
+          Attach("S2_SPACE_AFTER_DOTDOT", @".. \data-evil\tenantb.mdf", true);
+          DetachAllUser();
+          Attach("S3_SPACE_DOT_AFTER_DOTDOT", @".. .\data-evil\tenantb.mdf", true);
+          DetachAllUser();
+          Attach("D4_THREE_DOTS", @"...\data-evil\tenantb.mdf", true);
+          DetachAllUser();
+          Attach("S5_FORWARD_SLASH_SPACE", @".. /data-evil/tenantb.mdf", true);
+          DetachAllUser();
+          Attach("N6_SPACE_NO_CATALOG", @".. \data-evil\tenantb.mdf", false);
+          DetachAllUser();
+
+          try
+          {
+              string evilMdf = Path.Combine(evil, "tenantb.mdf");
+              string evilLdf = Path.Combine(evil, "tenantb_log.ldf");
+              if (File.Exists(evilMdf)) File.Delete(evilMdf);
+              if (File.Exists(evilLdf)) File.Delete(evilLdf);
+              Console.WriteLine("CLEANUP_FILES=DONE");
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"CLEANUP_FILES=THREW {ex.GetType().Name}: {ex.Message}");
+          }
+          '@ | Set-Content -Path (Join-Path $app 'Program.cs')
+          cd $app
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          $probe = Join-Path $app 'bin\Release\net11.0\v5e031d.dll'
+          dotnet $probe $root $evil
+          Write-Output "DONE"
