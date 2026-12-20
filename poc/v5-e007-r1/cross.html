@@ -1,0 +1,9 @@
+<!doctype html>
+<html><body>
+<iframe name="sink" style="display:none"></iframe>
+<form id="f" method="POST" action="http://localhost:5099/probe/auto/browser-cross" target="sink">
+  <input type="hidden" name="_method" value="GET">
+  <input type="hidden" name="x" value="1">
+</form>
+<script>document.getElementById('f').submit();</script>
+</body></html>

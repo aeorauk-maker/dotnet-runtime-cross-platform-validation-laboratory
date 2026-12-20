@@ -1,0 +1,44 @@
+name: v5-e007-r1 inert form pipeline probe
+run-name: "v5-e007-r1 inert form pipeline probe"
+
+on:
+  push:
+    branches:
+      - 'v5-e007-r1-*'
+    paths:
+      - '.github/workflows/v5-e007-r1.yml'
+      - 'poc/v5-e007-r1/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tfm: net11.0
+            sdk: 11.0.101
+          - tfm: net10.0
+            sdk: 10.0.405
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: Run inert probe
+        shell: bash
+        run: bash poc/v5-e007-r1/probe.sh "${{ matrix.tfm }}"
