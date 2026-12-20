@@ -1,0 +1,55 @@
+name: v5-e026 r1 sidecar lock probe
+run-name: v5-e026 r1 inert lock-sidecar symlink probe
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'v5-e026-*'
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  ASPIRE_CLI_TELEMETRY_OPTOUT: "true"
+jobs:
+  windows:
+    name: Windows probe
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install SDK 11.0.101
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'v5e026\sdk'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile (Join-Path $env:RUNNER_TEMP 'di.ps1')
+          & (Join-Path $env:RUNNER_TEMP 'di.ps1') -Version '11.0.101' -InstallDir $dir
+      - name: Run inert lock-sidecar probe
+        shell: pwsh
+        env:
+          DOTNET: ${{ runner.temp }}\v5e026\sdk\dotnet.exe
+        run: ./v5e026/probe.ps1
+  unix:
+    name: Unix probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install SDK 11.0.101
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir /opt/v5e026/sdk
+      - name: Run inert lock-sidecar probe
+        shell: bash
+        env:
+          DOTNET: /opt/v5e026/sdk/dotnet
+        run: bash ./v5e026/probe.sh
