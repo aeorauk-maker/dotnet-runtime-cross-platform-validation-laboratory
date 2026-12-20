@@ -27,9 +27,23 @@ jobs:
           Write-Host "CERT|subject=$($cert.Subject)|thumb=$($cert.Thumbprint)"
           $san = ($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' } | ForEach-Object { $_.Format($true) }) -join ';'
           Write-Host "CERT|san=$san"
+      - name: fetch public NuGet.exe 8.0.1 for the stock consumer arm
+        shell: pwsh
+        run: |
+          $url = "https://api.nuget.org/v3-flatcontainer/nuget.commandline/8.0.1/nuget.commandline.8.0.1.nupkg"
+          $nupkg = Join-Path $env:RUNNER_TEMP "v5e010-nuget-commandline.nupkg"
+          $out = Join-Path $env:RUNNER_TEMP "v5e010-nugetcmd"
+          Invoke-WebRequest -Uri $url -OutFile $nupkg
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkg, $out)
+          $exe = Join-Path $out "tools\NuGet.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "NUGETEXE|$exe|$((Get-Item $exe).Length)|$hash"
       - name: inert loopback handler header probe
         shell: pwsh
         env:
           V5E010_CERT_PATH: ${{ runner.temp }}\v5e010.pfx
           V5E010_CERT_KEY: v5e010-inert
+          V5E010_NUGET_EXE: ${{ runner.temp }}\v5e010-nugetcmd\tools\NuGet.exe
         run: ./v5e010-e1/run.ps1

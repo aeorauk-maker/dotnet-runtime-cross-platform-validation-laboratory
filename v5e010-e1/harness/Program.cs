@@ -60,11 +60,13 @@ namespace V5E010E1
 
                 Console.WriteLine("PROBE|CERT_SUBJECT=" + _certificate.Subject);
                 Console.WriteLine("PROBE|CERT_THUMBPRINT=" + _certificate.Thumbprint);
+                ServicePointManager.ServerCertificateValidationCallback = ValidateServicePointCertificate;
 
                 RunDirectHostile();
                 RunStockProvider();
                 RunRepair();
                 RunPlainRedirectControl();
+                RunStockExecutable();
 
                 Console.WriteLine("PROBE|DONE=1");
                 return 0;
@@ -103,6 +105,17 @@ namespace V5E010E1
         {
             return certificate != null &&
                 string.Equals(certificate.Thumbprint, _certificate.Thumbprint, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool ValidateServicePointCertificate(
+            object sender,
+            X509Certificate certificate,
+            X509Chain chain,
+            SslPolicyErrors errors)
+        {
+            var certificate2 = certificate as X509Certificate2;
+            return certificate2 != null &&
+                string.Equals(certificate2.Thumbprint, _certificate.Thumbprint, StringComparison.OrdinalIgnoreCase);
         }
 
         private static void RunDirectHostile()
@@ -791,6 +804,131 @@ namespace V5E010E1
                 "SCENARIO|PLAIN_REDIRECT_CONTROL" +
                 "|FINAL_STATUS=" + finalStatus +
                 "|EXCEPTION=" + Sanitize(exceptionText) +
+                "|TARGET_HEADER=" + targetTokenPresent +
+                "|TARGET_AUTH=" + targetAuthPresent +
+                "|TARGET_HOST=" + targetHost +
+                "|SERVER_ERRORS=" + sourceServer.GetErrors().Length + "/" + targetServer.GetErrors().Length);
+        }
+
+        private static void RunStockExecutable()
+        {
+            Console.WriteLine("SCENARIO|STOCK_NUGET_EXE|START=1");
+
+            string exePath = Environment.GetEnvironmentVariable("V5E010_NUGET_EXE");
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+            {
+                Console.WriteLine("SCENARIO|STOCK_NUGET_EXE|SKIPPED=missing_exe");
+                return;
+            }
+
+            var sync = new object();
+            bool targetTokenPresent = false;
+            bool targetAuthPresent = false;
+            string targetHost = "";
+
+            HttpsServer targetServer = null;
+            targetServer = new HttpsServer(_certificate, request =>
+            {
+                lock (sync)
+                {
+                    targetTokenPresent = HasHeader(request, StsAuthenticationHandler.STSTokenHeader);
+                    targetAuthPresent = HasHeader(request, "Authorization");
+                    targetHost = GetHeader(request, "Host") ?? "";
+                }
+
+                return OkResponse("{\"version\":\"3.0.0\",\"resources\":[]}");
+            });
+
+            int challengeCount = 0;
+            int tokenRequestCount = 0;
+            bool headerAtSource = false;
+
+            HttpsServer sourceServer = null;
+            sourceServer = new HttpsServer(_certificate, request =>
+            {
+                if (!HasHeader(request, StsAuthenticationHandler.STSTokenHeader))
+                {
+                    Interlocked.Increment(ref challengeCount);
+                    return new ResponseInfo { Status = 401 };
+                }
+
+                Interlocked.Increment(ref tokenRequestCount);
+                lock (sync)
+                {
+                    headerAtSource = true;
+                }
+
+                return RedirectResponse(
+                    "https://" + TargetHost + ":" + targetServer.Port + "/index.json");
+            });
+
+            string sourceUrl = "https://" + SourceHost + ":" + sourceServer.Port + "/index.json";
+            int resultCode = -999;
+            string exceptionText = "";
+            long elapsedMs = 0;
+            string assemblyVersion = "";
+
+            try
+            {
+                var exeAssembly = Assembly.LoadFrom(exePath);
+                assemblyVersion = exeAssembly.GetName().Version + "/" +
+                    (exeAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?");
+
+                var tokenStoreType = exeAssembly.GetType("NuGet.Protocol.TokenStore", throwOnError: true);
+                var tokenStoreInstance = tokenStoreType
+                    .GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)
+                    .GetValue(null);
+                var addToken = tokenStoreType.GetMethod(
+                    "AddToken",
+                    new[] { typeof(Uri), typeof(string) });
+                addToken.Invoke(tokenStoreInstance, new object[] { new Uri(sourceUrl), EncodedToken });
+
+                var programType = exeAssembly.GetType("NuGet.CommandLine.Program", throwOnError: true);
+                var environmentType = exeAssembly.GetType("NuGet.Common.EnvironmentVariableWrapper", throwOnError: true);
+                var environmentInstance = environmentType
+                    .GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)
+                    .GetValue(null);
+                var mainCore = programType.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .First(method => method.Name == "MainCore" && method.GetParameters().Length == 3);
+
+                string workingDirectory = Path.Combine(
+                    Path.GetTempPath(),
+                    "v5e010-e1-nugetexe-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(workingDirectory);
+
+                var args = new[]
+                {
+                    "install",
+                    "V5E010.Dummy",
+                    "-Source",
+                    sourceUrl,
+                    "-OutputDirectory",
+                    Path.Combine(workingDirectory, "packages"),
+                    "-NonInteractive"
+                };
+
+                var stopwatch = Stopwatch.StartNew();
+                object result = mainCore.Invoke(null, new object[] { workingDirectory, args, environmentInstance });
+                stopwatch.Stop();
+                elapsedMs = stopwatch.ElapsedMilliseconds;
+                resultCode = result == null ? -1 : Convert.ToInt32(result);
+            }
+            catch (Exception ex)
+            {
+                exceptionText = Flatten(ex);
+            }
+
+            Thread.Sleep(500);
+
+            Console.WriteLine(
+                "SCENARIO|STOCK_NUGET_EXE" +
+                "|ASSEMBLY_VERSION=" + Sanitize(assemblyVersion) +
+                "|RESULT_CODE=" + resultCode +
+                "|ELAPSED_MS=" + elapsedMs +
+                "|EXCEPTION=" + Sanitize(exceptionText) +
+                "|CHALLENGE_COUNT=" + challengeCount +
+                "|TOKEN_REQUEST_COUNT=" + tokenRequestCount +
+                "|HEADER_AT_SOURCE=" + headerAtSource +
                 "|TARGET_HEADER=" + targetTokenPresent +
                 "|TARGET_AUTH=" + targetAuthPresent +
                 "|TARGET_HOST=" + targetHost +
