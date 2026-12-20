@@ -1,0 +1,31 @@
+name: V5-H011 R2 trustpath probe (inert)
+run-name: V5-H011 R2 - trusted master key path comparison vs parsed URI (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install served SDK 11.0.101
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir /opt/v5h011
+          /opt/v5h011/dotnet --list-sdks
+          /opt/v5h011/dotnet --list-runtimes
+      - name: Build and run inert probe
+        env:
+          DOTNET: /opt/v5h011/dotnet
+        run: |
+          set -uo pipefail
+          "$DOTNET" build v5h011/v5h011.csproj -c Release -o "$PWD/v5h011-out"
+          "$DOTNET" "$PWD/v5h011-out/v5h011.dll"
