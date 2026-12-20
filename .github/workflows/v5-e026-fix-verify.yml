@@ -1,0 +1,34 @@
+name: v5-e026 fix verify
+run-name: v5-e026 fix verify (patched Aspire CLI AgentConfigurationTests)
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'v5-e026-fix-*'
+permissions:
+  contents: read
+jobs:
+  fix-unit:
+    name: Patched AgentConfigurationTests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out fork pull-request head
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch fix/agent-config-lock-sidecar-symlink https://github.com/aeorauk-maker/aspire.git aspire
+          cd aspire
+          git log -2 --oneline
+          git diff --stat HEAD~2
+      - name: Run targeted AgentConfigurationTests on the patched source
+        timeout-minutes: 50
+        run: |
+          set -uxo pipefail
+          cd aspire
+          ./dotnet.sh --info || true
+          ./dotnet.sh test --project tests/Aspire.Cli.Tests/Aspire.Cli.Tests.csproj \
+            --no-launch-profile \
+            -- --filter-class '*.AgentConfigurationTests' \
+            --filter-not-trait 'quarantined=true' \
+            --filter-not-trait 'outerloop=true'
+          echo "FIX_TEST_EXIT=$?"
