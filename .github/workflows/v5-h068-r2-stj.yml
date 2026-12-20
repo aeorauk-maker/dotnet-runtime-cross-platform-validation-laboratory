@@ -31,8 +31,8 @@ jobs:
           mkdir -p probe && cd probe
           dotnet new classlib -lang F# -n EvilLib -o evil --no-restore
           dotnet new classlib -lang F# -n GoodLib -o good --no-restore
-          printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk">' '  <PropertyGroup>' '    <TargetFramework>net11.0</TargetFramework>' '    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>' '  </PropertyGroup>' '</Project>' > evil/EvilLib.fsproj
-          printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk">' '  <PropertyGroup>' '    <TargetFramework>net11.0</TargetFramework>' '    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>' '  </PropertyGroup>' '</Project>' > good/GoodLib.fsproj
+          printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk">' '  <PropertyGroup>' '    <TargetFramework>net11.0</TargetFramework>' '    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>' '  </PropertyGroup>' '  <ItemGroup>' '    <Compile Include="Library.fs" />' '  </ItemGroup>' '</Project>' > evil/EvilLib.fsproj
+          printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk">' '  <PropertyGroup>' '    <TargetFramework>net11.0</TargetFramework>' '    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>' '  </PropertyGroup>' '  <ItemGroup>' '    <Compile Include="Library.fs" />' '  </ItemGroup>' '</Project>' > good/GoodLib.fsproj
           cat > evil/Library.fs <<'EOF'
           namespace EvilLib
 
