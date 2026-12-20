@@ -1,0 +1,316 @@
+name: v5-e003 r1 inert ASN.1 content wrapper probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h049-e003.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe (${{ matrix.tfm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: '10.0.405'
+            tfm: 'net10.0'
+          - sdk: '11.0.101'
+            tfm: 'net11.0'
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Served bits
+        shell: bash
+        run: |
+          set -u
+          echo "V5E003|RUNTIMES:"
+          dotnet --list-runtimes
+          echo "V5E003|SDKS:"
+          dotnet --list-sdks
+      - name: Build and run inert wrapper probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/v5e003-r1"
+          mkdir -p "$WORK"
+          cat > "$WORK/global.json" <<JSON
+          { "sdk": { "version": "${{ matrix.sdk }}", "rollForward": "disable" } }
+          JSON
+          cat > "$WORK/probe.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+              <LangVersion>latest</LangVersion>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > "$WORK/Program.cs" <<'CS'
+          using System;
+          using System.Formats.Asn1;
+          using System.IO;
+          using System.Linq;
+          using System.Security.Cryptography;
+          using System.Security.Cryptography.Pkcs;
+          using System.Security.Cryptography.X509Certificates;
+
+          internal static class Program
+          {
+              private const string TstOid = "1.2.840.113549.1.9.16.1.4";
+              private const string DataOid = "1.2.840.113549.1.7.1";
+              private static X509Certificate2 _cert = null!;
+
+              private static void Main()
+              {
+                  var pkcs = typeof(SignedCms).Assembly;
+                  Console.WriteLine($"V5E003|ENV|FRAMEWORK={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
+                  Console.WriteLine($"V5E003|ENV|CLR={Environment.Version}");
+                  Console.WriteLine($"V5E003|ENV|PKCS_VERSION={pkcs.GetName().Version}");
+                  try
+                  {
+                      byte[] asm = File.ReadAllBytes(pkcs.Location);
+                      Console.WriteLine($"V5E003|ENV|PKCS_SHA256={Convert.ToHexString(SHA256.HashData(asm))}");
+                  }
+                  catch (Exception e)
+                  {
+                      Console.WriteLine($"V5E003|ENV|PKCS_HASH_ERR={e.GetType().Name}");
+                  }
+
+                  using (RSA rsa = RSA.Create(2048))
+                  {
+                      var req = new CertificateRequest("CN=v5-e003.invalid", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                      _cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+                  }
+
+                  byte[] tstValue = BuildTstInfoValue();
+                  byte[] tstDer = AsSequence(tstValue);
+
+                  // Legacy-style message: digest over the value octets, wrapper can be any tag.
+                  byte[] legacySigned = Sign(TstOid, tstValue);
+                  byte[] legacyBase = RetagContent(legacySigned, tstValue, 0x04, 0x30);
+                  Run("LEGACY_BASE", legacyBase, 0x30, true, true);
+                  byte[] legacySet = RetagContent(legacySigned, tstValue, 0x04, 0x31);
+                  Run("LEGACY_TAG_SET", legacySet, 0x31, true, false);
+                  byte[] legacyPrim = RetagContent(legacySigned, tstValue, 0x04, 0x10);
+                  Run("LEGACY_TAG_PRIMITIVE", legacyPrim, 0x10, true, false);
+                  byte[] legacyMut = MutateValue(legacyBase, new byte[] { 0x11, 0x22, 0x33, 0x44 });
+                  Run("LEGACY_VALUE_MUTATION", legacyMut, 0x30, false, null);
+
+                  // id-data control path: OCTET STRING wrapper is required.
+                  byte[] data = System.Text.Encoding.ASCII.GetBytes("v5-h049-e003-inert-payload-20261220");
+                  byte[] dataSigned = Sign(DataOid, data);
+                  Run("DATA_BASE", dataSigned, null, true, null);
+                  byte[] dataTagFlip = RetagContent(dataSigned, data, 0x04, 0x30);
+                  RunDecodeFail("DATA_TAG_FLIP", dataTagFlip);
+                  byte[] dataMut = MutateValue(dataSigned, System.Text.Encoding.ASCII.GetBytes("inert-payload"));
+                  Run("DATA_VALUE_MUTATION", dataMut, null, false, null);
+
+                  // Modern non-id-data message: OCTET STRING wrapper is replaced by another tag.
+                  byte[] modernSigned = Sign(TstOid, tstDer);
+                  Run("MODERN_TST_BASE", modernSigned, 0x30, true, true);
+                  byte[] modernSeq = RetagContent(modernSigned, tstDer, 0x04, 0x30);
+                  Run("MODERN_TST_TAG_SEQUENCE", modernSeq, 0x30, true, false);
+                  byte[] modernSet = RetagContent(modernSigned, tstDer, 0x04, 0x31);
+                  Run("MODERN_TST_TAG_SET", modernSet, 0x31, true, false);
+
+                  Console.WriteLine("V5E003|DONE");
+              }
+
+              private static byte[] Sign(string oid, byte[] content)
+              {
+                  var cms = new SignedCms(new ContentInfo(new Oid(oid), content));
+                  var signer = new CmsSigner(_cert)
+                  {
+                      DigestAlgorithm = HashAlgorithmName.SHA256,
+                      IncludeOption = X509IncludeOption.EndCertOnly,
+                  };
+                  cms.ComputeSignature(signer, silent: true);
+                  return cms.Encode();
+              }
+
+              private static byte[] BuildTstInfoValue()
+              {
+                  var w = new AsnWriter(AsnEncodingRules.DER);
+                  w.WriteInteger(1);
+                  w.WriteObjectIdentifier("1.2.3.4.5.6.7");
+                  w.PushSequence();
+                  w.PushSequence();
+                  w.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
+                  w.WriteNull();
+                  w.PopSequence();
+                  w.WriteOctetString(new byte[32]);
+                  w.PopSequence();
+                  w.WriteInteger(12345);
+                  w.WriteGeneralizedTime(new DateTimeOffset(2026, 12, 20, 20, 0, 0, TimeSpan.Zero), omitFractionalSeconds: true);
+                  w.WriteInteger(new ReadOnlySpan<byte>(new byte[] { 0x11, 0x22, 0x33, 0x44 }));
+                  return w.Encode();
+              }
+
+              private static byte[] AsSequence(byte[] value)
+              {
+                  var w = new AsnWriter(AsnEncodingRules.DER);
+                  w.PushSequence();
+                  w.WriteEncodedValue(value);
+                  w.PopSequence();
+                  return w.Encode();
+              }
+
+              private static byte[] EncodeOctetString(byte[] value)
+              {
+                  var w = new AsnWriter(AsnEncodingRules.DER);
+                  w.WriteOctetString(value);
+                  return w.Encode();
+              }
+
+              private static byte[] RetagContent(byte[] message, byte[] content, byte oldTag, byte newTag)
+              {
+                  byte[] wrapper = EncodeOctetString(content);
+                  int idx = Find(message, wrapper);
+                  if (idx < 0)
+                  {
+                      Console.WriteLine($"V5E003|WRAPPER|NOT_FOUND old=0x{oldTag:X2}");
+                      return message;
+                  }
+                  if (message[idx] != oldTag)
+                  {
+                      Console.WriteLine($"V5E003|WRAPPER|TAG_MISMATCH at={idx} got=0x{message[idx]:X2} want=0x{oldTag:X2}");
+                  }
+                  byte[] mutated = (byte[])message.Clone();
+                  mutated[idx] = newTag;
+                  Console.WriteLine($"V5E003|WRAPPER|at={idx} old=0x{oldTag:X2} new=0x{newTag:X2} occurrences={Count(message, wrapper)}");
+                  return mutated;
+              }
+
+              private static byte[] MutateValue(byte[] message, byte[] marker)
+              {
+                  int idx = Find(message, marker);
+                  if (idx < 0)
+                  {
+                      Console.WriteLine("V5E003|MUTATE|MARKER_NOT_FOUND");
+                      return message;
+                  }
+                  byte[] mutated = (byte[])message.Clone();
+                  mutated[idx] ^= 0x01;
+                  Console.WriteLine($"V5E003|MUTATE|at={idx} occurrences={Count(message, marker)}");
+                  return mutated;
+              }
+
+              private static void RunDecodeFail(string label, byte[] message)
+              {
+                  var cms = new SignedCms();
+                  try
+                  {
+                      cms.Decode(message);
+                      Console.WriteLine($"V5E003|{label}|DECODE=OK");
+                      Console.WriteLine($"V5E003|{label}|RESULT=FAIL_EXPECTED_DECODE_THROW");
+                  }
+                  catch (Exception e)
+                  {
+                      Console.WriteLine($"V5E003|{label}|DECODE=THROW:{e.GetType().Name}");
+                      Console.WriteLine($"V5E003|{label}|RESULT=PASS");
+                  }
+              }
+
+              private static void Run(string label, byte[] message, byte? expectedTag, bool expectCheckOk, bool? expectTstParse)
+              {
+                  var cms = new SignedCms();
+                  try
+                  {
+                      cms.Decode(message);
+                  }
+                  catch (Exception e)
+                  {
+                      Console.WriteLine($"V5E003|{label}|DECODE=THROW:{e.GetType().Name}");
+                      Console.WriteLine($"V5E003|{label}|RESULT=FAIL");
+                      return;
+                  }
+
+                  bool checkOk = false;
+                  try
+                  {
+                      cms.CheckSignature(true);
+                      checkOk = true;
+                      Console.WriteLine($"V5E003|{label}|CHECK=OK");
+                  }
+                  catch (Exception e)
+                  {
+                      Console.WriteLine($"V5E003|{label}|CHECK=THROW:{e.GetType().Name}");
+                  }
+
+                  byte[] content = cms.ContentInfo.Content;
+                  Console.WriteLine($"V5E003|{label}|CONTENT_TYPE={cms.ContentInfo.ContentType.Value}");
+                  Console.WriteLine($"V5E003|{label}|CONTENT_LEN={content.Length}");
+
+                  bool tagOk = true;
+                  if (expectedTag.HasValue)
+                  {
+                      byte tag = content.Length > 0 ? content[0] : (byte)0;
+                      Console.WriteLine($"V5E003|{label}|CONTENT_TAG=0x{tag:X2}");
+                      tagOk = tag == expectedTag.Value;
+                  }
+
+                  bool tstOk = true;
+                  if (expectTstParse.HasValue)
+                  {
+                      bool parsed = false;
+                      try
+                      {
+                          parsed = Rfc3161TimestampTokenInfo.TryDecode(content, out _, out _);
+                      }
+                      catch (Exception e)
+                      {
+                          Console.WriteLine($"V5E003|{label}|TST_PARSE=THROW:{e.GetType().Name}");
+                      }
+                      Console.WriteLine($"V5E003|{label}|TST_PARSE={(parsed ? "TRUE" : "FALSE")}");
+                      tstOk = parsed == expectTstParse.Value;
+                  }
+
+                  bool pass = checkOk == expectCheckOk && tagOk && tstOk;
+                  Console.WriteLine($"V5E003|{label}|RESULT={(pass ? "PASS" : "FAIL")}");
+              }
+
+              private static int Find(byte[] haystack, byte[] needle)
+              {
+                  return haystack.AsSpan().IndexOf(needle);
+              }
+
+              private static int Count(byte[] haystack, byte[] needle)
+              {
+                  int count = 0;
+                  int pos = 0;
+                  while (pos <= haystack.Length - needle.Length)
+                  {
+                      int idx = haystack.AsSpan(pos).IndexOf(needle);
+                      if (idx < 0) break;
+                      count++;
+                      pos += idx + needle.Length;
+                  }
+                  return count;
+              }
+          }
+          CS
+          cd "$WORK"
+          dotnet --version
+          dotnet run -c Release --nologo
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/v5e003-r1" || true
