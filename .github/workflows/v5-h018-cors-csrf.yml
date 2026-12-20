@@ -1,0 +1,120 @@
+name: v5-h018-cors-csrf
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h018-cors-csrf.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Probe default-vs-active CORS policy in default CSRF
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h018"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          rm -f /tmp/v5h018-mutations.log
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using Microsoft.AspNetCore.Antiforgery;
+          using Microsoft.AspNetCore.Mvc;
+
+          var builder = WebApplication.CreateBuilder(args);
+
+          builder.Services.AddCors(o =>
+          {
+              o.AddDefaultPolicy(p => p
+                  .WithOrigins("https://default-trusted.example")
+                  .AllowCredentials());
+              o.AddPolicy("Strict", p => p
+                  .WithOrigins("https://strict-only.example")
+                  .AllowCredentials());
+          });
+
+          var app = builder.Build();
+
+          // Middleware-level (active) CORS policy for every request; no endpoint CORS metadata.
+          app.UseCors("Strict");
+
+          app.MapGet("/ping", () => Results.Text("pong"));
+
+          app.MapPost("/mutate", ([FromForm] string name, HttpContext ctx) =>
+          {
+              var user = ctx.Request.Cookies["victimsession"] ?? "none";
+              var csrfValid = ctx.Features.Get<IAntiforgeryValidationFeature>()?.IsValid;
+              System.IO.File.AppendAllText("/tmp/v5h018-mutations.log", user + "\n");
+              return Results.Json(new { mutated = true, name, user, csrfValid });
+          })
+          .WithMetadata(new RequireAntiforgeryTokenAttribute(true));
+
+          app.Run();
+          CS
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          ASPNETCORE_URLS=http://127.0.0.1:53166 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          echo "PID=$pid"
+          ready=0
+          for i in $(seq 1 50); do
+            if curl -sS -o /dev/null http://127.0.0.1:53166/ping; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "READY=$ready"
+          post() {
+            label="$1"; shift
+            code=$(curl -sS -D "$label.headers" -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53166/mutate" -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'name=alice' "$@" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+            echo "  ACAO=$(grep -i '^access-control-allow-origin:' "$label.headers" 2>/dev/null | tr -d '\r' | tail -1)"
+          }
+          post B_CROSS -H 'Origin: https://default-trusted.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post C_CROSS -H 'Origin: https://strict-only.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post D_CROSS -H 'Origin: https://attacker.example' -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: victimsession=alice'
+          post B_SAME -H 'Origin: https://default-trusted.example' -H 'Sec-Fetch-Site: same-origin' -H 'Cookie: victimsession=alice'
+          post B_NOSITE -H 'Origin: https://default-trusted.example' -H 'Cookie: victimsession=alice'
+          post C_NOSITE -H 'Origin: https://strict-only.example' -H 'Cookie: victimsession=alice'
+          pre() {
+            label="$1"; origin="$2"
+            code=$(curl -sS -D "$label.headers" -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53166/mutate" -X OPTIONS -H "Origin: $origin" -H 'Access-Control-Request-Method: POST' || true)
+            printf '%s HTTP=%s ACAO=%s\n' "$label" "$code" "$(grep -i '^access-control-allow-origin:' "$label.headers" 2>/dev/null | tr -d '\r' | tail -1)"
+          }
+          pre PREFLIGHT_B https://default-trusted.example
+          pre PREFLIGHT_C https://strict-only.example
+          echo '--- mutations.log ---'
+          cat /tmp/v5h018-mutations.log 2>/dev/null || true
+          kill "$pid" || true
+          wait "$pid" || true
+      - name: Print app log
+        if: always()
+        shell: bash
+        run: |
+          echo '--- app log ---'
+          cat "$RUNNER_TEMP/v5h018/run.log" 2>/dev/null || true
