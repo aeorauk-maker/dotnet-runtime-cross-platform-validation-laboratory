@@ -70,14 +70,19 @@ internal static class Program
                 binder: null,
                 types: new[] { typeof(string), typeof(string) },
                 modifiers: null);
-        s_verify = sqlAsm.GetType("Microsoft.Data.SqlClient.SqlSecurityUtility")
-            ?.GetMethod("VerifyColumnMasterKeySignature", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        MethodInfo[] verifyMethods = sqlAsm.GetType("Microsoft.Data.SqlClient.SqlSecurityUtility")
+            ?.GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            .Where(m => m.Name == "VerifyColumnMasterKeySignature")
+            .ToArray() ?? Array.Empty<MethodInfo>();
+        s_verify = verifyMethods.FirstOrDefault(m => m.GetParameters().Length == 6)
+            ?? verifyMethods.FirstOrDefault(m => m.GetParameters().Length == 8)
+            ?? verifyMethods.FirstOrDefault();
         s_validate = typeof(SqlColumnEncryptionAzureKeyVaultProvider)
             .GetMethod("ValidateNonEmptyAKVPath", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         s_parse = akvAsm.GetType("Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.AzureSqlKeyCryptographer")
             ?.GetMethod("ParseAKVPath", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 
-        Console.WriteLine($"GuardFound={s_guard is not null} VerifyFound={s_verify is not null} ValidateFound={s_validate is not null} ParseFound={s_parse is not null}");
+        Console.WriteLine($"GuardFound={s_guard is not null} VerifyFound={s_verify is not null} VerifyParamCount={s_verify?.GetParameters().Length ?? -1} ValidateFound={s_validate is not null} ParseFound={s_parse is not null}");
         if (s_guard is null || s_validate is null || s_parse is null)
         {
             Console.WriteLine("PROBE_INCOMPLETE");
@@ -200,21 +205,39 @@ internal static class Program
             if (s_verify is not null)
             {
                 verifyCalled = true;
-                object?[] args =
+                int parameterCount = s_verify.GetParameters().Length;
+                object?[] args = parameterCount switch
                 {
-                    SqlColumnEncryptionAzureKeyVaultProvider.ProviderName,
-                    path,
-                    false,
-                    new byte[] { 1, 2, 3 },
-                    connection,
-                    null,
-                    false,
-                    CancellationToken.None,
+                    6 => new object?[]
+                    {
+                        SqlColumnEncryptionAzureKeyVaultProvider.ProviderName,
+                        path,
+                        false,
+                        new byte[] { 1, 2, 3 },
+                        connection,
+                        null,
+                    },
+                    8 => new object?[]
+                    {
+                        SqlColumnEncryptionAzureKeyVaultProvider.ProviderName,
+                        path,
+                        false,
+                        new byte[] { 1, 2, 3 },
+                        connection,
+                        null,
+                        false,
+                        CancellationToken.None,
+                    },
+                    _ => throw new InvalidOperationException($"Unexpected VerifyColumnMasterKeySignature parameter count {parameterCount}"),
                 };
                 object? result = s_verify.Invoke(null, args);
                 if (result is ValueTask vt)
                 {
                     vt.GetAwaiter().GetResult();
+                }
+                else if (result is Task task)
+                {
+                    task.GetAwaiter().GetResult();
                 }
             }
             else
