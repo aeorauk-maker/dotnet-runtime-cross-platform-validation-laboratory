@@ -85,6 +85,7 @@ jobs:
           var base3 = Path.Combine(work, "a3", "b3");
           var dest3 = Path.Combine(base3, "dest");
           var target3 = Path.Combine(base3, "a3.txt");
+          Directory.CreateDirectory(base3);
           File.WriteAllText(target3, "ORIGINAL-OUTSIDE");
           var z3 = MakeZip(Path.Combine(work, "h3.zip"), ".. \\a3.txt", "OVERWRITTEN-BY-EXTRACT");
           try { ZipFile.ExtractToDirectory(z3, dest3, overwriteFiles: true); Console.WriteLine("H3 EXTRACT=OK"); }
@@ -109,6 +110,26 @@ jobs:
           try { await ZipFile.ExtractToDirectoryAsync(z4, dest4); Console.WriteLine("H4 EXTRACT=OK"); }
           catch (Exception ex) { Console.WriteLine($"H4 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
           Console.WriteLine($"H4 OUTSIDE_EXISTS={File.Exists(Path.Combine(base4, "a4.txt"))}");
+
+          // Arm T1: exact three-dot component (one trailing dot on "..").
+          var baseT = Path.Combine(work, "t1", "b1");
+          var destT = Path.Combine(baseT, "dest");
+          var zT = MakeZip(Path.Combine(work, "t1.zip"), "...\\t1.txt", "V5H061-T1");
+          Console.WriteLine($"T1 COMBINED={Path.GetFullPath(Path.Combine(destT, "...\\t1.txt"))}");
+          try { ZipFile.ExtractToDirectory(zT, destT); Console.WriteLine("T1 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"T1 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"T1 OUTSIDE_EXISTS={File.Exists(Path.Combine(work, "t1", "t1.txt"))}");
+
+          // Arm T2: intermediate ordinary name with trailing dot+space.
+          var baseU = Path.Combine(work, "u1");
+          var destU = Path.Combine(baseU, "dest");
+          Directory.CreateDirectory(destU);
+          Directory.CreateDirectory(Path.Combine(destU, "d1"));
+          var zU = MakeZip(Path.Combine(work, "u1.zip"), "d1. \\u1.txt", "V5H061-U1");
+          Console.WriteLine($"U1 COMBINED={Path.GetFullPath(Path.Combine(destU, "d1. \\u1.txt"))}");
+          try { ZipFile.ExtractToDirectory(zU, destU); Console.WriteLine("U1 EXTRACT=OK"); }
+          catch (Exception ex) { Console.WriteLine($"U1 EXTRACT=EX {ex.GetType().Name}: {ex.Message}"); }
+          Console.WriteLine($"U1 D1_EXISTS={File.Exists(Path.Combine(destU, "d1", "u1.txt"))} LITERAL_EXISTS={File.Exists(Path.Combine(destU, "d1. ", "u1.txt"))}");
           Console.WriteLine("DONE");
           '@ | Set-Content -Path (Join-Path $app 'Program.cs')
           cd $app
