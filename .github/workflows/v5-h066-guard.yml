@@ -1,0 +1,118 @@
+name: v5-h066-guard
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h066-guard.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Attribute form routing probe
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h066g"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using Microsoft.AspNetCore.Antiforgery;
+          using Microsoft.AspNetCore.Mvc;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddControllersWithViews();
+          var app = builder.Build();
+          app.UseHttpMethodOverride(new HttpMethodOverrideOptions { FormFieldName = "_method" });
+          app.MapControllers();
+          app.Run();
+
+          [ApiController]
+          public class ProbeController : ControllerBase
+          {
+              [HttpGet("/token")]
+              public IActionResult Token([FromServices] IAntiforgery af)
+              {
+                  var set = af.GetAndStoreTokens(HttpContext);
+                  return new JsonResult(new { token = set.RequestToken });
+              }
+
+              [HttpPost("/auto")]
+              [AutoValidateAntiforgeryToken]
+              public IActionResult Auto([FromForm] string note) =>
+                  new JsonResult(new { marker = "v5h066g-auto", note, seenMethod = HttpContext.Request.Method });
+
+              [HttpPost("/require")]
+              [RequireAntiforgeryToken]
+              public IActionResult Require([FromForm] string note) =>
+                  new JsonResult(new { marker = "v5h066g-require", note, seenMethod = HttpContext.Request.Method });
+
+              [HttpPost("/validate")]
+              [ValidateAntiForgeryToken]
+              public IActionResult Validate([FromForm] string note) =>
+                  new JsonResult(new { marker = "v5h066g-validate", note, seenMethod = HttpContext.Request.Method });
+          }
+          CS
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          ASPNETCORE_URLS=http://127.0.0.1:53168 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          ready=0
+          for i in $(seq 1 60); do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:53168/token || true)
+            if [ "$code" = "200" ]; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "READY=$ready"
+          call() {
+            label="$1"; path="$2"; shift 2
+            code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53168/$path" "$@" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+          }
+          XS=(-H 'Origin: https://evil.example' -H 'Sec-Fetch-Site: cross-site' -H 'Referer: https://evil.example/p')
+          FORM=(-H 'Content-Type: application/x-www-form-urlencoded')
+          call AUTO_CROSS_GET auto "${FORM[@]}" "${XS[@]}" --data-urlencode '_method=GET' --data-urlencode 'note=hello'
+          call AUTO_CROSS noauto "${FORM[@]}" "${XS[@]}" --data-urlencode 'note=hello' 2>/dev/null || true
+          call AUTO_CROSS_NOOVERRIDE auto "${FORM[@]}" "${XS[@]}" --data-urlencode 'note=hello'
+          call REQUIRE_CROSS require "${FORM[@]}" "${XS[@]}" --data-urlencode 'note=hello'
+          call REQUIRE_CROSS_GET require "${FORM[@]}" "${XS[@]}" --data-urlencode '_method=GET' --data-urlencode 'note=hello'
+          call REQUIRE_CROSS_QUERY require "${FORM[@]}" "${XS[@]}" --data-urlencode '_method=QUERY' --data-urlencode 'note=hello'
+          call REQUIRE_SAME require "${FORM[@]}" -H 'Sec-Fetch-Site: same-origin' --data-urlencode 'note=hello'
+          call REQUIRE_NOHEADER require "${FORM[@]}" --data-urlencode 'note=hello'
+          call VALIDATE_CROSS_GET validate "${FORM[@]}" "${XS[@]}" --data-urlencode '_method=GET' --data-urlencode 'note=hello'
+          call AUTO_SAME_GET auto "${FORM[@]}" -H 'Sec-Fetch-Site: same-origin' --data-urlencode '_method=GET' --data-urlencode 'note=hello'
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+      - name: Print app log
+        if: always()
+        shell: bash
+        run: |
+          echo '--- app log ---'
+          cat "$RUNNER_TEMP/v5h066g/run.log" 2>/dev/null || true
