@@ -78,11 +78,12 @@ jobs:
           bool overwrite = args[3] == "true";
           Console.WriteLine($"MODE={mode} DEST={dest} OVERWRITE={overwrite}");
           using var zip = ZipFile.OpenRead(zipPath);
-          if (mode == "extract")
+          if (mode == "extract" || mode == "extract_default")
           {
               try
               {
-                  zip.ExtractToDirectory(dest, overwrite);
+                  if (mode == "extract") zip.ExtractToDirectory(dest, overwrite);
+                  else zip.ExtractToDirectory(dest);
                   Console.WriteLine("RESULT=OK");
               }
               catch (Exception ex)
@@ -147,11 +148,12 @@ jobs:
                       zi.external_attr = (mode & 0xFFFF) << 16
                       z.writestr(zi, data)
           mk("hostile.zip", [("escape/payload.txt", "V5H057R3-OUTSIDE-MARKER\n", 0o644)])
+          mk("hostile2.zip", [("escape/jump/payload.txt", "V5H057R3-OUTSIDE-MARKER\n", 0o644)])
           mk("benign.zip", [("escape/payload.txt", "V5H057R3-INSIDE-MARKER\n", 0o644)])
           mk("guard.zip", [("../escape-guard/payload.txt", "V5H057R3-GUARD-MARKER\n", 0o644)])
-          mk("overwrite.zip", [("escape/payload.txt", "V5H057R3-OVERWRITE-NEW\n", 0o644)])
+          mk("overwrite.zip", [("escape/jump/payload.txt", "V5H057R3-OVERWRITE-NEW\n", 0o644)])
           mk("linkentry.zip", [("escape", "/tmp/v5h057-r3/outside", 0o120777), ("escape/payload.txt", "V5H057R3-LINKENTRY\n", 0o644)])
-          for name in ("hostile.zip", "benign.zip", "guard.zip", "overwrite.zip", "linkentry.zip"):
+          for name in ("hostile.zip", "hostile2.zip", "benign.zip", "guard.zip", "overwrite.zip", "linkentry.zip"):
               with zipfile.ZipFile(os.path.join(base, name)) as z:
                   print("ZIP", name, z.namelist())
           PY
@@ -161,6 +163,10 @@ jobs:
             "$ROOT/real/dest/escape" \
             "$ROOT/guard/dest" "$ROOT/linkentry/dest" \
             "$ROOT/overwrite/dest" "$ROOT/overwrite/outside" \
+            "$ROOT/nested/dest" "$ROOT/nested/outside" \
+            "$ROOT/nested_ow/dest" "$ROOT/nested_ow/outside" \
+            "$ROOT/nested_def/dest" "$ROOT/nested_def/outside" \
+            "$ROOT/nested_safe/dest" "$ROOT/nested_safe/outside" \
             "$ROOT/repair/dest" "$ROOT/repair/outside" \
             "$ROOT/safe/dest" "$ROOT/safe/outside" "$ROOT/safe/real/dest/escape" \
             "$ROOT/unwritable/dest"
@@ -168,19 +174,28 @@ jobs:
           sudo chmod 1777 "$ROOT/sticky/dest"
           sudo chmod 0777 "$ROOT/nonsticky/dest"
           sudo chmod 1777 "$ROOT/overwrite/dest"
+          sudo chmod 1777 "$ROOT/nested/dest" "$ROOT/nested_ow/dest" "$ROOT/nested_def/dest" "$ROOT/nested_safe/dest"
           sudo chmod 0777 "$ROOT/repair/dest" "$ROOT/safe/dest"
           sudo chmod 0755 "$ROOT/guard/dest" "$ROOT/linkentry/dest" "$ROOT/real/dest" "$ROOT/unwritable/dest"
           sudo chown 65534:65534 "$ROOT/userdest/dest"
           sudo chmod 0755 "$ROOT/userdest/dest"
-          sudo chmod 0700 "$ROOT/sticky/outside" "$ROOT/nonsticky/outside" "$ROOT/userdest/outside" "$ROOT/overwrite/outside" "$ROOT/repair/outside" "$ROOT/safe/outside"
+          sudo chmod 0700 "$ROOT/sticky/outside" "$ROOT/nonsticky/outside" "$ROOT/userdest/outside" "$ROOT/overwrite/outside" "$ROOT/nested/outside" "$ROOT/nested_ow/outside" "$ROOT/nested_def/outside" "$ROOT/nested_safe/outside" "$ROOT/repair/outside" "$ROOT/safe/outside"
           sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/sticky/outside" "$ROOT/sticky/dest/escape"
           sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/nonsticky/outside" "$ROOT/nonsticky/dest/escape"
           sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/userdest/outside" "$ROOT/userdest/dest/escape"
           sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/overwrite/outside" "$ROOT/overwrite/dest/escape"
           sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/repair/outside" "$ROOT/repair/dest/escape"
           sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/safe/outside" "$ROOT/safe/dest/escape"
-          sudo sh -c 'printf "V5H057R3-OVERWRITE-OLD\n" > /tmp/v5h057-r3/overwrite/outside/payload.txt'
-          sudo chmod 0600 "$ROOT/overwrite/outside/payload.txt"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups mkdir "$ROOT/nested/dest/escape"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/nested/outside" "$ROOT/nested/dest/escape/jump"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups mkdir "$ROOT/nested_ow/dest/escape"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/nested_ow/outside" "$ROOT/nested_ow/dest/escape/jump"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups mkdir "$ROOT/nested_def/dest/escape"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/nested_def/outside" "$ROOT/nested_def/dest/escape/jump"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups mkdir "$ROOT/nested_safe/dest/escape"
+          sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/nested_safe/outside" "$ROOT/nested_safe/dest/escape/jump"
+          sudo sh -c 'printf "V5H057R3-OVERWRITE-OLD\n" > /tmp/v5h057-r3/nested_ow/outside/payload.txt'
+          sudo chmod 0600 "$ROOT/nested_ow/outside/payload.txt"
           FAIL=0
           if sudo setpriv --reuid=65534 --regid=65534 --clear-groups ln -s "$ROOT/unwritable/outside" "$ROOT/unwritable/dest/escape" 2>/dev/null; then
             echo "ASSERT_FAIL unwritable_dest_symlink_created"
@@ -215,6 +230,10 @@ jobs:
           run_probe extract "$ROOT/hostile.zip" "$ROOT/sticky/dest" false
           assert_absent "$ROOT/sticky/outside/payload.txt"
 
+          echo "=== ARM1b root-sticky-1777 attacker-dir-plus-link hostile ==="
+          run_probe extract "$ROOT/hostile2.zip" "$ROOT/nested/dest" false
+          assert_marker "$ROOT/nested/outside/payload.txt" "V5H057R3-OUTSIDE-MARKER"
+
           echo "=== ARM2 root-nonsticky-0777 hostile ==="
           run_probe extract "$ROOT/hostile.zip" "$ROOT/nonsticky/dest" false
           assert_marker "$ROOT/nonsticky/outside/payload.txt" "V5H057R3-OUTSIDE-MARKER"
@@ -231,14 +250,19 @@ jobs:
           run_probe extract "$ROOT/guard.zip" "$ROOT/guard/dest" false
           assert_absent "$ROOT/guard/escape-guard/payload.txt"
 
-          echo "=== ARM6 overwrite arm ==="
-          run_probe extract "$ROOT/overwrite.zip" "$ROOT/overwrite/dest" true
-          assert_marker "$ROOT/overwrite/outside/payload.txt" "V5H057R3-OVERWRITE-NEW"
+          echo "=== ARM6 overwrite arm (sticky nested) ==="
+          run_probe extract "$ROOT/overwrite.zip" "$ROOT/nested_ow/dest" true
+          assert_marker "$ROOT/nested_ow/outside/payload.txt" "V5H057R3-OVERWRITE-NEW"
+
+          echo "=== ARM6b default-overload arm (sticky nested) ==="
+          run_probe extract_default "$ROOT/hostile2.zip" "$ROOT/nested_def/dest" false
+          assert_marker "$ROOT/nested_def/outside/payload.txt" "V5H057R3-OUTSIDE-MARKER"
 
           echo "=== ARM7 archive-symlink-entry control ==="
           run_probe extract "$ROOT/linkentry.zip" "$ROOT/linkentry/dest" false
           if sudo test -L "$ROOT/linkentry/dest/escape"; then echo "ASSERT_FAIL linkentry_created_symlink"; FAIL=1; else echo "ASSERT_OK linkentry_not_symlink"; fi
           if sudo test -d "$ROOT/linkentry/dest/escape"; then echo "ASSERT_FAIL linkentry_is_dir"; FAIL=1; else echo "ASSERT_OK linkentry_not_dir"; fi
+          if sudo test -f "$ROOT/linkentry/dest/escape" && sudo grep -q "v5h057-r3/outside" "$ROOT/linkentry/dest/escape"; then echo "ASSERT_OK linkentry_regular_file_content"; sudo stat -c 'OWNER=%U MODE=%a SIZE=%s' "$ROOT/linkentry/dest/escape"; else echo "ASSERT_FAIL linkentry_regular_file_content"; FAIL=1; fi
           assert_absent "$ROOT/linkentry/dest/escape/payload.txt"
 
           echo "=== ARM8 safe-wrapper repair control ==="
@@ -246,6 +270,10 @@ jobs:
           assert_absent "$ROOT/repair/outside/payload.txt"
           run_probe safe "$ROOT/benign.zip" "$ROOT/safe/real/dest" false
           assert_marker "$ROOT/safe/real/dest/escape/payload.txt" "V5H057R3-INSIDE-MARKER"
+
+          echo "=== ARM8b safe-wrapper repair control (sticky nested) ==="
+          run_probe safe "$ROOT/hostile2.zip" "$ROOT/nested_safe/dest" false
+          assert_absent "$ROOT/nested_safe/outside/payload.txt"
 
           echo "=== ARM9 kernel-sysctl mechanism control NON-DEFAULT ==="
           if [ "$PROTECTED_SYMLINKS" = "1" ] && sudo sysctl -w fs.protected_symlinks=0 >/dev/null 2>&1 && [ "$(cat /proc/sys/fs/protected_symlinks)" = "0" ]; then
