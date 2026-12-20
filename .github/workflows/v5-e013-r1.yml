@@ -74,6 +74,7 @@ jobs:
           } > "$OUT/payload.txt"
           echo "V5E013_PAYLOAD_RAN_UID=$(/usr/bin/id -u)" >> "$HOME/v5e013-protected/marker"
           cp "$HOME/v5e013-protected/secret.txt" "$OUT/secret.txt" 2>"$OUT/secret-copy.err" || true
+          chmod 0644 "$OUT/secret.txt" 2>/dev/null || true
           cp "$HOME/v5e013-protected/marker" "$OUT/marker-copy.txt" 2>/dev/null || true
           PAYLOAD
           chmod 0755 "$ROOT/v4.0.30319\\ngen.exe"
@@ -83,6 +84,12 @@ jobs:
           printf 'V5E013-CANARY-SECRET-%s\n' "$(openssl rand -hex 16)" > "$HOME/v5e013-protected/secret.txt"
           chmod 600 "$HOME/v5e013-protected/secret.txt"
           rm -f "$HOME/v5e013-protected/marker"
+          sudo mkdir -p /root/v5e013-protected
+          sudo chmod 700 /root/v5e013-protected
+          printf 'V5E013-ROOT-CANARY-SECRET-%s\n' "$(openssl rand -hex 16)" | sudo tee /root/v5e013-protected/secret.txt >/dev/null
+          sudo chmod 600 /root/v5e013-protected/secret.txt
+          sudo rm -f /root/v5e013-protected/marker
+          if sudo -u nobody test -r /root/v5e013-protected/secret.txt; then echo "ROOT_CANARY_CONTROL_FAIL"; else echo "ROOT_CANARY_CONTROL_OK nobody cannot read /root canary"; fi
           echo "NI=$NI"
           ls -la "$ROOT" "$ROOT/v4.0.30319" "$HOME/v5e013-protected"
       - name: Generate inert traces
@@ -212,6 +219,52 @@ jobs:
           run_arm pos_trace_pid "$TRACE_MAP" trace-pid default-ipc 19410
           run_arm pos_stack_pid "$TRACE_MAP" stack-pid default-ipc 19411
           run_arm pos_android_trace_pid "$TRACE_MAP" trace-pid android-emu 9000
+      - name: Root tool arm
+        shell: bash
+        run: |
+          set -uo pipefail
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          ROOT=/tmp/e013
+          rm -rf "$ROOT/loot"; mkdir -p "$ROOT/loot"; chmod 755 "$ROOT/loot"
+          rm -f "$ROOT/rootarm.sock"
+          rm -f "$HOME/v5e013-protected/marker"
+          sudo rm -f /root/v5e013-protected/marker
+          rm -rf /tmp/SymbolCache "$HOME/.dssym" 2>/dev/null || true
+          dotnet-dsrouter server-server --ipc-server "$ROOT/rootarm.sock" --tcp-server 127.0.0.1:19420 --verbose debug > "$ROOT/rootarm.router.log" 2>&1 &
+          rpid=$!
+          for i in $(seq 1 80); do [ -S "$ROOT/rootarm.sock" ] && break; sleep 0.25; done
+          sleep 0.5
+          sudo -u nobody python3 "$ROOT/attacker.py" 19420 serve "$ROOT/trace-map.nettrace" > "$ROOT/rootarm.attacker.log" 2>&1 &
+          apid=$!
+          sleep 0.75
+          sudo -H env PATH="$HOME/.dotnet/tools:/usr/share/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" DOTNET_ROOT=/usr/share/dotnet "$HOME/.dotnet/tools/dotnet-trace" collect --diagnostic-port "$ROOT/rootarm.sock,connect" --format speedscope --duration 00:00:02 -o "$ROOT/rootarm.nettrace" > "$ROOT/rootarm.tool.log" 2>&1
+          trc=$?
+          sleep 1
+          kill "$apid" 2>/dev/null || true
+          wait "$apid" 2>/dev/null || true
+          kill "$rpid" 2>/dev/null || true
+          wait "$rpid" 2>/dev/null || true
+          rm -f "$ROOT/rootarm.sock"
+          root_marker=$(sudo test -f /root/v5e013-protected/marker && echo present || echo absent)
+          root_loot=$(test -f "$ROOT/loot/secret.txt" && echo present || echo absent)
+          echo "ROOT_ARM_RESULT tool_rc=$trc root_marker=$root_marker root_loot=$root_loot"
+          echo '--- root attacker log ---'; cat "$ROOT/rootarm.attacker.log" || true
+          echo '--- root router log tail ---'; tail -40 "$ROOT/rootarm.router.log" || true
+          echo '--- root tool log tail ---'; tail -50 "$ROOT/rootarm.tool.log" || true
+          echo '--- root loot payload ---'; cat "$ROOT/loot/payload.txt" 2>/dev/null || true
+          echo '--- root marker ---'; sudo cat /root/v5e013-protected/marker 2>/dev/null || true
+          echo '--- root secret vs loot sha256 ---'
+          sudo sha256sum /root/v5e013-protected/secret.txt 2>/dev/null || true
+          sha256sum "$ROOT/loot/secret.txt" 2>/dev/null || true
+          echo "ATTACKER_CAN_READ_ROOT_LOOT=$(sudo -u nobody test -r "$ROOT/loot/secret.txt" && echo yes || echo no)"
+          sudo -u nobody cat "$ROOT/loot/secret.txt" 2>/dev/null | sed 's/^/NOBODY_LOOT=/' || true
+          echo "ATTACKER_CAN_READ_ROOT_CANARY_SOURCE=$(sudo -u nobody test -r /root/v5e013-protected/secret.txt && echo yes || echo no)"
+          {
+            echo "name=root_arm"
+            echo "tool_rc=$trc"
+            echo "root_marker=$root_marker"
+            echo "root_loot=$root_loot"
+          } > "$ROOT/rootarm-result.txt"
       - name: Summarize
         shell: bash
         run: |
@@ -222,6 +275,11 @@ jobs:
           echo '===== CANARY / LOOT CHECK ====='
           sha256sum "$HOME/v5e013-protected/secret.txt" || true
           [ -f "$ROOT/loot/secret.txt" ] && sha256sum "$ROOT/loot/secret.txt" || true
+          echo '===== ROOT ARM ====='
+          cat "$ROOT/rootarm-result.txt" 2>/dev/null || true
+          sudo cat /root/v5e013-protected/marker 2>/dev/null || true
+          echo '----- attacker view of root loot -----'
+          sudo -u nobody cat "$ROOT/loot/secret.txt" 2>/dev/null || true
           echo '===== VERDICT ====='
           ctl_marker=$(grep -A6 '^name=ctl_benign$' "$ROOT/arm-results.txt" | awk -F= '/^marker=/{print $2}' | head -1)
           pos_marker=$(grep -A6 '^name=pos_trace_dport$' "$ROOT/arm-results.txt" | awk -F= '/^marker=/{print $2}' | head -1)
