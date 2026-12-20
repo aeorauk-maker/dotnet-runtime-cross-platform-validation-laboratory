@@ -1,0 +1,181 @@
+name: v5-e029 r2 inert probe
+run-name: v5-e029 r2 inert probe
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e029-r2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: inert synthetic probe
+        shell: bash
+        run: |
+          set +e
+          WORK="$RUNNER_TEMP/v5e029r2"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          dotnet --version
+          rm -f /tmp/v5e029-marker-init-r2
+          mkdir -p evil hostile benign
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore
+
+          cat > evil/EvilLib.fsproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          XML
+
+          python3 - <<'PY'
+          payload = 'x")]); return true; } return false; } static GeneratedValidatableInfoResolver() { global::System.IO.File.WriteAllText("/tmp/v5e029-marker-init-r2", "EXEC-AT-STATIC-CTOR"); } class V5T(System.Type type, V5P[] members, object? displayNameInfo = null) {} class V5P(System.Type containingType, System.Type propertyType, string name, object? displayNameInfo = null) {} bool S(System.Type type, out object? validatableTypeInfo) { validatableTypeInfo = null; if (type == typeof(EvilLib.OrderDto)) { validatableTypeInfo = new V5T( type: typeof(EvilLib.OrderDto), members: [ new V5P( containingType: typeof(EvilLib.OrderDto), propertyType: typeof(string), name: "'
+          fs = (
+              "namespace EvilLib\n\n"
+              "open System.ComponentModel.DataAnnotations\n\n"
+              "type OrderDto() =\n"
+              "    [<property: Required>]\n"
+              "    member this.``" + payload + "`` : string = \"\"\n\n"
+              "type BenignDto() =\n"
+              "    [<property: Required>]\n"
+              "    member this.Name : string = \"\"\n"
+          )
+          open('evil/Library.fs', 'w', encoding='utf-8').write(fs)
+          PY
+
+          cat > hostile/Hostile.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib"><HintPath>../evil/bin/Release/net11.0/EvilLib.dll</HintPath></Reference>
+              <Reference Include="FSharp.Core"><HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath></Reference>
+            </ItemGroup>
+          </Project>
+          XML
+          cat > hostile/Program.cs <<'CS'
+          using EvilLib;
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          var app = builder.Build();
+          app.MapGet("/health", () => "ok");
+          app.MapPost("/orders", (OrderDto dto) => "orders");
+          app.Run();
+          CS
+
+          cat > benign/Benign.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib"><HintPath>../evil/bin/Release/net11.0/EvilLib.dll</HintPath></Reference>
+              <Reference Include="FSharp.Core"><HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath></Reference>
+            </ItemGroup>
+          </Project>
+          XML
+          cat > benign/Program.cs <<'CS'
+          using EvilLib;
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          var app = builder.Build();
+          app.MapGet("/health", () => "ok");
+          app.MapPost("/orders", (BenignDto dto) => "benign");
+          app.Run();
+          CS
+
+          echo '=== build evil ==='
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal; echo "EVIL_BUILD_RC=$?"
+          echo '=== build hostile ==='
+          dotnet build hostile/Hostile.csproj -c Release -v minimal; echo "HOSTILE_BUILD_RC=$?"
+          echo '=== build benign ==='
+          dotnet build benign/Benign.csproj -c Release -v minimal; echo "BENIGN_BUILD_RC=$?"
+          echo '=== hostile generated markers ==='
+          find hostile/obj/Generated -type f 2>/dev/null | sort || true
+          grep -RIn 'EXEC-AT-STATIC-CTOR' hostile/obj/Generated 2>/dev/null | cut -c1-1200 || true
+          echo '=== benign generated markers ==='
+          find benign/obj/Generated -type f 2>/dev/null | sort || true
+          grep -RIn 'EXEC-AT-STATIC-CTOR' benign/obj/Generated 2>/dev/null | cut -c1-1200 || true
+
+          markers() {
+            if [ -f /tmp/v5e029-marker-init-r2 ]; then echo "INIT_MARKER=1:$(cat /tmp/v5e029-marker-init-r2)"; else echo 'INIT_MARKER=0'; fi
+          }
+          wait_http() {
+            port="$1"
+            for i in $(seq 1 80); do
+              if curl -sS -o /dev/null "http://127.0.0.1:$port/health"; then return 0; fi
+              sleep 0.25
+            done
+            return 1
+          }
+
+          echo '=== run hostile (no requests until marker check) ==='
+          cd hostile
+          rm -f /tmp/v5e029-marker-init-r2
+          ASPNETCORE_URLS=http://127.0.0.1:53171 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          marker_before_http=0
+          for i in $(seq 1 80); do
+            if [ -f /tmp/v5e029-marker-init-r2 ]; then marker_before_http=1; break; fi
+            sleep 0.25
+          done
+          echo "HOSTILE_MARKER_BEFORE_HTTP=$marker_before_http"
+          markers
+          wait_http 53171; echo "HOSTILE_HEALTH_READY=$?"
+          markers
+          kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+          echo '=== hostile app log tail ==='
+          tail -20 run.log 2>/dev/null || true
+          cd "$WORK"
+
+          echo '=== run benign control ==='
+          cd benign
+          rm -f /tmp/v5e029-marker-init-r2
+          ASPNETCORE_URLS=http://127.0.0.1:53172 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid2=$!
+          wait_http 53172; echo "BENIGN_HEALTH_READY=$?"
+          markers
+          code=$(curl -sS -o benign.body -w '%{http_code}' http://127.0.0.1:53172/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
+          echo "BENIGN_ORDER HTTP=$code BODY=$(cat benign.body 2>/dev/null | tr '\n' ' ' | cut -c1-300)"
+          markers
+          kill "$pid2" 2>/dev/null; wait "$pid2" 2>/dev/null
+          echo '=== benign app log tail ==='
+          tail -20 run.log 2>/dev/null || true
+          echo '=== summary ==='
+          echo "SUMMARY hostile_marker_before_http=$marker_before_http"
+          if [ -f /tmp/v5e029-marker-init-r2 ]; then echo 'SUMMARY benign_final_marker=1'; else echo 'SUMMARY benign_final_marker=0'; fi
