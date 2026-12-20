@@ -31,6 +31,8 @@ jobs:
           export PATH="$PATH:$HOME/.dotnet/tools"
           dotnet --version
           dotnet tool install --global dotnet-dsrouter > tool-install.log 2>&1 || { cat tool-install.log; exit 1; }
+          dotnet tool install --global dotnet-trace >> tool-install.log 2>&1 || { cat tool-install.log; exit 1; }
+          command -v dotnet-trace || true
           dotnet-dsrouter --help > router-help.log 2>&1 || true
           cat > /tmp/v5h004_peer.py <<'PY'
           import socket, struct, sys, time
@@ -43,7 +45,7 @@ jobs:
           msg = magic + cookie + struct.pack('<Q', 424242) + struct.pack('<H', 0)
           s.sendall(msg)
           print('SENT', mode, len(msg), flush=True)
-          s.settimeout(8)
+          s.settimeout(15)
           try:
               data = s.recv(4096)
               print('RECV', mode, len(data), data[:64].hex(), flush=True)
