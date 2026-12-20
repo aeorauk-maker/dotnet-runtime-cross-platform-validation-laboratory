@@ -50,21 +50,26 @@ jobs:
           </Project>
           '@ | Set-Content -Path (Join-Path $app 'probe.csproj')
           @'
+          using Microsoft.AspNetCore.Http.Features;
+          using Microsoft.Extensions.FileProviders;
+
           var builder = WebApplication.CreateBuilder(args);
           var app = builder.Build();
-          app.UseStaticFiles();
-          app.MapGet("/diag", (IWebHostEnvironment env) =>
+          var webroot = builder.Environment.WebRootPath;
+          Console.WriteLine($"WEBROOT=<{webroot}>");
+          var provider = new PhysicalFileProvider(webroot);
+          foreach (var p in new[] { "ok.txt", ".. /secret.txt", "../secret.txt", ".. \\secret.txt", "%2e%2e%20/secret.txt" })
           {
-              var a = env.WebRootFileProvider.GetFileInfo("ok.txt");
-              var b = env.WebRootFileProvider.GetFileInfo(".. /secret.txt");
-              var c = env.WebRootFileProvider.GetFileInfo("../secret.txt");
-              return Results.Json(new
-              {
-                  webRoot = env.WebRootPath,
-                  ok = new { a.Exists, a.Length, a.PhysicalPath },
-                  spaceSegment = new { b.Exists, b.Length, b.PhysicalPath },
-                  exactDotDot = new { c.Exists, c.Length, c.PhysicalPath }
-              });
+              var full = Path.GetFullPath(Path.Combine(webroot, p));
+              var fi = provider.GetFileInfo(p);
+              Console.WriteLine($"DIAG p=<{p}> full=<{full}> exists=<{fi.Exists}> physical=<{fi.PhysicalPath}>");
+          }
+          Console.Out.Flush();
+          app.UseStaticFiles();
+          app.MapFallback((HttpContext ctx) =>
+          {
+              var raw = ctx.Features.Get<IHttpRequestFeature>()?.RawTarget;
+              return Results.Json(new { path = ctx.Request.Path.Value, raw });
           });
           app.Run();
           '@ | Set-Content -Path (Join-Path $app 'Program.cs')
@@ -119,4 +124,8 @@ jobs:
           RawGet RAW_EXACT '/../secret.txt'
           RawGet RAW_TWO '/..%20/..%20/outside.txt'
           try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
+          Write-Output '--- server stdout ---'
+          if (Test-Path $out) { Get-Content $out }
+          Write-Output '--- server stderr ---'
+          if (Test-Path $err) { Get-Content $err }
           Write-Output 'DONE'
