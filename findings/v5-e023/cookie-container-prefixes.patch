@@ -1,0 +1,69 @@
+diff --git a/src/libraries/System.Net.Primitives/src/System/Net/Cookie.cs b/src/libraries/System.Net.Primitives/src/System/Net/Cookie.cs
+index b0de3cd..f9d7f84 100644
+--- a/src/libraries/System.Net.Primitives/src/System/Net/Cookie.cs
++++ b/src/libraries/System.Net.Primitives/src/System/Net/Cookie.cs
+@@ -482,6 +482,25 @@ namespace System.Net
+                     throw new CookieException(SR.Format(SR.net_cookie_attribute, CookieFields.PortAttributeName, m_port));
+                 }
+             }
++
++            // A cookie whose name begins with a case-insensitive match for "__Secure-"
++            // must be Secure. A "__Host-" cookie must also be host-only and explicitly
++            // scoped to Path=/. These are the user-agent prefix rules in
++            // draft-ietf-httpbis-rfc6265bis section 5.4, steps 20 and 21.
++            if (m_name.StartsWith("__Secure-", StringComparison.OrdinalIgnoreCase))
++            {
++                if (!Secure)
++                {
++                    throw new CookieException(SR.Format(SR.net_cookie_attribute, "Name", m_name));
++                }
++            }
++            else if (m_name.StartsWith("__Host-", StringComparison.OrdinalIgnoreCase))
++            {
++                if (!Secure || !m_domain_implicit || m_path_implicit || m_path != "/")
++                {
++                    throw new CookieException(SR.Format(SR.net_cookie_attribute, "Name", m_name));
++                }
++            }
+         }
+ 
+         // Very primitive test to make sure that the name does not have illegal characters
+diff --git a/src/libraries/System.Net.Primitives/tests/FunctionalTests/CookieContainerTest.cs b/src/libraries/System.Net.Primitives/tests/FunctionalTests/CookieContainerTest.cs
+index 26735bd..ea1265f 100644
+--- a/src/libraries/System.Net.Primitives/tests/FunctionalTests/CookieContainerTest.cs
++++ b/src/libraries/System.Net.Primitives/tests/FunctionalTests/CookieContainerTest.cs
+@@ -150,6 +150,13 @@ namespace System.Net.Primitives.Functional.Tests
+             yield return new object[] { u6, "name11=value11; max-age=invalidmaxage" }; // Invalid max age
+             yield return new object[] { u6, "name11=value11; domain=invaliddomain" }; // Invalid domain
+             yield return new object[] { u6, "name11=value11; port=invalidport" }; // Invalid port
++            yield return new object[] { new Uri("https://url.com"), "__Host-name=value; Domain=url.com; Path=/; Secure" }; // __Host- must be host-only
++            yield return new object[] { new Uri("https://url.com"), "__Host-name=value; Path=/;" }; // __Host- must be Secure
++            yield return new object[] { new Uri("https://url.com"), "__Host-name=value; Secure;" }; // __Host- must have Path=/
++            yield return new object[] { new Uri("https://url.com"), "__Host-name=value; Path=/app; Secure" }; // __Host- must have Path=/
++            yield return new object[] { new Uri("https://url.com"), "__Secure-name=value; Path=/;" }; // __Secure- must be Secure
++            yield return new object[] { new Uri("https://url.com"), "__HOST-name=value; Domain=url.com; Path=/; Secure" }; // Prefix match is case-insensitive
++            yield return new object[] { new Uri("https://url.com"), "__SECURE-name=value; Path=/;" }; // Prefix match is case-insensitive
+         }
+ 
+         [Theory]
+@@ -160,6 +167,20 @@ namespace System.Net.Primitives.Functional.Tests
+             Assert.Throws<CookieException>(() => cc.SetCookies(uri, cookieHeader));
+         }
+ 
++        [Theory]
++        [InlineData("__Host-name=value; Path=/; Secure")]
++        [InlineData("__HOST-name=value; Path=/; Secure")]
++        [InlineData("__Host-name=value; Path=/; Secure; HttpOnly")]
++        [InlineData("__Secure-name=value; Path=/; Secure")]
++        [InlineData("__Secure-name=value; Domain=url.com; Path=/; Secure")]
++        [InlineData("plain-name=value; Domain=url.com; Path=/")]
++        public static void SetCookies_ValidPrefixData_Succeeds(string cookieHeader)
++        {
++            CookieContainer cc = new CookieContainer();
++            cc.SetCookies(new Uri("https://url.com/"), cookieHeader);
++            Assert.Equal(1, cc.Count);
++        }
++
+         [Fact]
+         public static void SetCookies_InvalidInput_Throws()
+         {
