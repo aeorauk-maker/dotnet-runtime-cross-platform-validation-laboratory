@@ -6,6 +6,21 @@ $root = 'C:\inetpub\e004'
 $markerDir = 'C:\ProgramData\e004'
 $marker = Join-Path $markerDir 'marker.txt'
 
+function Get-SharedText([string]$path) {
+    $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $hash = ([BitConverter]::ToString($sha.ComputeHash($fs))).Replace('-','')
+        $fs.Position = 0
+        $sr = New-Object System.IO.StreamReader($fs, [Text.Encoding]::UTF8)
+        $text = $sr.ReadToEnd()
+        $sr.Close()
+        return @{Hash=$hash; Text=$text}
+    } finally {
+        $fs.Close()
+    }
+}
+
 function Say([string]$m) { Write-Output $m }
 
 Say "E004_START_UTC=$([DateTime]::UtcNow.ToString('o'))"
@@ -115,6 +130,7 @@ function Invoke-Probe([string]$site, [string]$label, [string]$method, [string]$u
     $bodyFile = Join-Path $env:RUNNER_TEMP ("e004-body-" + $label + ".txt")
     $headFile = Join-Path $env:RUNNER_TEMP ("e004-head-" + $label + ".txt")
     $curlArgs = @('-s','-D',$headFile,'-o',$bodyFile,'-w','%{http_code}','-X',$method)
+    if ($method -eq 'POST') { $curlArgs += @('-H','Content-Length: 0') }
     if ($override) { $curlArgs += @('-H',"X-Http-Method-Override: $override") }
     $curlArgs += $url
     $code = & curl.exe @curlArgs
@@ -159,6 +175,12 @@ foreach ($site in @('e004b11','e004b10','e004a11')) {
     Invoke-Probe $site 'post_override_delete_repeat' 'POST' "$base/items/1" 'DELETE'
 }
 
+Say '--- stop sites to flush logs ---'
+foreach ($s in @('e004b11','e004b10','e004a11')) {
+    & $appcmd stop site /site.name:$s 2>&1 | ForEach-Object { Say "SITSTOP=$_" }
+}
+Start-Sleep -Seconds 2
+
 Say '--- I stop web config evidence ---'
 foreach ($s in @('e004b11','e004b10','e004a11')) {
     Say "SITE=$s"
@@ -171,8 +193,9 @@ foreach ($s in @('e004b11','e004b10','e004a11')) {
         if (Test-Path $logDir) {
             $f = Get-ChildItem $logDir -Filter *.log | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($f) {
-                Say "W3C_FILE=$($f.FullName) SHA256=$((Get-FileHash $f.FullName -Algorithm SHA256).Hash)"
-                Get-Content $f.FullName | Where-Object { $_ -match '/items/1|/health' } | ForEach-Object { Say "W3C_LINE=$_" }
+                $shared = Get-SharedText $f.FullName
+                Say "W3C_FILE=$($f.FullName) SHA256=$($shared.Hash)"
+                $shared.Text -split "`r?`n" | Where-Object { $_ -match '/items/1|/health' } | ForEach-Object { Say "W3C_LINE=$_" }
             }
         }
     }
