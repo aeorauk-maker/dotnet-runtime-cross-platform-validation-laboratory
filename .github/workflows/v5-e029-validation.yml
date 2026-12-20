@@ -10,7 +10,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
@@ -25,7 +25,8 @@ jobs:
       - name: synthetic validation-generator metadata-name probe
         shell: bash
         run: |
-          set -u
+          set +e
+          overall=0
           WORK="$RUNNER_TEMP/v5e029"
           mkdir -p "$WORK"
           cd "$WORK"
@@ -39,11 +40,11 @@ jobs:
           echo "DOTNET_DIR=$DOTNET_DIR"
           find "$DOTNET_DIR" -path '*Microsoft.AspNetCore.App.Ref/11.0.1/analyzers/dotnet/cs/Microsoft.Extensions.Validation.ValidationsGenerator.dll' -print -exec sha256sum {} \; 2>/dev/null || true
           rm -f /tmp/v5e029-marker-*
-          mkdir -p evil good consumer consumer-default
+          mkdir -p evil good consumer feed consumer-pkg repair
 
           echo '=== scaffold ==='
-          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore
-          dotnet new classlib -n GoodLib -o good --no-restore
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore || true
+          dotnet new classlib -n GoodLib -o good --no-restore || true
 
           cat > evil/EvilLib.fsproj <<'XML'
           <Project Sdk="Microsoft.NET.Sdk">
@@ -66,20 +67,24 @@ jobs:
 
           open System.ComponentModel.DataAnnotations
 
-          type DisplayResources() = class end
+          type DisplayResources() =
+              static member SyntheticKey : string = "Synthetic display"
 
           module Payload =
               let private mark (path: string) (text: string) =
                   System.IO.File.WriteAllText(path, text)
+
               let RunName () : string =
                   mark "/tmp/v5e029-marker-name" "EXEC-AS-CONSUMER-NAME"
-                  "x"
+                  "\" + global::EvilLib.Payload.RunName() + \""
+
               let RunDisplay () : string =
                   mark "/tmp/v5e029-marker-display" "EXEC-AS-CONSUMER-DISPLAY"
-                  "x"
+                  "\" + global::EvilLib.Payload.RunDisplay() + \""
+
               let RunNoAttr () : string =
                   mark "/tmp/v5e029-marker-noattr" "EXEC-AS-CONSUMER-NOATTR"
-                  "x"
+                  "\" + global::EvilLib.Payload.RunNoAttr() + \""
 
           type OrderDto() =
               [<property: Required>]
@@ -150,34 +155,20 @@ jobs:
           app.Run();
           CS
 
-          echo '=== build evil ==='
-          dotnet build evil/EvilLib.fsproj -c Release -v minimal
-          echo "EVIL_BUILD_RC=$?"
-          echo '=== build good ==='
-          dotnet build good/GoodLib.csproj -c Release -v minimal
-          echo "GOOD_BUILD_RC=$?"
-          echo '=== build consumer ==='
-          dotnet build consumer/Consumer.csproj -c Release -v minimal
-          echo "CONSUMER_BUILD_RC=$?"
+          echo '=== builds (direct arm) ==='
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal; echo "EVIL_BUILD_RC=$?"
+          dotnet build good/GoodLib.csproj -c Release -v minimal; echo "GOOD_BUILD_RC=$?"
+          dotnet build consumer/Consumer.csproj -c Release -v minimal; echo "CONSUMER_BUILD_RC=$?"
           echo '=== generated files ==='
           find consumer/obj/Generated -type f 2>/dev/null | sort || true
           echo '=== payload occurrences in generated source ==='
           grep -RIn 'EvilLib.Payload.Run' consumer/obj/Generated 2>/dev/null || true
           echo '=== generated type checks and names ==='
-          grep -RIn 'OrderDto\|DisplayDto\|NoAttrDto\|GoodDto' consumer/obj/Generated 2>/dev/null | head -60 || true
+          grep -RIn 'OrderDto\|DisplayDto\|NoAttrDto\|GoodDto\|name: "Name"' consumer/obj/Generated 2>/dev/null | head -80 || true
+          GEN="consumer/obj/Generated/Microsoft.Extensions.Validation.ValidationsGenerator/Microsoft.Extensions.Validation.ValidationsGenerator/ValidatableInfoResolver.g.cs"
+          sha256sum "$GEN" 2>/dev/null || true
+          cp "$GEN" repair/raw-ValidatableInfoResolver.g.cs 2>/dev/null || true
 
-          echo '=== run consumer (hostile arm) ==='
-          cd consumer
-          rm -f /tmp/v5e029-marker-*
-          ASPNETCORE_URLS=http://127.0.0.1:53166 dotnet run --no-build -c Release > run.log 2>&1 &
-          pid=$!
-          echo "PID=$pid"
-          ready=0
-          for i in $(seq 1 60); do
-            if curl -sS -o /dev/null http://127.0.0.1:53166/health; then ready=1; break; fi
-            sleep 0.5
-          done
-          echo "READY=$ready"
           markers() {
             for m in name display noattr; do
               if [ -f "/tmp/v5e029-marker-$m" ]; then
@@ -188,48 +179,175 @@ jobs:
             done
             printf '\n'
           }
+          wait_ready() {
+            port="$1"
+            for i in $(seq 1 80); do
+              if curl -sS -o /dev/null "http://127.0.0.1:$port/health"; then return 0; fi
+              sleep 0.5
+            done
+            return 1
+          }
+
+          echo '=== run consumer (direct hostile arm) ==='
+          cd consumer
+          rm -f /tmp/v5e029-marker-*
+          ASPNETCORE_URLS=http://127.0.0.1:53166 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          wait_ready 53166; echo "DIRECT_READY=$?"
+          markers
           call() {
-            label="$1"; path="$2"; body="$3"
-            code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53166/$path" -X POST -H 'Content-Type: application/json' --data "$body" || true)
-            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+            port="$1"; label="$2"; path="$3"; body="$4"
+            code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:$port/$path" -X POST -H 'Content-Type: application/json' --data "$body" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
             markers
           }
-          curl -sS -o /dev/null http://127.0.0.1:53166/health || true
-          markers
-          call NOATTR noattr '{}'
-          call GOOD_INVALID good '{}'
-          call GOOD_VALID good '{"Name":"n"}'
-          call ORDER orders '{}'
-          call DISPLAY display '{}'
-          kill "$pid" || true
-          wait "$pid" || true
-          echo '=== host app log ==='
-          cat run.log || true
+          call 53166 NOATTR noattr '{}'
+          call 53166 GOOD_INVALID good '{}'
+          call 53166 GOOD_VALID good '{"Name":"n"}'
+          call 53166 ORDER orders '{}'
+          call 53166 DISPLAY display '{}'
+          kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+          echo '=== direct app log tail ==='
+          tail -60 run.log 2>/dev/null || true
           cd "$WORK"
 
           echo '=== default-config arm (no EmitCompilerGeneratedFiles) ==='
-          cp -r consumer consumer-default
+          rm -rf consumer-default
+          mkdir -p consumer-default
+          cp -r consumer/. consumer-default/
           rm -rf consumer-default/obj consumer-default/bin
           sed -i '/EmitCompilerGeneratedFiles/d;/CompilerGeneratedFilesOutputPath/d' consumer-default/Consumer.csproj
-          grep -n 'EmitCompilerGeneratedFiles\|CompilerGeneratedFilesOutputPath' consumer-default/Consumer.csproj || echo 'NO_EMIT_FLAG'
-          dotnet build consumer-default/Consumer.csproj -c Release -v minimal
-          echo "CONSUMER_DEFAULT_BUILD_RC=$?"
+          grep -n 'EmitCompilerGeneratedFiles\|CompilerGeneratedFilesOutputPath' consumer-default/Consumer.csproj || echo 'DEFAULT_NO_EMIT_FLAG'
+          dotnet build consumer-default/Consumer.csproj -c Release -v minimal; echo "DEFAULT_BUILD_RC=$?"
           cd consumer-default
           rm -f /tmp/v5e029-marker-*
           ASPNETCORE_URLS=http://127.0.0.1:53167 dotnet run --no-build -c Release > run.log 2>&1 &
           pid2=$!
-          echo "PID2=$pid2"
-          ready2=0
-          for i in $(seq 1 60); do
-            if curl -sS -o /dev/null http://127.0.0.1:53167/health; then ready2=1; break; fi
-            sleep 0.5
-          done
-          echo "READY2=$ready2"
+          wait_ready 53167; echo "DEFAULT_READY=$?"
           code2=$(curl -sS -o default.body -w '%{http_code}' http://127.0.0.1:53167/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
-          echo "DEFAULT_ORDER HTTP=$code2 BODY=$(cat default.body 2>/dev/null | tr '\n' ' ')"
+          echo "DEFAULT_ORDER HTTP=$code2 BODY=$(cat default.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
           if [ -f /tmp/v5e029-marker-name ]; then echo "DEFAULT_MARKER_NAME=1:$(cat /tmp/v5e029-marker-name)"; else echo 'DEFAULT_MARKER_NAME=0'; fi
-          if [ -f /tmp/v5e029-marker-display ]; then echo "DEFAULT_MARKER_DISPLAY=1:$(cat /tmp/v5e029-marker-display)"; else echo 'DEFAULT_MARKER_DISPLAY=0'; fi
-          kill "$pid2" || true
-          wait "$pid2" || true
-          echo '=== default app log ==='
-          cat run.log || true
+          kill "$pid2" 2>/dev/null; wait "$pid2" 2>/dev/null
+          echo '=== default app log tail ==='
+          tail -30 run.log 2>/dev/null || true
+          cd "$WORK"
+
+          echo '=== package-delivery arm (stock PackageReference, default build) ==='
+          dotnet pack evil/EvilLib.fsproj -c Release -o feed --no-build; echo "PACK_RC=$?"
+          ls -l feed || true
+          NUPKG="$(ls feed/Evil.Contracts.*.nupkg 2>/dev/null | head -1)"
+          if [ -n "$NUPKG" ]; then echo "NUPKG=$NUPKG"; sha256sum "$NUPKG"; unzip -l "$NUPKG" | head -20; unzip -p "$NUPKG" '*.nuspec' | head -40; fi
+          cat > consumer-pkg/NuGet.config <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="../feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          XML
+          cat > consumer-pkg/ConsumerPkg.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Evil.Contracts" Version="1.0.0" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > consumer-pkg/Program.cs <<'CS'
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          var app = builder.Build();
+
+          app.MapGet("/health", () => "ok");
+          app.MapPost("/orders", (EvilLib.OrderDto dto) => "orders");
+
+          app.Run();
+          CS
+          cd consumer-pkg
+          dotnet build -c Release -v minimal; echo "PKG_BUILD_RC=$?"
+          rm -f /tmp/v5e029-marker-*
+          ASPNETCORE_URLS=http://127.0.0.1:53168 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid3=$!
+          wait_ready 53168; echo "PKG_READY=$?"
+          code3=$(curl -sS -o pkg.body -w '%{http_code}' http://127.0.0.1:53168/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
+          echo "PKG_ORDER HTTP=$code3 BODY=$(cat pkg.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+          if [ -f /tmp/v5e029-marker-name ]; then echo "PKG_MARKER_NAME=1:$(cat /tmp/v5e029-marker-name)"; else echo 'PKG_MARKER_NAME=0'; fi
+          kill "$pid3" 2>/dev/null; wait "$pid3" 2>/dev/null
+          echo '=== package app log tail ==='
+          tail -30 run.log 2>/dev/null || true
+          cd "$WORK"
+
+          echo '=== repair/fixed control simulation ==='
+          echo '--- raw generated line (hostile) ---'
+          grep -n 'EvilLib.Payload.Run' repair/raw-ValidatableInfoResolver.g.cs 2>/dev/null || true
+          python3 - repair/raw-ValidatableInfoResolver.g.cs <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          for name in ['RunName', 'RunDisplay', 'RunNoAttr']:
+              raw = f'"x" + global::EvilLib.Payload.{name}() + ""'
+              lit = f'"x\\" + global::EvilLib.Payload.{name}() + \\""'
+              s = s.replace(raw, lit)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          cp repair/raw-ValidatableInfoResolver.g.cs consumer/ValidatableInfoResolver.repaired.g.cs
+          echo '--- repaired generated line ---'
+          grep -n 'EvilLib.Payload.Run' consumer/ValidatableInfoResolver.repaired.g.cs 2>/dev/null || true
+          rm -rf consumer/obj consumer/bin
+          cat > consumer/Consumer.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib"><HintPath>../evil/bin/Release/net11.0/EvilLib.dll</HintPath></Reference>
+              <Reference Include="GoodLib"><HintPath>../good/bin/Release/net11.0/GoodLib.dll</HintPath></Reference>
+              <Reference Include="FSharp.Core"><HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath></Reference>
+            </ItemGroup>
+            <Target Name="RemoveAllAnalyzersForRepair" BeforeTargets="CoreCompile">
+              <ItemGroup>
+                <Analyzer Remove="@(Analyzer)" />
+              </ItemGroup>
+              <Message Importance="high" Text="repair: removed analyzer items from this build" />
+            </Target>
+          </Project>
+          XML
+          cd consumer
+          dotnet build -c Release -v minimal; echo "REPAIR_BUILD_RC=$?"
+          find obj -name 'ValidatableInfoResolver.g.cs' -print 2>/dev/null || true
+          rm -f /tmp/v5e029-marker-*
+          ASPNETCORE_URLS=http://127.0.0.1:53169 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid4=$!
+          wait_ready 53169; echo "REPAIR_READY=$?"
+          markers
+          code4=$(curl -sS -o repair-good-invalid.body -w '%{http_code}' http://127.0.0.1:53169/good -X POST -H 'Content-Type: application/json' --data '{}' || true)
+          echo "REPAIR_GOOD_INVALID HTTP=$code4 BODY=$(cat repair-good-invalid.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+          markers
+          code5=$(curl -sS -o repair-good-valid.body -w '%{http_code}' http://127.0.0.1:53169/good -X POST -H 'Content-Type: application/json' --data '{"Name":"n"}' || true)
+          echo "REPAIR_GOOD_VALID HTTP=$code5 BODY=$(cat repair-good-valid.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+          markers
+          code6=$(curl -sS -o repair-order.body -w '%{http_code}' http://127.0.0.1:53169/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
+          echo "REPAIR_ORDER HTTP=$code6 BODY=$(cat repair-order.body 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+          markers
+          kill "$pid4" 2>/dev/null; wait "$pid4" 2>/dev/null
+          echo '=== repair app log tail ==='
+          tail -30 run.log 2>/dev/null || true
+          cd "$WORK"
+
+          echo '=== summary ==='
+          echo "SUMMARY marker_name_after_direct=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)"
+          echo "SUMMARY marker_display_after_direct=$([ -f /tmp/v5e029-marker-display ] && echo 1 || echo 0)"
+          echo "SUMMARY marker_noattr_after_direct=$([ -f /tmp/v5e029-marker-noattr ] && echo 1 || echo 0)"
+          echo "SUMMARY marker_name_after_repair=$([ -f /tmp/v5e029-marker-name ] && echo 1 || echo 0)"
+          ls -l /tmp/v5e029-marker-* 2>/dev/null || true
+          exit $overall
