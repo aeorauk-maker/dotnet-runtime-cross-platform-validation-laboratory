@@ -1,0 +1,206 @@
+name: v5-e011-r2 validation bypass to admin cookie
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e011-r2.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Run validation bypass to cookie-auth admin chain on served SDK
+        shell: bash
+        run: |
+          set +e
+          WORK="$RUNNER_TEMP/v5e011auth"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using System.ComponentModel.DataAnnotations;
+          using System.Security.Claims;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+          using Microsoft.AspNetCore.Authentication;
+          using Microsoft.AspNetCore.Authentication.Cookies;
+          using Microsoft.AspNetCore.Authorization;
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+              .AddCookie(options =>
+              {
+                  options.Events.OnRedirectToLogin = ctx =>
+                  {
+                      ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                      return Task.CompletedTask;
+                  };
+                  options.Events.OnRedirectToAccessDenied = ctx =>
+                  {
+                      ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                      return Task.CompletedTask;
+                  };
+              });
+          builder.Services.AddAuthorization();
+          var app = builder.Build();
+          app.UseAuthentication();
+          app.UseAuthorization();
+
+          app.MapGet("/meta", () => Results.Json(new
+          {
+              runtime = Environment.Version.ToString(),
+              defaultIncludeFields = new JsonSerializerOptions().IncludeFields,
+              cookieAuthAssembly = typeof(CookieAuthenticationDefaults).Assembly.GetName().Version?.ToString(),
+              authorizationAssembly = typeof(AuthorizationPolicyBuilder).Assembly.GetName().Version?.ToString(),
+              validationAssembly = typeof(Microsoft.Extensions.Validation.ValidationOptions).Assembly.GetName().Version?.ToString(),
+          }));
+
+          app.MapPost("/signup-property", async (HttpContext http, PropertyEnvelope e) =>
+          {
+              var claims = new[] { new Claim(ClaimTypes.Name, e.Name), new Claim(ClaimTypes.Role, e.Role) };
+              var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+              await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+              return Results.Json(new { signedIn = true, name = e.Name, role = e.Role });
+          });
+
+          app.MapPost("/signup-field", async (HttpContext http, FieldEnvelope e) =>
+          {
+              var claims = new[] { new Claim(ClaimTypes.Name, e.Name), new Claim(ClaimTypes.Role, e.Role) };
+              var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+              await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+              return Results.Json(new { signedIn = true, name = e.Name, role = e.Role });
+          });
+
+          app.MapPost("/signup-plainfield", async (HttpContext http, PlainFieldEnvelope e) =>
+          {
+              var claims = new[] { new Claim(ClaimTypes.Name, e.Name), new Claim(ClaimTypes.Role, e.Role) };
+              var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+              await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+              return Results.Json(new { signedIn = true, name = e.Name, role = e.Role });
+          });
+
+          app.MapGet("/admin", (HttpContext http) =>
+          {
+              var user = http.User;
+              return Results.Json(new
+              {
+                  admin = true,
+                  name = user.Identity?.Name,
+                  role = user.FindFirst(ClaimTypes.Role)?.Value,
+                  secret = "v5e011-synthetic-admin-secret",
+              });
+          }).RequireAuthorization(policy => policy.RequireRole("admin"));
+
+          app.Run();
+
+          public class PropertyEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [AllowedValues("user")] public string Role { get; set; } = "user";
+          }
+
+          public class FieldEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [JsonInclude]
+              [AllowedValues("user")]
+              public string Role = "user";
+          }
+
+          public class PlainFieldEnvelope
+          {
+              [Required] public string Name { get; set; } = "";
+              [AllowedValues("user")]
+              public string Role = "user";
+          }
+
+          public partial class Program { }
+          CS
+          echo '--- versions ---'
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release || true
+          dotnet build -c Release --nologo -v:minimal > build.log 2>&1
+          BUILD_RC=$?
+          cat build.log
+          echo "BUILD_RC=$BUILD_RC"
+          echo "ASP_WARNINGS=$(grep -c 'warning ASP' build.log)"
+          grep 'warning ASP' build.log || true
+          if [ "$BUILD_RC" -ne 0 ]; then exit 1; fi
+          ASPNETCORE_URLS=http://127.0.0.1:53172 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null http://127.0.0.1:53172/meta; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "READY=$ready"
+          METACODE=$(curl -sS -o meta.body -w '%{http_code}' http://127.0.0.1:53172/meta || true)
+          printf 'META HTTP=%s BODY=%s\n' "$METACODE" "$(cat meta.body 2>/dev/null | tr '\n' ' ')"
+          signup() {
+            label="$1"; path="$2"; body="$3"; jar="$4"
+            rm -f "$jar"
+            code=$(curl -sS -o "$label.body" -w '%{http_code}' -c "$jar" "http://127.0.0.1:53172/$path" -X POST -H 'Content-Type: application/json' --data "$body" || true)
+            cookie=NO
+            if grep -q 'AspNetCore.Cookies' "$jar" 2>/dev/null; then cookie=YES; fi
+            printf '%s HTTP=%s COOKIE=%s BODY=%s\n' "$label" "$code" "$cookie" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+          }
+          admin_get() {
+            label="$1"; jar="$2"
+            if [ -n "$jar" ]; then
+              code=$(curl -sS -o "$label.body" -w '%{http_code}' -b "$jar" "http://127.0.0.1:53172/admin" || true)
+            else
+              code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53172/admin" || true)
+            fi
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+          }
+          admin_get UNAUTH_ADMIN ""
+          signup PROPERTY_ADMIN_SIGNUP signup-property '{"Name":"n","Role":"admin"}' prop-admin.jar
+          admin_get PROPERTY_ADMIN_ADMIN prop-admin.jar
+          signup PROPERTY_USER_SIGNUP signup-property '{"Name":"n","Role":"user"}' prop-user.jar
+          admin_get PROPERTY_USER_ADMIN prop-user.jar
+          signup FIELD_ADMIN_SIGNUP signup-field '{"Name":"n","Role":"admin"}' field-admin.jar
+          admin_get FIELD_ADMIN_ADMIN field-admin.jar
+          signup FIELD_USER_SIGNUP signup-field '{"Name":"n","Role":"user"}' field-user.jar
+          admin_get FIELD_USER_ADMIN field-user.jar
+          signup PLAINFIELD_ADMIN_SIGNUP signup-plainfield '{"Name":"n","Role":"admin"}' plain-admin.jar
+          admin_get PLAINFIELD_ADMIN_ADMIN plain-admin.jar
+          kill "$pid" || true
+          wait "$pid" || true
+      - name: Print app log
+        if: always()
+        shell: bash
+        run: |
+          echo '--- app log ---'
+          cat "$RUNNER_TEMP/v5e011auth/run.log" 2>/dev/null || true
