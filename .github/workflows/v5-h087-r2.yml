@@ -58,7 +58,7 @@ jobs:
           using Microsoft.AspNetCore.Mvc;
 
           var builder = WebApplication.CreateBuilder(args);
-          builder.Services.AddControllers(options =>
+          builder.Services.AddControllersWithViews(options =>
           {
               options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
           });
