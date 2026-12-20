@@ -115,6 +115,7 @@ jobs:
           cat > Program.cs <<'EOF'
           using System;
           using System.Globalization;
+          using System.Linq;
           using System.Resources;
           internal static class Program
           {
@@ -130,6 +131,7 @@ jobs:
                   catch (Exception e)
                   {
                       Console.WriteLine("EX " + e.GetType().Name + ": " + e.Message);
+                      Console.WriteLine("resassemblies=" + string.Join("|", AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name).Where(n => n != null && (n.Contains("resources") || n == "EvilSat" || n == "App"))));
                   }
               }
           }
