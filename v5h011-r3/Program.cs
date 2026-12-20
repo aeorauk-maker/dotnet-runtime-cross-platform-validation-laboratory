@@ -30,6 +30,8 @@ internal static class Program
     private static int s_idnChangedProviderAccepted;
     private static int s_idnChangedFixedAccepted;
     private static int s_idnChangedOrdinalIgnoreAccepted;
+    private static int s_idnChangedNonPunycode;
+    private static int s_idnChangedValidVaultName;
     private static int s_idnChangedDefault;
     private static int s_idnChangedDefaultAccepted;
     private static int s_sameHostAccepted;
@@ -192,6 +194,7 @@ internal static class Program
         Console.WriteLine($"HOST_CHANGED_PROVIDER_ACCEPTED_DEFAULT={s_idnChangedDefaultAccepted}");
         Console.WriteLine($"HOST_CHANGED_FIXED_ENDPOINT_POLICY_ACCEPTED_CUSTOM={s_idnChangedFixedAccepted}");
         Console.WriteLine($"HOST_CHANGED_ORDINALIGNORE_EQ_CUSTOM={s_idnChangedOrdinalIgnoreAccepted}");
+        Console.WriteLine($"HOST_CHANGED_NON_PUNYCODE={s_idnChangedNonPunycode} HOST_CHANGED_VALID_VAULT_NAME={s_idnChangedValidVaultName}");
         Console.WriteLine($"SAME_HOST_ACCEPTED_CUSTOM={s_sameHostAccepted} SAME_HOST_PROVIDER_ACCEPTED={s_sameHostProviderAccepted} SAME_HOST_KEYNAME_CHANGED={s_sameHostKeyNameChanged}");
         Console.WriteLine($"REPAIR_ORDINALIGNORE_ACCEPTED={s_acceptedOrdinalIgnore} OF_GUARD_ACCEPTED={s_guardAccepted}");
         Console.WriteLine($"REPAIR_ORDINAL_EXACT_ACCEPTED={s_acceptedOrdinal}");
@@ -429,6 +432,8 @@ internal static class Program
                 if (providerAccepted) s_idnChangedProviderAccepted++;
                 if (fixedAccepted) s_idnChangedFixedAccepted++;
                 if (ordIgnore) s_idnChangedOrdinalIgnoreAccepted++;
+                if (!idn.Contains("xn--", StringComparison.OrdinalIgnoreCase)) s_idnChangedNonPunycode++;
+                if (IsValidAzureVaultName(idn.Split('.')[0])) s_idnChangedValidVaultName++;
                 s_hostChangeRows.Add($"HOSTCHANGE kind={e.Kind} cp=U+{e.Cp:X4} target={Escape(e.Target)} ordIgnoreEq={ordIgnore} rawHostChanged={rawHostChanged} providerOld={(providerAccepted ? "ACCEPT" : "REJECT")} providerFixed={(fixedAccepted ? "ACCEPT" : "REJECT")} parsedHostChanged={parsedHostChanged} idnHost={EscapeHost(idn)} rawHost={EscapeHost(rawHost)}");
             }
         }
@@ -568,6 +573,20 @@ internal static class Program
         {
             return null;
         }
+    }
+
+    private static bool IsValidAzureVaultName(string name)
+    {
+        if (name.Length < 3 || name.Length > 24) return false;
+        if (!char.IsAsciiLetter(name[0])) return false;
+        if (!char.IsAsciiLetterOrDigit(name[^1])) return false;
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (!char.IsAsciiLetterOrDigit(c) && c != '-') return false;
+            if (c == '-' && i > 0 && name[i - 1] == '-') return false;
+        }
+        return true;
     }
 
     private static bool IsHostSafe(string text)
