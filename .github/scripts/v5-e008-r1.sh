@@ -38,6 +38,36 @@ cat > appsettings.json <<'JSON'
 }
 JSON
 
+mkdir -p Pages/Shared
+cat > Pages/Shared/_LoginPartial.cshtml <<'CSHTML'
+@using Microsoft.AspNetCore.Identity
+@inject SignInManager<IdentityUser> SignInManager
+@inject UserManager<IdentityUser> UserManager
+
+<ul class="navbar-nav">
+@if (SignInManager.IsSignedIn(User))
+{
+    <li class="nav-item">
+        <a class="nav-link text-dark text-break" asp-area="Identity" asp-page="/Account/Manage/Index" title="Manage">Hello @User.Identity?.Name!</a>
+    </li>
+    <li class="nav-item">
+        <form class="form-inline" asp-area="Identity" asp-page="/Account/Logout" asp-route-returnUrl="@Url.Page("/Index", new { area = "" })">
+            <button type="submit" class="nav-link btn btn-link text-dark">Logout</button>
+        </form>
+    </li>
+}
+else
+{
+    <li class="nav-item">
+        <a class="nav-link text-dark" asp-area="Identity" asp-page="/Account/Register">Register</a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link text-dark" asp-area="Identity" asp-page="/Account/Login">Login</a>
+    </li>
+}
+</ul>
+CSHTML
+
 cat > Program.cs <<'CS'
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -288,6 +318,10 @@ PY
     identity_flow ID_${MODE^^} allowed.example alt.example "$PORT"
   fi
 
+  if grep -qi "exception" "run-$MODE.log" 2>/dev/null; then
+    echo "V5E008 TAG=$TAG MODE=$MODE APP_EXCEPTION"
+    grep -i -A 4 "exception" "run-$MODE.log" | head -40
+  fi
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 }
