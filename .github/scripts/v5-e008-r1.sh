@@ -122,8 +122,8 @@ app.MapGet("/diag/password", async (UserManager<IdentityUser> um) =>
 {
     var u = await um.FindByEmailAsync("victim@example.com");
     if (u is null) return Results.Text("NOUSER");
-    var a = await um.CheckPasswordAsync(u, "InitialSynthetic1");
-    var b = await um.CheckPasswordAsync(u, "SecondSynthetic1");
+    var a = await um.CheckPasswordAsync(u, "InitialSynthetic1!");
+    var b = await um.CheckPasswordAsync(u, "SecondSynthetic1!");
     return Results.Text($"INITIAL_OK={a}|NEW_OK={b}");
 });
 app.MapRazorPages();
@@ -136,7 +136,7 @@ using (var scope = app.Services.CreateScope())
     if (await um.FindByEmailAsync("victim@example.com") is null)
     {
         var u = new IdentityUser { UserName = "victim@example.com", Email = "victim@example.com", EmailConfirmed = true };
-        var r = await um.CreateAsync(u, "InitialSynthetic1");
+        var r = await um.CreateAsync(u, "InitialSynthetic1!");
         Console.WriteLine($"SEED_OK={r.Succeeded}");
         foreach (var e in r.Errors) Console.WriteLine($"SEED_ERR={e.Description}");
     }
@@ -249,6 +249,7 @@ identity_flow() {
   loc=$(grep -i '^location:' headers.txt | tr -d '\r' | head -1)
   echo "V5E008 TAG=$TAG MODE=$MODE $label POST HTTP=$postcode $loc"
   curl -sS -o email.html -H 'Host: allowed.example' "http://127.0.0.1:$port/last-email" >/dev/null 2>&1 || true
+  echo "V5E008 TAG=$TAG MODE=$MODE $label EMAIL_LEN=$(wc -c < email.html 2>/dev/null || echo 0)"
   link=$(LINK_OF email.html)
   lhost=$(HOST_OF "$link")
   echo "V5E008 TAG=$TAG MODE=$MODE $label LINK=$link"
@@ -273,6 +274,8 @@ run_mode() {
     return 1
   fi
 
+  grep -E 'SEED_OK|SEED_ERR' "run-$MODE.log" 2>/dev/null | while read -r l; do echo "V5E008 TAG=$TAG MODE=$MODE APP $l"; done
+  req USERSTATE /diag/password allowed.example "" "$PORT"
   req RAW_ALLOWED /host allowed.example "" "$PORT"
   req XFWD_ALT /host allowed.example alt.example "$PORT"
   req ROUTE_ADMIN_NO_XFH /admin allowed.example "" "$PORT"
@@ -293,7 +296,7 @@ print(urllib.parse.parse_qs(u.query).get("code",[""])[0])
 PY
 )
       echo "V5E008 TAG=$TAG MODE=$MODE ID_XFWD CODE_LEN=${#code}"
-      local rjar="jar-reset.txt" rhdr rcode rpage rtok rcodeval rpost rloc newpw="SecondSynthetic1"
+      local rjar="jar-reset.txt" rhdr rcode rpage rtok rcodeval rpost rloc newpw="SecondSynthetic1!"
       rm -f "$rjar" reset.html rheaders.txt
       rpage=$(curl -sS -o reset.html -w '%{http_code}' -c "$rjar" -b "$rjar" -H 'Host: allowed.example' --get --data-urlencode "code=$code" "http://127.0.0.1:$PORT/Identity/Account/ResetPassword" || true)
       rtok=$(TOKEN_OF reset.html)
