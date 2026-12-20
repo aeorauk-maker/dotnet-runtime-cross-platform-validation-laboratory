@@ -1,0 +1,308 @@
+name: v5-e006-r1
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e006-r1.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+      - name: build probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/v5e006"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cat > "$WORK/probe.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>v5e006probe</AssemblyName>
+              <NoWarn>CA1416</NoWarn>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > "$WORK/Program.cs" <<'CS'
+          using System;
+          using System.Globalization;
+          using System.IO;
+          using System.IO.Compression;
+          using System.Linq;
+          using System.Reflection;
+          using System.Runtime.Loader;
+          using System.Threading;
+          using System.Threading.Tasks;
+
+          static class Probe
+          {
+              static void P(string k, object v) => Console.WriteLine(k + "=" + (v?.ToString() ?? "null"));
+              static string Flat(Exception e) => e == null ? "null" : e.GetType().FullName + ": " + e.Message;
+              static string Esc(string s) => s == null ? "null" : s.Replace("\u00AD", "<U+00AD>");
+              static string ModeOf(string p) => !File.Exists(p) ? "missing" : Convert.ToString((int)File.GetUnixFileMode(p), 8).PadLeft(4, '0');
+              static string ModeOfDir(string p) => !Directory.Exists(p) ? "missing" : Convert.ToString((int)File.GetUnixFileMode(p), 8).PadLeft(4, '0');
+
+              static void AddEntry(ZipArchive z, string name, string content)
+              {
+                  ZipArchiveEntry e = z.CreateEntry(name);
+                  using StreamWriter w = new(e.Open());
+                  w.Write(content);
+              }
+
+              static void Main(string[] args)
+              {
+                  string mode = args.Length > 0 ? args[0] : "extract";
+                  if (mode == "setup") { Setup(args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("WORK")); return; }
+                  Extract();
+              }
+
+              static void Setup(string work)
+              {
+                  string tempRoot = Directory.CreateTempSubdirectory("v5e006-").FullName;
+                  string packRoot = Path.Combine(tempRoot, "v5e006pack-1.0.0-extracted");
+                  Directory.CreateDirectory(packRoot);
+                  string adv = Path.Combine(tempRoot, "dotnet-sdk-advertising-temp");
+                  Directory.CreateDirectory(adv);
+                  Directory.CreateDirectory(Path.Combine(adv, "v5e006manifest.nupkg-extracted"));
+                  string canary = "/root/v5e006-canary";
+                  string canary10 = "/root/v5e006-canary-10";
+                  File.WriteAllText(canary, "synthetic");
+                  File.SetUnixFileMode(canary, (UnixFileMode)Convert.ToInt32("600", 8));
+                  File.WriteAllText(canary10, "synthetic");
+                  File.SetUnixFileMode(canary10, (UnixFileMode)Convert.ToInt32("600", 8));
+                  string stockSibling = packRoot + "\u00AD";
+                  string tempRootSibling = tempRoot + "\u00AD";
+                  string sharedBase = "/tmp/v5e006-shared";
+                  string sharedRoot = sharedBase + "/v5e006pack-1.0.0-extracted";
+                  string sharedSibling = sharedRoot + "\u00AD";
+                  string[] lines = {
+                      "TEMP_ROOT='" + tempRoot + "'",
+                      "PACK_ROOT='" + packRoot + "'",
+                      "STOCK_SIBLING='" + stockSibling + "'",
+                      "TEMP_ROOT_SIBLING='" + tempRootSibling + "'",
+                      "TEMP_PACKS_DIR='" + adv + "'",
+                      "SHARED_BASE='" + sharedBase + "'",
+                      "SHARED_ROOT='" + sharedRoot + "'",
+                      "SHARED_SIBLING='" + sharedSibling + "'",
+                      "CANARY='" + canary + "'",
+                      "CANARY10='" + canary10 + "'"
+                  };
+                  File.WriteAllLines("/tmp/v5e006-paths.env", lines);
+                  P("TEMP_ROOT", tempRoot);
+                  P("PACK_ROOT", packRoot);
+                  P("TEMP_ROOT_MODE", ModeOfDir(tempRoot));
+                  P("PACK_ROOT_MODE", ModeOfDir(packRoot));
+                  P("ADV_DIR_MODE", ModeOfDir(adv));
+                  P("STOCK_SIBLING_EXISTS_AFTER_SETUP", Directory.Exists(stockSibling));
+                  P("CANARY_BEFORE", ModeOf(canary));
+                  P("CANARY10_BEFORE", ModeOf(canary10));
+              }
+
+              static object MakeDirPath(Type t, string s) => Activator.CreateInstance(t, new object[] { s });
+
+              static void Extract()
+              {
+                  string label = Environment.GetEnvironmentVariable("LABEL") ?? "arm";
+                  string sdkVer = Environment.GetEnvironmentVariable("TARGET_SDK");
+                  string targetDir = Environment.GetEnvironmentVariable("TARGET_DIR");
+                  string xmlPath = Environment.GetEnvironmentVariable("XML_PATH");
+                  string extra = Environment.GetEnvironmentVariable("EXTRA_ENTRY");
+                  string canary = Environment.GetEnvironmentVariable("CANARY");
+                  string cultureName = Environment.GetEnvironmentVariable("CULTURE") ?? "en-US";
+                  CultureInfo.CurrentCulture = new CultureInfo(cultureName);
+                  CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture;
+                  Directory.CreateDirectory(targetDir);
+                  string work = Environment.GetEnvironmentVariable("WORK");
+                  string pkgDir = Path.Combine(work, "pkgs");
+                  Directory.CreateDirectory(pkgDir);
+                  string pkg = Path.Combine(pkgDir, label + ".nupkg");
+                  string nuspec = "<package><metadata><id>v5e006pack</id><version>1.0.0</version><authors>x</authors><description>x</description></metadata></package>";
+                  using (FileStream fs = File.Create(pkg))
+                  using (ZipArchive z = new(fs, ZipArchiveMode.Create))
+                  {
+                      AddEntry(z, "v5e006pack.nuspec", nuspec);
+                      if (!string.IsNullOrEmpty(extra))
+                      {
+                          AddEntry(z, extra, "synthetic");
+                      }
+                      AddEntry(z, "data/UnixFilePermissions.xml",
+                          "<FileList><File Path=\"" + xmlPath + "\" Permission=\"777\" /></FileList>");
+                  }
+
+                  AssemblyLoadContext.Default.Resolving += (ctx, name) =>
+                  {
+                      string candidate = Path.Combine(sdkVer, name.Name + ".dll");
+                      return File.Exists(candidate) ? ctx.LoadFromAssemblyPath(candidate) : null;
+                  };
+                  Assembly dotnetAsm = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(sdkVer, "dotnet.dll"));
+                  Type cliType = dotnetAsm.GetType("Microsoft.DotNet.Cli.NuGetPackageDownloader.NuGetPackageDownloader", false);
+                  P("LABEL", label);
+                  P("SDK_VERSION", Path.GetFileName(sdkVer));
+                  P("TYPE_FOUND", cliType != null);
+                  if (cliType == null) return;
+
+                  Type dirPathType = null;
+                  foreach (string f in Directory.GetFiles(sdkVer, "*.dll"))
+                  {
+                      try
+                      {
+                          Assembly a = AssemblyLoadContext.Default.LoadFromAssemblyPath(f);
+                          Type t = a.GetType("Microsoft.Extensions.EnvironmentAbstractions.DirectoryPath", false);
+                          if (t != null) { dirPathType = t; break; }
+                      }
+                      catch { }
+                  }
+                  P("DIRPATH_FOUND", dirPathType != null);
+                  if (dirPathType == null) return;
+
+                  ConstructorInfo ctor = cliType.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
+                      .OrderByDescending(c => c.GetParameters().Length).First();
+                  object[] ctorArgs = new object[ctor.GetParameters().Length];
+                  ctorArgs[0] = MakeDirPath(dirPathType, sdkVer);
+                  for (int i = 1; i < ctorArgs.Length; i++)
+                  {
+                      Type pt = ctor.GetParameters()[i].ParameterType;
+                      if (pt == typeof(bool)) ctorArgs[i] = false;
+                      else if (pt.IsEnum) ctorArgs[i] = Enum.Parse(pt, "normal", true);
+                      else if (pt.IsValueType) ctorArgs[i] = Activator.CreateInstance(pt);
+                      else ctorArgs[i] = null;
+                  }
+                  object inst;
+                  try { inst = ctor.Invoke(ctorArgs); P("CTOR", "ok"); }
+                  catch (Exception ex) { P("CTOR_EX", Flat(ex.InnerException ?? ex)); return; }
+
+                  MethodInfo mi = cliType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                      .Where(m => m.Name == "ExtractPackageAsync").OrderBy(m => m.GetParameters().Length).First();
+                  P("METHOD_PARAMS", string.Join(",", mi.GetParameters().Select(p => p.ParameterType.FullName)));
+                  object[] invokeArgs = new object[mi.GetParameters().Length];
+                  invokeArgs[0] = pkg;
+                  invokeArgs[1] = MakeDirPath(dirPathType, targetDir);
+                  for (int i = 2; i < invokeArgs.Length; i++) invokeArgs[i] = CancellationToken.None;
+
+                  string fullPath = Path.GetFullPath(Path.Combine(targetDir, xmlPath));
+                  string rootPrefix = Path.GetFullPath(targetDir) + Path.DirectorySeparatorChar;
+                  P(label + "_XML_PATH", Esc(xmlPath));
+                  P(label + "_TARGET_DIR", Esc(targetDir));
+                  P(label + "_FULL_PATH", Esc(fullPath));
+                  P(label + "_GUARD_CULTURE", fullPath.StartsWith(rootPrefix, StringComparison.CurrentCulture));
+                  P(label + "_GUARD_ORDINAL", fullPath.StartsWith(rootPrefix, StringComparison.Ordinal));
+                  if (!string.IsNullOrEmpty(canary)) P(label + "_CANARY_BEFORE", ModeOf(canary));
+
+                  try
+                  {
+                      object taskObj = mi.Invoke(inst, invokeArgs);
+                      if (taskObj is Task t) t.GetAwaiter().GetResult();
+                      P(label + "_RESULT", "completed");
+                  }
+                  catch (TargetInvocationException tie)
+                  {
+                      P(label + "_RESULT", "exception:" + Flat(tie.InnerException ?? tie));
+                  }
+                  catch (Exception ex)
+                  {
+                      P(label + "_RESULT", "exception:" + Flat(ex));
+                  }
+                  if (!string.IsNullOrEmpty(canary)) P(label + "_CANARY_AFTER", ModeOf(canary));
+              }
+          }
+          CS
+          cd "$WORK"
+          dotnet build -c Release --nologo -v:minimal
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          echo "PROBE_DLL=$WORK/bin/Release/net11.0/probe.dll" >> "$GITHUB_ENV"
+      - name: permissions and extraction arms
+        shell: bash
+        run: |
+          set -u
+          dotnet --list-sdks
+          SDK_DIRS=$(dotnet --list-sdks)
+          SDK11=$(echo "$SDK_DIRS" | awk '/^11\.0\.101 /{print $2}' | tr -d '[]')
+          SDK10=$(echo "$SDK_DIRS" | awk '/^10\.0\.405 /{print $2}' | tr -d '[]')
+          echo "SDK11=$SDK11"
+          echo "SDK10=$SDK10"
+          export WORK PROBE_DLL
+
+          root_setup() {
+            sudo env PATH="$PATH" DOTNET_ROOT="${DOTNET_ROOT:-}" HOME=/root TMPDIR=/tmp \
+              DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+              dotnet "$PROBE_DLL" setup "$WORK"
+          }
+
+          root_extract() {
+            local label="$1" sdk="$2" target="$3" xml="$4" canary="$5" extra="${6:-}"
+            sudo env PATH="$PATH" DOTNET_ROOT="${DOTNET_ROOT:-}" HOME=/root TMPDIR=/tmp \
+              DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+              WORK="$WORK" TARGET_SDK="$sdk" TARGET_DIR="$target" XML_PATH="$xml" LABEL="$label" \
+              CANARY="$canary" EXTRA_ENTRY="$extra" CULTURE=en-US \
+              dotnet "$PROBE_DLL" extract
+          }
+
+          echo "=== setup as root (Directory.CreateTempSubdirectory workload layout) ==="
+          root_setup
+          . /tmp/v5e006-paths.env
+          echo "TEMP_ROOT_PARENT=$(dirname "$TEMP_ROOT")"
+
+          echo "=== second user attempts ==="
+          sudo -u nobody bash -c 'if mkdir "$1" 2>/dev/null; then echo SECOND_USER_STOCK_SIBLING=CREATED; else echo SECOND_USER_STOCK_SIBLING=DENIED; fi' _ "$STOCK_SIBLING"
+          sudo -u nobody bash -c 'if mkdir "$1/attacker" 2>/dev/null; then echo SECOND_USER_ADVERTISING_TEMP_WRITE=CREATED; else echo SECOND_USER_ADVERTISING_TEMP_WRITE=DENIED; fi' _ "$TEMP_PACKS_DIR"
+          sudo -u nobody bash -c 'if mkdir "$1" 2>/dev/null; then echo SECOND_USER_TEMP_ROOT_SIBLING=CREATED; else echo SECOND_USER_TEMP_ROOT_SIBLING=DENIED; fi' _ "$TEMP_ROOT_SIBLING"
+
+          echo "=== second user prepares non-default shared parent sibling ==="
+          sudo -u nobody bash -c '
+            set -u
+            base="$1"; sib="$2"; canary="$3"
+            mkdir -p "$base"
+            if mkdir "$sib" 2>/dev/null; then echo SECOND_USER_SHARED_SIBLING=CREATED; else echo SECOND_USER_SHARED_SIBLING=DENIED; fi
+            if ln -sf "$canary" "$sib/file"; then echo SECOND_USER_SHARED_SYMLINK=CREATED; else echo SECOND_USER_SHARED_SYMLINK=DENIED; fi
+            ls -ld "$base" "$sib"
+          ' _ "$SHARED_BASE" "$SHARED_SIBLING" "$CANARY"
+
+          echo "=== arm STOCK: root extraction, root 0700 temp parent, attacker sibling denied ==="
+          root_extract STOCK "$SDK11" "$PACK_ROOT" "../$(basename "$PACK_ROOT")"$'\u00ad'"/file" "$CANARY"
+
+          echo "=== arm NEGATIVE: unrelated ../ escape must throw ==="
+          sudo mkdir -p "$(dirname "$PACK_ROOT")/other"
+          echo synthetic | sudo tee "$(dirname "$PACK_ROOT")/other/file" >/dev/null
+          sudo chmod 644 "$(dirname "$PACK_ROOT")/other/file"
+          root_extract NEGATIVE "$SDK11" "$(dirname "$PACK_ROOT")/negroot" "../other/file" "$CANARY"
+
+          echo "=== arm BENIGN: in-root path still works ==="
+          root_extract BENIGN "$SDK11" "$(dirname "$PACK_ROOT")/benignroot" "data/sub/file" "$CANARY" "data/sub/file"
+
+          echo "=== arm POSITIVE: root pre-creates culture-equal sibling (same-uid) ==="
+          sudo rm -rf "$PACK_ROOT" "$STOCK_SIBLING"
+          sudo mkdir -p "$STOCK_SIBLING"
+          echo synthetic | sudo tee "$STOCK_SIBLING/file" >/dev/null
+          sudo chmod 644 "$STOCK_SIBLING/file"
+          root_extract POSITIVE "$SDK11" "$PACK_ROOT" "../$(basename "$PACK_ROOT")"$'\u00ad'"/file" "$CANARY"
+
+          echo "=== arm SHARED: non-default attacker-writable temp parent ==="
+          root_extract SHARED "$SDK11" "$SHARED_ROOT" "../$(basename "$SHARED_ROOT")"$'\u00ad'"/file" "$CANARY"
+
+          echo "=== arm SDK10_ABS: served 10.0.405 absolute path ==="
+          root_extract SDK10_ABS "$SDK10" "$(dirname "$PACK_ROOT")/sdk10root" "$CANARY10" "$CANARY10"
+
+          echo "=== teardown ==="
+          sudo rm -rf /tmp/v5e006-shared /root/v5e006-canary /root/v5e006-canary-10
+          sudo rm -rf "$TEMP_ROOT" "$TEMP_ROOT_SIBLING" 2>/dev/null || true
