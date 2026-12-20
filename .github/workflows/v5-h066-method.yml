@@ -1,0 +1,135 @@
+name: v5-h066-method
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h066-method.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Form action routing probe
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5h066"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > probe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using Microsoft.AspNetCore.Antiforgery;
+          using Microsoft.AspNetCore.Mvc;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddControllersWithViews();
+          var app = builder.Build();
+
+          var repair = string.Equals(Environment.GetEnvironmentVariable("PROBE_MODE"), "repair", StringComparison.OrdinalIgnoreCase);
+          if (repair)
+          {
+              app.UseHttpMethodOverride(new HttpMethodOverrideOptions { FormFieldName = "_method" });
+              app.UseRouting();
+          }
+          else
+          {
+              app.UseHttpMethodOverride(new HttpMethodOverrideOptions { FormFieldName = "_method" });
+          }
+          app.MapControllers();
+          app.Run();
+
+          [ApiController]
+          public class ProbeController : ControllerBase
+          {
+              [HttpGet("/token")]
+              public IActionResult Token([FromServices] IAntiforgery af)
+              {
+                  var set = af.GetAndStoreTokens(HttpContext);
+                  return Json(new { token = set.RequestToken });
+              }
+
+              [HttpPost("/action")]
+              [AutoValidateAntiforgeryToken]
+              public IActionResult Act([FromForm] string note)
+              {
+                  return Json(new { marker = "v5h066-form-action-executed", note, seenMethod = HttpContext.Request.Method });
+              }
+          }
+          CS
+          dotnet --version
+          dotnet build -c Release --nologo -v:minimal
+          runapp() {
+            mode="$1"; port="$2"; log="$3"
+            PROBE_MODE="$mode" ASPNETCORE_URLS="http://127.0.0.1:$port" dotnet run --no-build -c Release > "$log" 2>&1 &
+            echo $!
+          }
+          NORMAL_PID=$(runapp normal 53166 run-normal.log)
+          REPAIR_PID=$(runapp repair 53167 run-repair.log)
+          for port in 53166 53167; do
+            ready=0
+            for i in $(seq 1 60); do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/token" || true)
+              if [ "$code" = "200" ]; then ready=1; break; fi
+              sleep 0.5
+            done
+            echo "READY_$port=$ready"
+          done
+          call() {
+            label="$1"; port="$2"; shift 2
+            code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:$port/action" "$@" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+          }
+          # valid form token arm (normal)
+          curl -sS -c jar.txt "http://127.0.0.1:53166/token" -o token.json
+          TOKEN=$(python3 -c "import json;print(json.load(open('token.json'))['token'])")
+          echo "TOKEN_LEN=${#TOKEN}"
+          call POS_VALID 53166 -b jar.txt -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode 'note=hello' --data-urlencode "__RequestVerificationToken=$TOKEN"
+          call POS_NO_TOKEN 53166 -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode 'note=hello'
+          call HOSTILE_GET 53166 -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode '_method=GET' --data-urlencode 'note=hello'
+          call HOSTILE_QUERY 53166 -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode '_method=QUERY' --data-urlencode 'note=hello'
+          call HOSTILE_DELETE 53166 -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode '_method=DELETE' --data-urlencode 'note=hello'
+          call HEADER_GET 53166 -H 'Content-Type: application/x-www-form-urlencoded' -H 'X-HTTP-Method-Override: GET' --data-urlencode 'note=hello'
+          call GET_DIRECT 53166
+          # repair ordering arm: override before explicit routing
+          curl -sS -c jar-repair.txt "http://127.0.0.1:53167/token" -o token-repair.json
+          TOKEN2=$(python3 -c "import json;print(json.load(open('token-repair.json'))['token'])")
+          call REPAIR_POS_VALID 53167 -b jar-repair.txt -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode 'note=hello' --data-urlencode "__RequestVerificationToken=$TOKEN2"
+          call REPAIR_POS_NO_TOKEN 53167 -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode 'note=hello'
+          call REPAIR_OVERRIDE_GET 53167 -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode '_method=GET' --data-urlencode 'note=hello'
+          kill "$NORMAL_PID" "$REPAIR_PID" 2>/dev/null || true
+          wait "$NORMAL_PID" 2>/dev/null || true
+          wait "$REPAIR_PID" 2>/dev/null || true
+      - name: Print app logs
+        if: always()
+        shell: bash
+        run: |
+          echo '--- normal log ---'
+          cat "$RUNNER_TEMP/v5h066/run-normal.log" 2>/dev/null || true
+          echo '--- repair log ---'
+          cat "$RUNNER_TEMP/v5h066/run-repair.log" 2>/dev/null || true
