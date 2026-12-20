@@ -1,0 +1,348 @@
+name: v5-e017-r2
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e017-r2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios-route:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Synthetic iOS local diagnostic route probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1
+          DOTNET_BIN="$(command -v dotnet)"
+          W=/tmp/v5e017
+          OUT="$W/out"
+          echo "HOST uname=$(uname -m) dotnet=$DOTNET_BIN version=$(dotnet --version)"
+          echo "XCODE $(xcodebuild -version | tr '\n' ' ')"
+          echo "UMASK default=$(umask 0022; umask)"
+
+          sudo rm -rf "$W" /tmp/v5e017-default /tmp/v5e017-repair
+          sudo mkdir -p "$OUT" "$W/b" "$W/src/client" "$W/clientbin" "$W/tools" /tmp/v5e017-default /tmp/v5e017-repair
+          sudo chown "$(id -u):$(id -g)" "$W" "$W/src" "$W/src/client" "$W/clientbin" "$W/tools" /tmp/v5e017-default /tmp/v5e017-repair
+          sudo chown "$(id -u):$(id -g)" "$OUT"
+          sudo chmod 1777 "$OUT"
+          sudo chmod 755 "$W" "$W/b" /tmp/v5e017-default /tmp/v5e017-repair
+
+          RUNNER_GID="$(id -g)"
+          RUNNER_UID="$(id -u)"
+          BUSER=nobody
+          BGID="$(id -gn "$BUSER")"
+          sudo mkdir -p /tmp/v5e017-b
+          sudo chown "$BUSER:$BGID" /tmp/v5e017-b
+          sudo chmod 755 /tmp/v5e017-b
+          echo "USERS a=$RUNNER_UID($(id -un)) b=$(id -u "$BUSER")($(id -gn "$BUSER"))"
+          sudo -u "$BUSER" /usr/bin/id >/dev/null
+          echo "B_EXEC_OK"
+
+          mkdir -p "$W/src"
+          cat > "$W/src/client/AttackClient.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > "$W/src/client/Program.cs" <<'CS'
+          using Microsoft.Diagnostics.NETCore.Client;
+          if (args.Length < 2)
+          {
+              Console.WriteLine("USAGE pid path");
+              return 2;
+          }
+          int pid = int.Parse(args[0]);
+          string lib = args[1];
+          Guid guid = Guid.Parse("11111111-1111-1111-1111-111111111111");
+          try
+          {
+              DiagnosticsClient client = new(pid);
+              client.AttachProfiler(TimeSpan.FromSeconds(20), guid, lib);
+              Console.WriteLine($"ATTACH_RETURNED target={pid} uid={Environment.UserName} lib={lib}");
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"ATTACH_EXCEPTION target={pid} uid={Environment.UserName} type={ex.GetType().Name} message={ex.Message}");
+          }
+          return 0;
+          CS
+          dotnet add "$W/src/client/AttackClient.csproj" package Microsoft.Diagnostics.NETCore.Client --version 0.2.750501
+          ARCH="$(uname -m)"
+          if [ "$ARCH" = "arm64" ]; then
+            CARCH=arm64; RID=iossimulator-arm64; CLIENT_RID=osx-arm64
+          else
+            CARCH=x86_64; RID=iossimulator-x64; CLIENT_RID=osx-x64
+          fi
+          dotnet publish "$W/src/client/AttackClient.csproj" -c Release -r "$CLIENT_RID" --self-contained true -o "$W/clientbin"
+          sudo chmod -R a+rX "$W/clientbin"
+
+          cat > "$W/src/probe.c" <<'C'
+          #include <arpa/inet.h>
+          #include <fcntl.h>
+          #include <mach-o/dyld.h>
+          #include <netinet/in.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/socket.h>
+          #include <sys/types.h>
+          #include <unistd.h>
+          static void mark(const char *tag)
+          {
+              char buf[1024];
+              char exe[512] = "?";
+              uint32_t sz = (uint32_t)sizeof(exe);
+              (void)_NSGetExecutablePath(exe, &sz);
+              int n = snprintf(buf, sizeof(buf), "V5E017_%s uid=%u euid=%u gid=%u pid=%d exe=%s\n",
+                  tag, (unsigned)getuid(), (unsigned)geteuid(), (unsigned)getgid(), (int)getpid(), exe);
+              (void)write(2, buf, (size_t)n);
+              int s = socket(AF_INET, SOCK_STREAM, 0);
+              if (s >= 0)
+              {
+                  struct sockaddr_in addr;
+                  memset(&addr, 0, sizeof(addr));
+                  addr.sin_family = AF_INET;
+                  addr.sin_port = htons(9123);
+                  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                  if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0)
+                      (void)write(s, buf, (size_t)n);
+                  close(s);
+              }
+          }
+          __attribute__((constructor)) static void init(void)
+          {
+              mark("CTOR");
+          }
+          __attribute__((visibility("default"))) int DllGetClassObject(void *a, void *b, void **c)
+          {
+              (void)a; (void)b;
+              if (c) *c = NULL;
+              mark("DLLGETCLASSOBJECT");
+              return 0x80004002;
+          }
+          C
+          xcrun --sdk iphonesimulator clang -arch "$CARCH" -mios-simulator-version-min=15.0 -dynamiclib -fPIC -O2 -o "$W/libprobe.dylib" "$W/src/probe.c"
+          codesign --force --sign - "$W/libprobe.dylib" >/dev/null 2>&1 || true
+          sudo install -o "$BUSER" -g "$BGID" -m 0755 "$W/libprobe.dylib" "$W/b/libprobe.dylib"
+
+          cat > "$OUT/listener.py" <<'PY'
+          import socket, sys
+          port = int(sys.argv[1]); out = sys.argv[2]
+          s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(("127.0.0.1", port)); s.listen(8)
+          print("LISTENER_READY", flush=True)
+          s.settimeout(180)
+          for _ in range(8):
+              try:
+                  c, _ = s.accept()
+              except Exception:
+                  break
+              data = b""
+              try:
+                  while True:
+                      b = c.recv(4096)
+                      if not b:
+                          break
+                      data += b
+              finally:
+                  c.close()
+              with open(out, "ab") as f:
+                  f.write(data)
+              print("RECV " + data.decode("utf-8", "replace").strip(), flush=True)
+          PY
+          cat > "$OUT/connect.py" <<'PY'
+          import socket, sys
+          s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+          try:
+              s.connect(sys.argv[1]); print("CONNECT_OK"); s.close()
+          except Exception as e:
+              print("CONNECT_FAIL", type(e).__name__, e)
+          PY
+          chmod a+r "$OUT/listener.py" "$OUT/connect.py"
+
+          mkdir -p "$W/app"
+          cat > "$W/global.json" <<'JSON'
+          {"sdk":{"version":"11.0.101","rollForward":"latestPatch"}}
+          JSON
+          cd "$W"
+          dotnet --version
+          dotnet workload install ios
+          dotnet new ios -n V5E017App -o "$W/app" --Framework net11.0-ios --bundleId com.v5e017.app
+          PROJ="$(find "$W/app" -maxdepth 2 -name 'V5E017App.csproj' -print | head -1 || true)"
+          echo "APP_PROJECT=$PROJ"
+          python3 - "$PROJ" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          add = "\n    <DiagnosticConfiguration>127.0.0.1:9000,listen,nosuspend</DiagnosticConfiguration>\n"
+          if "<DiagnosticConfiguration>" not in s:
+              s = s.replace("</PropertyGroup>", add + "  </PropertyGroup>", 1)
+          p.write_text(s)
+          PY
+          dotnet build "$PROJ" -c Release -f net11.0-ios -p:RuntimeIdentifier="$RID"
+          APP="$(find "$W/app" -name 'V5E017App.app' -type d -print | head -1 || true)"
+          echo "APP_BUNDLE=$APP"
+          [ -n "$APP" ]
+          plutil -p "$APP/Info.plist" | grep -i -E 'Diagnostic|CFBundleIdentifier|LSEnvironment' || true
+          grep -a -R 'DOTNET_DiagnosticPorts' "$APP" | head -5 || true
+
+          dotnet tool install --tool-path "$W/tools" dotnet-dsrouter --version 10.0.750501
+          sudo chmod -R a+rX "$W/tools"
+
+          DEVICE_INFO="$(python3 - <<'PY'
+          import json, subprocess
+          d = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','-j']))
+          rows = []
+          for rt, devs in d.get('devices', {}).items():
+              for dev in devs:
+                  if dev.get('isAvailable') and 'iPhone' in dev.get('name',''):
+                      rows.append((rt, dev['name'], dev['udid']))
+          if not rows:
+              raise SystemExit('NO_IPHONE')
+          rows.sort(reverse=True)
+          print(*rows[0], sep='|')
+          PY
+          )"
+          RT="${DEVICE_INFO%%|*}"; REST="${DEVICE_INFO#*|}"; NAME="${REST%%|*}"; UDID="${REST#*|}"
+          echo "DEVICE runtime=$RT name=$NAME udid=$UDID"
+          echo "$UDID" > "$OUT/device-udid"
+          xcrun simctl boot "$UDID" >/dev/null 2>&1 || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          BUNDLE=com.v5e017.app
+
+          python3 "$OUT/listener.py" 9123 "$OUT/exec.marker" > "$OUT/listener.log" 2>&1 &
+          echo $! > "$OUT/listener.pid"
+          for i in $(seq 1 80); do grep -q LISTENER_READY "$OUT/listener.log" 2>/dev/null && break; sleep 0.25; done
+
+          xcrun simctl launch --console "$UDID" "$BUNDLE" > "$OUT/app-console.log" 2>&1 &
+          echo $! > "$OUT/simctl-launch.pid"
+          APP_PID=""
+          for i in $(seq 1 120); do
+            APP_PID="$(lsof -nP -iTCP:9000 -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
+            [ -n "$APP_PID" ] && break
+            sleep 1
+          done
+          if [ -z "$APP_PID" ]; then
+            echo "STATIC_ENV_NO_LISTENER; relaunching with explicit child env"
+            xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+            kill "$(cat "$OUT/simctl-launch.pid")" >/dev/null 2>&1 || true
+            SIMCTL_CHILD_DOTNET_DiagnosticPorts='127.0.0.1:9000,listen,nosuspend' xcrun simctl launch --console "$UDID" "$BUNDLE" > "$OUT/app-console.log" 2>&1 &
+            echo $! > "$OUT/simctl-launch.pid"
+            for i in $(seq 1 120); do
+              APP_PID="$(lsof -nP -iTCP:9000 -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
+              [ -n "$APP_PID" ] && break
+              sleep 1
+            done
+          fi
+          echo "APP_PID=$APP_PID"
+          if [ -z "$APP_PID" ]; then
+            echo "NO_APP_LISTENER"; tail -120 "$OUT/app-console.log" || true; exit 1
+          fi
+          ps -o pid,uid,user,command -p "$APP_PID" || true
+          xcrun simctl spawn "$UDID" log stream --style compact --level debug --predicate 'process == "V5E017App"' > "$OUT/app-sim-log.log" 2>&1 &
+          echo $! > "$OUT/simlog.pid"
+
+          start_router() {
+            local name="$1" tcp="$2" tmp="$3" um="$4"
+            sudo mkdir -p "$tmp"
+            sudo chown "$(id -u):$(id -g)" "$tmp"
+            sudo chmod 755 "$tmp"
+            (umask "$um"; TMPDIR="$tmp" HOME="$HOME" DOTNET_ROOT="${DOTNET_ROOT:-}" "$W/tools/dotnet-dsrouter" server-client --tcp-client "$tcp" > "$OUT/router-$name.log" 2>&1 & echo $! > "$OUT/router-$name.pid")
+            local s=""
+            for i in $(seq 1 80); do
+              s="$(find "$tmp" -maxdepth 1 -name 'dotnet-diagnostic-dsrouter-*' -print 2>/dev/null | head -1 || true)"
+              [ -n "$s" ] && break
+              sleep 0.25
+            done
+            echo "$s"
+          }
+
+          DEF_SOCK="$(start_router default 127.0.0.1:9555 /tmp/v5e017-default 022)"
+          echo "DEFAULT_SOCK=$DEF_SOCK stat=$(stat -f '%Lp %Su %Sg' "$DEF_SOCK" 2>/dev/null || true)"
+          set +e
+          sudo -u "$BUSER" env HOME=/tmp/v5e017-b python3 "$OUT/connect.py" "$DEF_SOCK"
+          set -e
+
+          REP_SOCK="$(start_router repair 127.0.0.1:9556 /tmp/v5e017-repair 077)"
+          echo "REPAIR_SOCK=$REP_SOCK stat=$(stat -f '%Lp %Su %Sg' "$REP_SOCK" 2>/dev/null || true)"
+          set +e
+          sudo -u "$BUSER" env HOME=/tmp/v5e017-b python3 "$OUT/connect.py" "$REP_SOCK"
+          set -e
+          kill "$(cat "$OUT/router-default.pid")" "$(cat "$OUT/router-repair.pid")" >/dev/null 2>&1 || true
+
+          SOCK="$(start_router main 127.0.0.1:9000 /tmp 000)"
+          echo "MAIN_SOCK=$SOCK stat=$(stat -f '%Lp %Su %Sg' "$SOCK" 2>/dev/null || true)"
+          ROUTER_PID="$(basename "$SOCK" | sed -E 's/^dotnet-diagnostic-dsrouter-([0-9]+)-.*/\1/')"
+          echo "ROUTER_PID=$ROUTER_PID"
+
+          set +e
+          sudo -u "$BUSER" env HOME=/tmp/v5e017-b TMPDIR=/tmp "$W/clientbin/AttackClient" "$ROUTER_PID" "/private/tmp/v5e017/b/libprobe.dylib" > "$OUT/attack-b.log" 2>&1
+          echo "ATTACK_B_RC=$?"; cat "$OUT/attack-b.log"
+          set -e
+          sleep 5
+          echo "--- markers after first attempt ---"
+          cat "$OUT/exec.marker" 2>/dev/null || true
+          tail -80 "$OUT/listener.log" 2>/dev/null || true
+          if [ ! -s "$OUT/exec.marker" ]; then
+            sudo mkdir -p /var/tmp/v5e017-b
+            sudo chown "$BUSER:$BGID" /var/tmp/v5e017-b
+            sudo install -o "$BUSER" -g "$BGID" -m 0755 "$W/libprobe.dylib" /var/tmp/v5e017-b/libprobe.dylib
+            set +e
+            sudo -u "$BUSER" env HOME=/tmp/v5e017-b TMPDIR=/tmp "$W/clientbin/AttackClient" "$ROUTER_PID" "/var/tmp/v5e017-b/libprobe.dylib" > "$OUT/attack-b2.log" 2>&1
+            echo "ATTACK_B2_RC=$?"; cat "$OUT/attack-b2.log"
+            set -e
+            sleep 5
+            echo "--- markers after second attempt ---"
+            cat "$OUT/exec.marker" 2>/dev/null || true
+          fi
+          echo "APP_PID_RECORDED=$APP_PID"
+          echo "--- marker match ---"
+          grep "pid=$APP_PID" "$OUT/exec.marker" || true
+          echo "--- app console tail ---"
+          tail -160 "$OUT/app-console.log" || true
+          echo "--- router log tail ---"
+          tail -80 "$OUT/router-main.log" || true
+          echo "--- sim log tail ---"
+          tail -80 "$OUT/app-sim-log.log" || true
+      - name: Collect evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/v5-e017-out"
+          sudo cp -a /tmp/v5e017/out/. "$GITHUB_WORKSPACE/v5-e017-out/" 2>/dev/null || true
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/v5-e017-out" 2>/dev/null || true
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          for f in /tmp/v5e017/out/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+          UDID="$(cat /tmp/v5e017/out/device-udid 2>/dev/null || true)"
+          if [ -n "$UDID" ]; then
+            xcrun simctl terminate "$UDID" com.v5e017.app 2>/dev/null || true
+            xcrun simctl shutdown "$UDID" 2>/dev/null || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v5-e017-r2
+          path: v5-e017-out
+          if-no-files-found: warn
