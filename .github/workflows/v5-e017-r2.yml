@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   ios-route:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +24,10 @@ jobs:
         run: |
           set -euo pipefail
           export DOTNET_CLI_TELEMETRY_OPTOUT=1
+          XC=/Applications/Xcode_27.3.app
+          if [ ! -d "$XC" ]; then XC=/Applications/Xcode_27.3_Release_Candidate.app; fi
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
           DOTNET_BIN="$(command -v dotnet)"
           W=/tmp/v5e017
           OUT="$W/out"
