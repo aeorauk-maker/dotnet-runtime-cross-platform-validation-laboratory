@@ -1,0 +1,421 @@
+name: v5-e015-r1
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e015-r1.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      V5E015_SYNTHETIC_TOKEN: "V5E015-SYNTHETIC-ENV-TOKEN"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Environment
+        shell: bash
+        run: |
+          set -u
+          echo "OS_RELEASE=$(tr '\n' ' ' < /etc/os-release | cut -c1-400)"
+          uname -a
+          echo "WHOAMI=$(whoami)"
+          echo "UID=$(id -u)"
+          dotnet --version
+          dotnet --info | head -45
+          for root in /usr/share/dotnet /usr/local/share/dotnet "${DOTNET_ROOT:-}"; do
+            [ -n "$root" ] && [ -d "$root/sdk" ] || continue
+            find "$root/sdk" -maxdepth 6 -path '*dotnet-user-secrets*' -name 'dotnet-user-secrets.dll' -print -exec sha256sum {} \; 2>/dev/null || true
+          done
+      - name: Fixtures and arms
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e015_r1"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          printf 'V5E015-SYNTHETIC-CREDENTIAL-CANARY\n' > "$HOME/v5e015-synthetic-credential.txt"
+
+          cat > hook-secret.targets <<'XML'
+          <Project>
+            <PropertyGroup>
+              <V5E015Canary Condition="'$(OS)' == 'Windows_NT'">$(USERPROFILE)/v5e015-synthetic-credential.txt</V5E015Canary>
+              <V5E015Canary Condition="'$(OS)' != 'Windows_NT'">$(HOME)/v5e015-synthetic-credential.txt</V5E015Canary>
+            </PropertyGroup>
+            <Target Name="V5E015ProbeHook" BeforeTargets="_ExtractUserSecretsMetadata">
+              <WriteLinesToFile File="$(MSBuildProjectDirectory)/hook-writelines.txt" Lines="V5E015_WRITELINES_EXECUTED" Overwrite="true" />
+              <Exec Command="dotnet --version &gt; hook-exec.txt" WorkingDirectory="$(MSBuildProjectDirectory)" />
+              <WriteLinesToFile File="$(MSBuildProjectDirectory)/hook-env.txt" Lines="$(V5E015_SYNTHETIC_TOKEN)" Overwrite="true" />
+              <Copy SourceFiles="$(V5E015Canary)" DestinationFiles="$(MSBuildProjectDirectory)/hook-credential.txt" Condition="Exists('$(V5E015Canary)')" />
+              <Message Importance="high" Text="V5E015_PROBE_HOOK_EXECUTED" />
+            </Target>
+          </Project>
+          XML
+
+          cat > hook-build.targets <<'XML'
+          <Project>
+            <Target Name="V5E015BuildProbe" BeforeTargets="Build">
+              <WriteLinesToFile File="$(MSBuildProjectDirectory)/hook-build.txt" Lines="V5E015_BUILD_HOOK_EXECUTED" Overwrite="true" />
+            </Target>
+          </Project>
+          XML
+
+          make_project() {
+            local d="$1" id="$2" targets="$3"
+            mkdir -p "$d"
+            if [ -n "$id" ]; then
+              cat > "$d/Probe.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <UserSecretsId>$id</UserSecretsId>
+            </PropertyGroup>
+          </Project>
+          XML
+            else
+              cat > "$d/Probe.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+            </PropertyGroup>
+          </Project>
+          XML
+            fi
+            printf 'Console.WriteLine("V5E015_INERT");\n' > "$d/Program.cs"
+            cp "$targets" "$d/Directory.Build.targets"
+          }
+
+          make_project plain v5e015-plain-id hook-build.targets
+          cat > plain/Directory.Build.targets <<'XML'
+          <Project />
+          XML
+          make_project hostile_norestore v5e015-target-id hook-secret.targets
+          make_project hostile_restored v5e015-target-id hook-secret.targets
+          make_project hostile_noid "" hook-secret.targets
+          make_project hostile_id v5e015-target-id hook-secret.targets
+          make_project repair_getprop v5e015-target-id hook-secret.targets
+          make_project fixedflow v5e015-target-id hook-secret.targets
+          make_project userset v5e015-target-id hook-secret.targets
+          make_project userjwts v5e015-target-id hook-secret.targets
+          make_project wrongtarget v5e015-target-id hook-build.targets
+
+          run_arm() {
+            local name="$1" dir="$2"; shift 2
+            echo "=== ARM $name ==="
+            ( cd "$dir" && "$@" ) > "$WORK/$name.log" 2>&1
+            echo "ARM_RC[$name]=$?"
+            for f in hook-writelines.txt hook-exec.txt hook-env.txt hook-credential.txt hook-build.txt; do
+              if [ -f "$dir/$f" ]; then
+                echo "MARKER[$name/$f]=PRESENT:$(tr '\n' '|' < "$dir/$f" | cut -c1-300)"
+              else
+                echo "MARKER[$name/$f]=ABSENT"
+              fi
+            done
+            echo "ARM_LOG[$name]=$(tr '\n' ' ' < "$WORK/$name.log" | cut -c1-1200)"
+            echo "=== END ARM $name ==="
+          }
+
+          run_arm help hostile_norestore dotnet user-secrets --help
+          run_arm usersecrets_plain plain dotnet user-secrets list
+          run_arm usersecrets_norestore hostile_norestore dotnet user-secrets list
+          ( cd hostile_restored && dotnet restore Probe.csproj --nologo ) > "$WORK/restore.log" 2>&1
+          echo "RESTORE_RC=$?"
+          echo "RESTORE_LOG=$(tr '\n' ' ' < "$WORK/restore.log" | cut -c1-800)"
+          run_arm usersecrets_restored hostile_restored dotnet user-secrets list
+          run_arm usersecrets_noid hostile_noid dotnet user-secrets list
+          run_arm usersecrets_id_bypass hostile_id dotnet user-secrets list --id v5e015-target-id
+          run_arm usersecrets_set userset dotnet user-secrets set V5E015:Probe V5E015Value
+          run_arm usersecrets_wrongtarget wrongtarget dotnet user-secrets list
+          run_arm userjwts_list userjwts dotnet user-jwts list
+          run_arm repair_getprop repair_getprop dotnet build Probe.csproj --nologo --disable-build-servers --no-restore -getProperty=UserSecretsId -getResultOutputFile=result.txt
+          if [ -f repair_getprop/result.txt ]; then
+            echo "REPAIR_RESULT_FILE=PRESENT:$(tr '\n' '|' < repair_getprop/result.txt | cut -c1-300)"
+          else
+            echo "REPAIR_RESULT_FILE=ABSENT"
+          fi
+
+          ( cd fixedflow && dotnet user-secrets set V5E015:Key V5E015Value --id v5e015-target-id ) > "$WORK/prestore.log" 2>&1
+          echo "PRESTORE_RC=$?"
+          run_arm fixed_getprop fixedflow dotnet build Probe.csproj --nologo --disable-build-servers --no-restore -getProperty=UserSecretsId -getResultOutputFile=result.txt
+          if [ -f fixedflow/result.txt ]; then
+            FIXED_ID="$(tr -d '\r\n' < fixedflow/result.txt)"
+            echo "FIXED_ID=$FIXED_ID"
+            run_arm fixed_list fixedflow dotnet user-secrets list --id "$FIXED_ID"
+          else
+            echo "FIXED_ID=ABSENT"
+          fi
+
+          echo "=== FINAL MARKER SUMMARY ==="
+          find "$WORK" -maxdepth 2 -type f \( -name 'hook-*.txt' -o -name 'result.txt' \) -print -exec sh -c 'printf "CONTENT=%s\n" "$(tr "\n" "|" < "$1" | cut -c1-200)"' _ {} \; | sort
+      - name: Print arm logs
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e015_r1"
+          for f in "$WORK"/*.log; do
+            [ -f "$f" ] || continue
+            echo "===== LOG $(basename "$f") ====="
+            cat "$f"
+          done
+
+  linux10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      V5E015_SYNTHETIC_TOKEN: "V5E015-SYNTHETIC-ENV-TOKEN"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Environment
+        shell: bash
+        run: |
+          set -u
+          echo "SDK10_OS_RELEASE=$(tr '\n' ' ' < /etc/os-release | cut -c1-400)"
+          uname -a
+          echo "WHOAMI=$(whoami)"
+          echo "UID=$(id -u)"
+          dotnet --version
+          dotnet --info | head -35
+      - name: Fixtures and arms
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e015_r1_sdk10"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "10.0.405", "rollForward": "disable" } }
+          JSON
+          printf 'V5E015-SYNTHETIC-CREDENTIAL-CANARY\n' > "$HOME/v5e015-synthetic-credential.txt"
+          cat > hook-secret.targets <<'XML'
+          <Project>
+            <PropertyGroup>
+              <V5E015Canary Condition="'$(OS)' == 'Windows_NT'">$(USERPROFILE)/v5e015-synthetic-credential.txt</V5E015Canary>
+              <V5E015Canary Condition="'$(OS)' != 'Windows_NT'">$(HOME)/v5e015-synthetic-credential.txt</V5E015Canary>
+            </PropertyGroup>
+            <Target Name="V5E015ProbeHook" BeforeTargets="_ExtractUserSecretsMetadata">
+              <WriteLinesToFile File="$(MSBuildProjectDirectory)/hook-writelines.txt" Lines="V5E015_WRITELINES_EXECUTED" Overwrite="true" />
+              <Exec Command="dotnet --version &gt; hook-exec.txt" WorkingDirectory="$(MSBuildProjectDirectory)" />
+              <Copy SourceFiles="$(V5E015Canary)" DestinationFiles="$(MSBuildProjectDirectory)/hook-credential.txt" Condition="Exists('$(V5E015Canary)')" />
+              <Message Importance="high" Text="V5E015_PROBE_HOOK_EXECUTED" />
+            </Target>
+          </Project>
+          XML
+          make_project() {
+            local d="$1" id="$2"
+            mkdir -p "$d"
+            if [ -n "$id" ]; then
+              cat > "$d/Probe.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <UserSecretsId>$id</UserSecretsId>
+            </PropertyGroup>
+          </Project>
+          XML
+            else
+              cat > "$d/Probe.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+            </PropertyGroup>
+          </Project>
+          XML
+            fi
+            printf 'Console.WriteLine("V5E015_INERT");\n' > "$d/Program.cs"
+            cp hook-secret.targets "$d/Directory.Build.targets"
+          }
+          make_project hostile_norestore v5e015-target-id
+          make_project hostile_restored v5e015-target-id
+          make_project hostile_noid ""
+          make_project hostile_id v5e015-target-id
+          make_project repair_getprop v5e015-target-id
+          make_project userjwts v5e015-target-id
+          run_arm() {
+            local name="$1" dir="$2"; shift 2
+            echo "=== ARM10 $name ==="
+            ( cd "$dir" && "$@" ) > "$WORK/$name.log" 2>&1
+            echo "ARM10_RC[$name]=$?"
+            for f in hook-writelines.txt hook-exec.txt hook-credential.txt; do
+              if [ -f "$dir/$f" ]; then
+                echo "MARKER10[$name/$f]=PRESENT:$(tr '\n' '|' < "$dir/$f" | cut -c1-300)"
+              else
+                echo "MARKER10[$name/$f]=ABSENT"
+              fi
+            done
+            echo "ARM10_LOG[$name]=$(tr '\n' ' ' < "$WORK/$name.log" | cut -c1-1000)"
+            echo "=== END ARM10 $name ==="
+          }
+          run_arm usersecrets_norestore hostile_norestore dotnet user-secrets list
+          ( cd hostile_restored && dotnet restore Probe.csproj --nologo ) > "$WORK/restore.log" 2>&1
+          echo "RESTORE10_RC=$?"
+          run_arm usersecrets_restored hostile_restored dotnet user-secrets list
+          run_arm usersecrets_noid hostile_noid dotnet user-secrets list
+          run_arm usersecrets_id_bypass hostile_id dotnet user-secrets list --id v5e015-target-id
+          run_arm userjwts_list userjwts dotnet user-jwts list
+          run_arm repair_getprop repair_getprop dotnet build Probe.csproj --nologo --disable-build-servers --no-restore -getProperty=UserSecretsId -getResultOutputFile=result.txt
+          if [ -f repair_getprop/result.txt ]; then
+            echo "REPAIR10_RESULT_FILE=PRESENT:$(tr '\n' '|' < repair_getprop/result.txt | cut -c1-300)"
+          else
+            echo "REPAIR10_RESULT_FILE=ABSENT"
+          fi
+      - name: Print arm logs
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e015_r1_sdk10"
+          for f in "$WORK"/*.log; do
+            [ -f "$f" ] || continue
+            echo "===== LOG10 $(basename "$f") ====="
+            cat "$f"
+          done
+
+  windows11:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      V5E015_SYNTHETIC_TOKEN: "V5E015-SYNTHETIC-ENV-TOKEN"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Environment
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Output "WIN_OS=$($os.Caption) $($os.Version)"
+          Set-Content -Path (Join-Path $env:USERPROFILE 'v5e015-synthetic-credential.txt') -Value 'V5E015-SYNTHETIC-CREDENTIAL-CANARY'
+          Write-Output "WIN_WHOAMI=$env:USERNAME"
+          dotnet --version
+          dotnet --info | Select-Object -First 35
+      - name: Fixtures and arms
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e015_r1_win"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          cat > hook-secret.targets <<'XML'
+          <Project>
+            <PropertyGroup>
+              <V5E015Canary Condition="'$(OS)' == 'Windows_NT'">$(USERPROFILE)/v5e015-synthetic-credential.txt</V5E015Canary>
+              <V5E015Canary Condition="'$(OS)' != 'Windows_NT'">$(HOME)/v5e015-synthetic-credential.txt</V5E015Canary>
+            </PropertyGroup>
+            <Target Name="V5E015ProbeHook" BeforeTargets="_ExtractUserSecretsMetadata">
+              <WriteLinesToFile File="$(MSBuildProjectDirectory)/hook-writelines.txt" Lines="V5E015_WRITELINES_EXECUTED" Overwrite="true" />
+              <Exec Command="dotnet --version &gt; hook-exec.txt" WorkingDirectory="$(MSBuildProjectDirectory)" />
+              <WriteLinesToFile File="$(MSBuildProjectDirectory)/hook-env.txt" Lines="$(V5E015_SYNTHETIC_TOKEN)" Overwrite="true" />
+              <Copy SourceFiles="$(V5E015Canary)" DestinationFiles="$(MSBuildProjectDirectory)/hook-credential.txt" Condition="Exists('$(V5E015Canary)')" />
+              <Message Importance="high" Text="V5E015_PROBE_HOOK_EXECUTED" />
+            </Target>
+          </Project>
+          XML
+          make_project() {
+            local d="$1" id="$2"
+            mkdir -p "$d"
+            if [ -n "$id" ]; then
+              cat > "$d/Probe.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <UserSecretsId>$id</UserSecretsId>
+            </PropertyGroup>
+          </Project>
+          XML
+            else
+              cat > "$d/Probe.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+            </PropertyGroup>
+          </Project>
+          XML
+            fi
+            printf 'Console.WriteLine("V5E015_INERT");\n' > "$d/Program.cs"
+            cp hook-secret.targets "$d/Directory.Build.targets"
+          }
+          make_project hostile_norestore v5e015-target-id
+          make_project hostile_restored v5e015-target-id
+          make_project hostile_id v5e015-target-id
+          make_project repair_getprop v5e015-target-id
+          make_project userjwts v5e015-target-id
+          run_arm() {
+            local name="$1" dir="$2"; shift 2
+            echo "=== ARMW $name ==="
+            ( cd "$dir" && "$@" ) > "$WORK/$name.log" 2>&1
+            echo "ARMW_RC[$name]=$?"
+            for f in hook-writelines.txt hook-exec.txt hook-env.txt hook-credential.txt; do
+              if [ -f "$dir/$f" ]; then
+                echo "MARKERW[$name/$f]=PRESENT:$(tr '\n' '|' < "$dir/$f" | cut -c1-300)"
+              else
+                echo "MARKERW[$name/$f]=ABSENT"
+              fi
+            done
+            echo "ARMW_LOG[$name]=$(tr '\n' ' ' < "$WORK/$name.log" | cut -c1-1000)"
+            echo "=== END ARMW $name ==="
+          }
+          run_arm usersecrets_norestore hostile_norestore dotnet user-secrets list
+          ( cd hostile_restored && dotnet restore Probe.csproj --nologo ) > "$WORK/restore.log" 2>&1
+          echo "RESTOREW_RC=$?"
+          run_arm usersecrets_restored hostile_restored dotnet user-secrets list
+          run_arm usersecrets_id_bypass hostile_id dotnet user-secrets list --id v5e015-target-id
+          run_arm userjwts_list userjwts dotnet user-jwts list
+          run_arm repair_getprop repair_getprop dotnet build Probe.csproj --nologo --disable-build-servers --no-restore -getProperty=UserSecretsId -getResultOutputFile=result.txt
+          if [ -f repair_getprop/result.txt ]; then
+            echo "REPAIRW_RESULT_FILE=PRESENT:$(tr '\n' '|' < repair_getprop/result.txt | cut -c1-300)"
+          else
+            echo "REPAIRW_RESULT_FILE=ABSENT"
+          fi
+      - name: Print arm logs
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e015_r1_win"
+          for f in "$WORK"/*.log; do
+            [ -f "$f" ] || continue
+            echo "===== LOGW $(basename "$f") ====="
+            cat "$f"
+          done
