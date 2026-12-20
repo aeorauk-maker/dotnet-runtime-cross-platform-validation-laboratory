@@ -13,6 +13,7 @@ $env:DOTNET_NOLOGO = '1'
 $env:ASPIRE_CLI_TELEMETRY_OPTOUT = 'true'
 
 $root = Join-Path $env:RUNNER_TEMP 'v5e026b'
+Write-Output ("TOOLS_DIR=" + $tools)
 $tools = Join-Path $root 'tools'
 New-Item -ItemType Directory -Force -Path $tools | Out-Null
 Write-Output ("PROBE_OS=" + [System.Environment]::OSVersion.VersionString)
@@ -22,7 +23,13 @@ Write-Output ("TOOL_INSTALL_EXIT=" + $LASTEXITCODE)
 $install | Select-Object -Last 3 | ForEach-Object { Write-Host ("TOOL_INSTALL: " + $_) }
 $aspire = Join-Path $tools 'aspire.exe'
 if (-not (Test-Path -LiteralPath $aspire)) { $aspire = Join-Path $tools 'aspire' }
-if (-not (Test-Path -LiteralPath $aspire)) { Write-Output 'ASPIRE_TOOL_MISSING'; exit 0 }
+if (-not (Test-Path -LiteralPath $aspire)) { $aspire = Join-Path $tools 'aspire.cmd' }
+if (-not (Test-Path -LiteralPath $aspire)) {
+  Write-Output 'ASPIRE_TOOL_MISSING'
+  Write-Output ("TOOLS_LIST=" + ((Get-ChildItem -LiteralPath $tools -Force -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ','))
+  Write-Output ("TOOLS_DIR_EXISTS=" + (Test-Path -LiteralPath $tools))
+  exit 0
+}
 $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
 $ver = & $aspire --version 2>&1
 Write-Output ("ASPIRE_VERSION=" + (($ver | Select-Object -First 1) -join ''))
