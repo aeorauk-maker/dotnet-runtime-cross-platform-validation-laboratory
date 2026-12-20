@@ -205,7 +205,6 @@ jobs:
           echo "APP_BUNDLE=$APP"
           [ -n "$APP" ]
           plutil -p "$APP/Info.plist" | grep -i -E 'Diagnostic|CFBundleIdentifier|LSEnvironment' || true
-          grep -a -R 'DOTNET_DiagnosticPorts' "$APP" | head -5 || true
 
           dotnet tool install --tool-path "$W/tools" dotnet-dsrouter --version 10.0.750501
           sudo chmod -R a+rX "$W/tools"
@@ -266,9 +265,11 @@ jobs:
 
           start_router() {
             local name="$1" tcp="$2" tmp="$3" um="$4"
-            sudo mkdir -p "$tmp"
-            sudo chown "$(id -u):$(id -g)" "$tmp"
-            sudo chmod 755 "$tmp"
+            if [ "$tmp" != "/private/tmp" ]; then
+              sudo mkdir -p "$tmp"
+              sudo chown "$(id -u):$(id -g)" "$tmp"
+              sudo chmod 755 "$tmp"
+            fi
             (umask "$um"; TMPDIR="$tmp" HOME="$HOME" DOTNET_ROOT="${DOTNET_ROOT:-}" "$W/tools/dotnet-dsrouter" server-client --tcp-client "$tcp" > "$OUT/router-$name.log" 2>&1 & echo $! > "$OUT/router-$name.pid")
             local s=""
             for i in $(seq 1 80); do
@@ -292,13 +293,15 @@ jobs:
           set -e
           kill "$(cat "$OUT/router-default.pid")" "$(cat "$OUT/router-repair.pid")" >/dev/null 2>&1 || true
 
-          SOCK="$(start_router main 127.0.0.1:9000 /tmp 000)"
+          SOCK="$(start_router main 127.0.0.1:9000 /private/tmp 000)"
           echo "MAIN_SOCK=$SOCK stat=$(stat -f '%Lp %Su %Sg' "$SOCK" 2>/dev/null || true)"
+          if [ -z "$SOCK" ]; then echo "NO_MAIN_SOCK"; find /private/tmp -maxdepth 1 -name 'dotnet-diagnostic-dsrouter-*' -print 2>&1 | head -10 || true; tail -80 "$OUT/router-main.log" || true; exit 1; fi
           ROUTER_PID="$(basename "$SOCK" | sed -E 's/^dotnet-diagnostic-dsrouter-([0-9]+)-.*/\1/')"
           echo "ROUTER_PID=$ROUTER_PID"
+          if [ -z "$ROUTER_PID" ]; then echo "NO_ROUTER_PID"; exit 1; fi
 
           set +e
-          sudo -u "$BUSER" env HOME=/tmp/v5e017-b TMPDIR=/tmp "$W/clientbin/AttackClient" "$ROUTER_PID" "/private/tmp/v5e017/b/libprobe.dylib" > "$OUT/attack-b.log" 2>&1
+          sudo -u "$BUSER" env HOME=/tmp/v5e017-b TMPDIR=/private/tmp "$W/clientbin/AttackClient" "$ROUTER_PID" "/private/tmp/v5e017/b/libprobe.dylib" > "$OUT/attack-b.log" 2>&1
           echo "ATTACK_B_RC=$?"; cat "$OUT/attack-b.log"
           set -e
           sleep 5
@@ -310,7 +313,7 @@ jobs:
             sudo chown "$BUSER:$BGID" /var/tmp/v5e017-b
             sudo install -o "$BUSER" -g "$BGID" -m 0755 "$W/libprobe.dylib" /var/tmp/v5e017-b/libprobe.dylib
             set +e
-            sudo -u "$BUSER" env HOME=/tmp/v5e017-b TMPDIR=/tmp "$W/clientbin/AttackClient" "$ROUTER_PID" "/var/tmp/v5e017-b/libprobe.dylib" > "$OUT/attack-b2.log" 2>&1
+            sudo -u "$BUSER" env HOME=/tmp/v5e017-b TMPDIR=/private/tmp "$W/clientbin/AttackClient" "$ROUTER_PID" "/var/tmp/v5e017-b/libprobe.dylib" > "$OUT/attack-b2.log" 2>&1
             echo "ATTACK_B2_RC=$?"; cat "$OUT/attack-b2.log"
             set -e
             sleep 5
@@ -320,6 +323,14 @@ jobs:
           echo "APP_PID_RECORDED=$APP_PID"
           echo "--- marker match ---"
           grep "pid=$APP_PID" "$OUT/exec.marker" || true
+          if [ -s "$OUT/exec.marker" ]; then
+            echo "MARKER_PRESENT=YES"
+          else
+            echo "MARKER_PRESENT=NO"
+            tail -160 "$OUT/app-console.log" || true
+            tail -80 "$OUT/app-sim-log.log" || true
+            exit 1
+          fi
           echo "--- app console tail ---"
           tail -160 "$OUT/app-console.log" || true
           echo "--- router log tail ---"
