@@ -1,0 +1,317 @@
+name: v5-e022-r1-delete-source
+
+run-name: v5-e022-r1 inert out-of-tree delete-source probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  sdk11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDK 11.0.101
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir /opt/v5e022-sdk11
+          /opt/v5e022-sdk11/dotnet --version
+          /opt/v5e022-sdk11/dotnet --list-sdks
+          /opt/v5e022-sdk11/dotnet --info | tee /tmp/v5e022-sdk11-info.txt
+          echo "== located Delete all source files string =="
+          grep -l -a "Delete all source files after conversion" /opt/v5e022-sdk11/sdk/11.0.101/*.dll || true
+          echo "== converter/command type strings =="
+          grep -l -a "ProjectConvertCommand" /opt/v5e022-sdk11/sdk/11.0.101/*.dll || true
+          echo "== artifact hashes =="
+          sha256sum /opt/v5e022-sdk11/sdk/11.0.101/dotnet.dll 2>/dev/null || true
+          sha256sum /opt/v5e022-sdk11/sdk/11.0.101/Microsoft.DotNet.Cli.dll 2>/dev/null || true
+          sha256sum /opt/v5e022-sdk11/sdk/11.0.101/Microsoft.DotNet.Cli.Utils.dll 2>/dev/null || true
+
+      - name: Inert out-of-tree delete-source differential and controls
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=/opt/v5e022-sdk11/dotnet
+          ROOT=/tmp/v5e022
+          OUTSIDE=$ROOT/outside
+          LOGS=$ROOT/logs
+          FAIL=0
+
+          check() {
+            local label="$1" got="$2" want="$3"
+            echo "V5E022 CHECK ${label} got=${got} want=${want}"
+            if [ "$got" != "$want" ]; then
+              echo "V5E022 FAIL ${label}"
+              FAIL=1
+            fi
+          }
+          exists() { if sudo test -e "$1"; then echo 1; else echo 0; fi; }
+
+          echo "== identity =="
+          id
+          echo "user=$(whoami) uid=$(id -u)"
+          echo "== create second identity =="
+          sudo useradd -M -u 1501 -s /bin/bash v5e022atk 2>/dev/null || true
+          id v5e022atk
+
+          sudo rm -rf "$ROOT"
+          sudo mkdir -p "$ROOT"/{app-flag,app-nodel,app-dryrun,app-default,app-interactive,app-custommap,app-glob,app-symlink,outside/glob/nested,outside-link,logs}
+          sudo chmod 755 "$ROOT"
+          sudo chown -R v5e022atk:v5e022atk "$ROOT"/app-*
+          sudo chown v5e022atk:v5e022atk "$ROOT/logs"
+          sudo chmod 700 "$OUTSIDE" "$ROOT/outside-link"
+
+          echo "== root-owned sentinels outside every app source directory =="
+          for f in flag-abs.cs flag-rel.cs nodel.cs dry.cs default.cs interactive.cs custom.secret keep.cs; do
+            sudo sh -c "printf '// V5E022 OUTSIDE SENTINEL %s uid=%s\n' \"$f\" \"\$(id -u)\" > '$OUTSIDE/$f'; chmod 600 '$OUTSIDE/$f'"
+          done
+          sudo sh -c "printf '// V5E022 OUTSIDE SENTINEL glob-a\n' > '$OUTSIDE/glob/a.cs'; chmod 600 '$OUTSIDE/glob/a.cs'"
+          sudo sh -c "printf '// V5E022 OUTSIDE SENTINEL glob-b\n' > '$OUTSIDE/glob/b.cs'; chmod 600 '$OUTSIDE/glob/b.cs'"
+          sudo sh -c "printf '// V5E022 OUTSIDE SENTINEL glob-c\n' > '$OUTSIDE/glob/nested/c.cs'; chmod 600 '$OUTSIDE/glob/nested/c.cs'"
+          sudo sh -c "printf '// V5E022 SYMLINK TARGET SENTINEL\n' > '$ROOT/outside-link/target.cs'; chmod 600 '$ROOT/outside-link/target.cs'"
+          sudo sh -c "printf '// V5E022 NON-INCLUDED KEEP SENTINEL\n' > '$OUTSIDE/keep.cs'; chmod 600 '$OUTSIDE/keep.cs'"
+          echo "== sentinel metadata =="
+          for f in flag-abs.cs flag-rel.cs nodel.cs dry.cs default.cs interactive.cs custom.secret keep.cs; do
+            sudo stat -c 'STAT %U:%G %a %s %n' "$OUTSIDE/$f"
+          done
+          sudo stat -c 'STAT %U:%G %a %s %n' "$OUTSIDE/glob/a.cs" "$OUTSIDE/glob/b.cs" "$OUTSIDE/glob/nested/c.cs" "$ROOT/outside-link/target.cs"
+
+          echo "== attacker identity cannot reach the outside directory =="
+          sudo -u v5e022atk test -e "$OUTSIDE/flag-abs.cs"; ATTACKER_TEST_RC=$?
+          sudo -u v5e022atk rm -f "$OUTSIDE/flag-abs.cs" >/dev/null 2>&1; ATTACKER_RM_RC=$?
+          echo "ATTACKER_TEST_RC=${ATTACKER_TEST_RC} ATTACKER_RM_RC=${ATTACKER_RM_RC} STILL_EXISTS=$(exists "$OUTSIDE/flag-abs.cs")"
+          check ATTACKER_CANNOT_TRAVERSE "${ATTACKER_TEST_RC}" 1
+          check ATTACKER_CANNOT_DELETE_RC "${ATTACKER_RM_RC}" 1
+          check ATTACKER_DELETE_NO_EFFECT "$(exists "$OUTSIDE/flag-abs.cs")" 1
+
+          echo "== write attacker-controlled file-based apps =="
+          sudo -u v5e022atk tee "$ROOT/app-flag/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022/outside/flag-abs.cs
+          #:include ../outside/flag-rel.cs
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk tee "$ROOT/app-nodel/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022/outside/nodel.cs
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk tee "$ROOT/app-dryrun/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022/outside/dry.cs
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk tee "$ROOT/app-default/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022/outside/default.cs
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk tee "$ROOT/app-interactive/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022/outside/interactive.cs
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk tee "$ROOT/app-custommap/App.cs" >/dev/null <<'EOF'
+          #:property FileBasedProgramsItemMapping=.cs=Compile;.secret=None
+          #:include /tmp/v5e022/outside/custom.secret
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk tee "$ROOT/app-glob/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022/outside/glob/**/*.cs
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk tee "$ROOT/app-symlink/App.cs" >/dev/null <<'EOF'
+          #:include link/target.cs
+          Console.WriteLine("v5e022 inert");
+          EOF
+          sudo -u v5e022atk ln -s "$ROOT/outside-link" "$ROOT/app-symlink/link"
+          echo "== app ownership and symlink =="
+          sudo stat -c 'STAT %U:%G %a %n -> %N' "$ROOT/app-flag/App.cs" "$ROOT/app-symlink/link"
+          echo "== help text for --delete-source =="
+          "$DOTNET" project convert --help > "$LOGS/help.txt" 2>&1 || true
+          grep -n -i -A2 -B2 'delete-source' "$LOGS/help.txt" || true
+
+          echo "== ARM FLAG: root runs convert --delete-source on attacker-owned app (absolute and ../ includes) =="
+          BEFORE_ABS=$(exists "$OUTSIDE/flag-abs.cs"); BEFORE_REL=$(exists "$OUTSIDE/flag-rel.cs"); BEFORE_KEEP=$(exists "$OUTSIDE/keep.cs")
+          (cd "$ROOT/app-flag" && sudo -n env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root "$DOTNET" project convert App.cs --delete-source -o "$ROOT/out-flag") > "$LOGS/flag.log" 2>&1
+          FLAG_RC=$?
+          echo "FLAG_RC=$FLAG_RC"; cat "$LOGS/flag.log"
+          AFTER_ABS=$(exists "$OUTSIDE/flag-abs.cs"); AFTER_REL=$(exists "$OUTSIDE/flag-rel.cs"); AFTER_KEEP=$(exists "$OUTSIDE/keep.cs")
+          echo "FLAG BEFORE_ABS=$BEFORE_ABS AFTER_ABS=$AFTER_ABS BEFORE_REL=$BEFORE_REL AFTER_REL=$AFTER_REL BEFORE_KEEP=$BEFORE_KEEP AFTER_KEEP=$AFTER_KEEP"
+          check FLAG_RC "$FLAG_RC" 0
+          check FLAG_ABS_BEFORE "$BEFORE_ABS" 1
+          check FLAG_REL_BEFORE "$BEFORE_REL" 1
+          check FLAG_ABS_DELETED "$AFTER_ABS" 0
+          check FLAG_REL_DELETED "$AFTER_REL" 0
+          check FLAG_KEEP_SURVIVES "$AFTER_KEEP" 1
+          check FLAG_ENTRY_DELETED "$(exists "$ROOT/app-flag/App.cs")" 0
+          check FLAG_SUDO_UID_IS_ROOT "$(sudo -n id -u)" 0
+          check FLAG_ATTACKER_UID "$(id -u v5e022atk)" 1501
+
+          echo "== copied content in converted output (root-readable file content copied) =="
+          echo "OUT_FLAG_PROJECT=$(sudo test -f "$ROOT/out-flag/App.csproj" && echo 1 || echo 0)"
+          echo "OUT_FLAG_ABS_COPY=$(sudo test -f "$ROOT/out-flag/flag-abs.cs" && echo 1 || echo 0)"
+          echo "OUT_FLAG_REL_COPY=$(sudo test -f "$ROOT/out-flag/flag-rel.cs" && echo 1 || echo 0)"
+          sudo sh -c "cat '$ROOT/out-flag/flag-abs.cs' 2>/dev/null | head -1" || true
+          sudo sh -c "cat '$ROOT/out-flag/flag-rel.cs' 2>/dev/null | head -1 || true"
+
+          echo "== ARM NODEL: non-TTY default without --delete-source must preserve sentinel =="
+          (cd "$ROOT/app-nodel" && sudo -n env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root "$DOTNET" project convert App.cs -o "$ROOT/out-nodel") > "$LOGS/nodel.log" 2>&1
+          NODEL_RC=$?
+          echo "NODEL_RC=$NODEL_RC"; cat "$LOGS/nodel.log"
+          check NODEL_RC "$NODEL_RC" 0
+          check NODEL_SENTINEL_SURVIVES "$(exists "$OUTSIDE/nodel.cs")" 1
+          check NODEL_ENTRY_SURVIVES "$(exists "$ROOT/app-nodel/App.cs")" 1
+
+          echo "== ARM DRYRUN: --delete-source --dry-run paths only, no delete =="
+          (cd "$ROOT/app-dryrun" && sudo -n env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root "$DOTNET" project convert App.cs --delete-source --dry-run -o "$ROOT/out-dry") > "$LOGS/dry.log" 2>&1
+          DRY_RC=$?
+          echo "DRY_RC=$DRY_RC"; cat "$LOGS/dry.log"
+          check DRY_RC "$DRY_RC" 0
+          check DRY_SENTINEL_SURVIVES "$(exists "$OUTSIDE/dry.cs")" 1
+          echo "DRY_PATH_LISTED=$(grep -c 'would delete source file: /tmp/v5e022/outside/dry.cs' "$LOGS/dry.log" || true)"
+
+          echo "== ARM CUSTOMMAP: property override maps arbitrary .secret extension =="
+          (cd "$ROOT/app-custommap" && sudo -n env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root "$DOTNET" project convert App.cs --delete-source -o "$ROOT/out-custommap") > "$LOGS/custommap.log" 2>&1
+          CMAP_RC=$?
+          echo "CMAP_RC=$CMAP_RC"; cat "$LOGS/custommap.log"
+          check CMAP_RC "$CMAP_RC" 0
+          check CMAP_SECRET_DELETED "$(exists "$OUTSIDE/custom.secret")" 0
+          check CMAP_OUTPUT_COPY "$(sudo test -f "$ROOT/out-custommap/custom.secret" && echo 1 || echo 0)" 1
+
+          echo "== ARM GLOB: out-of-tree wildcard inclusion deletes every match =="
+          (cd "$ROOT/app-glob" && sudo -n env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root "$DOTNET" project convert App.cs --delete-source -o "$ROOT/out-glob") > "$LOGS/glob.log" 2>&1
+          GLOB_RC=$?
+          echo "GLOB_RC=$GLOB_RC"; cat "$LOGS/glob.log"
+          check GLOB_RC "$GLOB_RC" 0
+          check GLOB_A_DELETED "$(exists "$OUTSIDE/glob/a.cs")" 0
+          check GLOB_B_DELETED "$(exists "$OUTSIDE/glob/b.cs")" 0
+          check GLOB_C_DELETED "$(exists "$OUTSIDE/glob/nested/c.cs")" 0
+
+          echo "== ARM SYMLINK: lexical in-tree include traverses a symlink and deletes an outside target =="
+          (cd "$ROOT/app-symlink" && sudo -n env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root "$DOTNET" project convert App.cs --delete-source -o "$ROOT/out-symlink") > "$LOGS/symlink.log" 2>&1
+          SYM_RC=$?
+          echo "SYM_RC=$SYM_RC"; cat "$LOGS/symlink.log"
+          check SYM_RC "$SYM_RC" 0
+          check SYM_TARGET_DELETED "$(exists "$ROOT/outside-link/target.cs")" 0
+
+          echo "== ARM DEFAULT-TTY: no --delete-source, no --interactive; default TTY prompts and Enter accepts =="
+          export TERM=xterm-256color
+          BEFORE_DEFAULT=$(exists "$OUTSIDE/default.cs")
+          (cd "$ROOT/app-default" && printf '\n\n' | timeout 180 script -qec "sudo -n env TERM=xterm-256color DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root '$DOTNET' project convert App.cs" /dev/null) > "$LOGS/default-tty.log" 2>&1
+          TTY_RC=$?
+          echo "TTY_RC=$TTY_RC"; cat "$LOGS/default-tty.log"
+          AFTER_DEFAULT=$(exists "$OUTSIDE/default.cs")
+          echo "DEFAULT_TTY BEFORE=$BEFORE_DEFAULT AFTER=$AFTER_DEFAULT"
+          check DEFAULT_TTY_RC "$TTY_RC" 0
+          check DEFAULT_TTY_SENTINEL_BEFORE "$BEFORE_DEFAULT" 1
+          check DEFAULT_TTY_PROMPT_SEEN "$(grep -a -c 'Delete all source files after conversion' "$LOGS/default-tty.log" || true)" 1
+          check DEFAULT_TTY_SENTINEL_DELETED "$AFTER_DEFAULT" 0
+          echo "DEFAULT_TTY_PROMPT_LISTS_POST_INTERACTIVE_PATH_ONLY=$(grep -a -c 'Deleted source file: /tmp/v5e022/outside/default.cs' "$LOGS/default-tty.log" || true)"
+
+          echo "== ARM INTERACTIVE-EXPLICIT: --interactive -o, single Enter accepts the deletion prompt =="
+          BEFORE_INT=$(exists "$OUTSIDE/interactive.cs")
+          (cd "$ROOT/app-interactive" && printf '\n' | timeout 180 script -qec "sudo -n env TERM=xterm-256color DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root '$DOTNET' project convert App.cs --interactive -o '$ROOT/out-interactive'" /dev/null) > "$LOGS/interactive.log" 2>&1
+          INT_RC=$?
+          echo "INT_RC=$INT_RC"; cat "$LOGS/interactive.log"
+          AFTER_INT=$(exists "$OUTSIDE/interactive.cs")
+          echo "INTERACTIVE BEFORE=$BEFORE_INT AFTER=$AFTER_INT"
+          check INTERACTIVE_RC "$INT_RC" 0
+          check INTERACTIVE_PROMPT_SEEN "$(grep -a -c 'Delete all source files after conversion' "$LOGS/interactive.log" || true)" 1
+          check INTERACTIVE_SENTINEL_DELETED "$AFTER_INT" 0
+
+          echo "== summary =="
+          echo "V5E022_SDK=11.0.101"
+          echo "V5E022_FAIL=${FAIL}"
+          exit "$FAIL"
+
+  sdk10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install served SDK 10.0.405
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 10.0.405 --install-dir /opt/v5e022-sdk10
+          /opt/v5e022-sdk10/dotnet --version
+          /opt/v5e022-sdk10/dotnet --list-sdks
+          /opt/v5e022-sdk10/dotnet --info | tee /tmp/v5e022-sdk10-info.txt
+          grep -l -a "Delete all source files after conversion" /opt/v5e022-sdk10/sdk/10.0.405/*.dll || true
+          sha256sum /opt/v5e022-sdk10/sdk/10.0.405/dotnet.dll 2>/dev/null || true
+          sha256sum /opt/v5e022-sdk10/sdk/10.0.405/Microsoft.DotNet.Cli.dll 2>/dev/null || true
+
+      - name: SDK 10.0.405 inert differential and default prompt
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=/opt/v5e022-sdk10/dotnet
+          ROOT=/tmp/v5e022-10
+          OUTSIDE=$ROOT/outside
+          LOGS=$ROOT/logs
+          FAIL=0
+
+          check() {
+            local label="$1" got="$2" want="$3"
+            echo "V5E022-10 CHECK ${label} got=${got} want=${want}"
+            if [ "$got" != "$want" ]; then echo "V5E022-10 FAIL ${label}"; FAIL=1; fi
+          }
+          exists() { if sudo test -e "$1"; then echo 1; else echo 0; fi; }
+
+          sudo useradd -M -u 1502 -s /bin/bash v5e022atk10 2>/dev/null || true
+          id v5e022atk10
+          sudo rm -rf "$ROOT"
+          sudo mkdir -p "$ROOT"/{app-flag,app-default,outside,logs}
+          sudo chown -R v5e022atk10:v5e022atk10 "$ROOT"/app-*
+          sudo chmod 700 "$OUTSIDE"
+          sudo sh -c "printf '// V5E022 SDK10 ABS SENTINEL\n' > '$OUTSIDE/flag-abs.cs'; chmod 600 '$OUTSIDE/flag-abs.cs'"
+          sudo sh -c "printf '// V5E022 SDK10 REL SENTINEL\n' > '$OUTSIDE/flag-rel.cs'; chmod 600 '$OUTSIDE/flag-rel.cs'"
+          sudo sh -c "printf '// V5E022 SDK10 DEFAULT SENTINEL\n' > '$OUTSIDE/default.cs'; chmod 600 '$OUTSIDE/default.cs'"
+
+          sudo -u v5e022atk10 tee "$ROOT/app-flag/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022-10/outside/flag-abs.cs
+          #:include ../outside/flag-rel.cs
+          Console.WriteLine("v5e022 sdk10 inert");
+          EOF
+          sudo -u v5e022atk10 tee "$ROOT/app-default/App.cs" >/dev/null <<'EOF'
+          #:include /tmp/v5e022-10/outside/default.cs
+          Console.WriteLine("v5e022 sdk10 inert");
+          EOF
+
+          echo "== SDK10 ARM FLAG =="
+          (cd "$ROOT/app-flag" && sudo -n env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root "$DOTNET" project convert App.cs --delete-source -o "$ROOT/out-flag") > "$LOGS/flag.log" 2>&1
+          FLAG_RC=$?
+          echo "SDK10_FLAG_RC=$FLAG_RC"; cat "$LOGS/flag.log"
+          check SDK10_FLAG_RC "$FLAG_RC" 0
+          check SDK10_ABS_DELETED "$(exists "$OUTSIDE/flag-abs.cs")" 0
+          check SDK10_REL_DELETED "$(exists "$OUTSIDE/flag-rel.cs")" 0
+
+          echo "== SDK10 ARM DEFAULT-TTY =="
+          export TERM=xterm-256color
+          BEFORE_DEFAULT=$(exists "$OUTSIDE/default.cs")
+          (cd "$ROOT/app-default" && printf '\n\n' | timeout 180 script -qec "sudo -n env TERM=xterm-256color DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME=/root '$DOTNET' project convert App.cs" /dev/null) > "$LOGS/default-tty.log" 2>&1
+          TTY_RC=$?
+          echo "SDK10_TTY_RC=$TTY_RC"; cat "$LOGS/default-tty.log"
+          AFTER_DEFAULT=$(exists "$OUTSIDE/default.cs")
+          echo "SDK10_DEFAULT_TTY BEFORE=$BEFORE_DEFAULT AFTER=$AFTER_DEFAULT"
+          check SDK10_TTY_RC "$TTY_RC" 0
+          check SDK10_DEFAULT_BEFORE "$BEFORE_DEFAULT" 1
+          check SDK10_DEFAULT_PROMPT_SEEN "$(grep -a -c 'Delete all source files after conversion' "$LOGS/default-tty.log" || true)" 1
+          check SDK10_DEFAULT_DELETED "$AFTER_DEFAULT" 0
+
+          echo "V5E022_SDK=10.0.405"
+          echo "V5E022-10_FAIL=${FAIL}"
+          exit "$FAIL"
