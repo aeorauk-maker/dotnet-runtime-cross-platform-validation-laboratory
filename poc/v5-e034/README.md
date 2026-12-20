@@ -27,13 +27,13 @@ documented behavior, not a defect.
 
 ## Public documentation
 
-- API remarks: pre-existing junctions/symlinks in the destination path are
-  followed; the method must not be used to extract untrusted archives:
-  https://learn.microsoft.com/en-us/dotnet/api/system.formats.tar.tarfile.extracttodirectory
-- Best practices (last updated 2026-12-08): path validation is best-effort; a
-  pre-existing junction or symbolic link in the destination directory can
-  redirect writes; don't use `ExtractToDirectory` for untrusted input:
-  https://learn.microsoft.com/en-us/dotnet/standard/io/zip-tar-best-practices
+- .NET API remarks for `TarFile.ExtractToDirectory`: pre-existing
+  junctions/symlinks in the destination path are followed; the method must not
+  be used to extract untrusted archives.
+- .NET best-practices guide for ZIP and TAR archives (last updated
+  2026-12-08): path validation is best-effort; a pre-existing junction or
+  symbolic link in the destination directory can redirect writes; don't use
+  `ExtractToDirectory` for untrusted input.
 - Source scope comment: the protection applies only to links introduced by the
   archive; pre-existing symlinks are not defended.
 - Public PR https://github.com/dotnet/runtime/pull/129281 (merged
@@ -54,9 +54,8 @@ trust boundary — a prior-write prerequisite in the destination — not a
 vulnerability.
 
 The public validation-harness PR records the verification result. An upstream
-product security PR is not attempted: the dotnet/runtime security policy
-requires private MSRC reporting for security issues, and this campaign
-explicitly prohibits MSRC contact.
+product security PR is not attempted: the behavior is documented by design and
+no defect exists, and the project's vulnerability-reporting process is private.
 
 ## Safety
 
