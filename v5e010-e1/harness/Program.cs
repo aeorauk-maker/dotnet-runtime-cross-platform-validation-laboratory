@@ -433,12 +433,9 @@ namespace V5E010E1
             // Seed the process-wide token store used by the stock provider chain.
             TokenStore.Instance.AddToken(packageSource.SourceUri, EncodedToken);
 
-            var providers = new INuGetResourceProvider[]
-            {
-                new HttpSourceResourceProvider(),
-                new HttpHandlerResourceV3Provider()
-            };
-            var repository = new SourceRepository(packageSource, providers);
+            var repository = new SourceRepository(
+                packageSource,
+                Array.Empty<INuGetResourceProvider>());
 
             int finalStatus = 0;
             string exceptionText = "";
@@ -449,10 +446,12 @@ namespace V5E010E1
 
             try
             {
-                var handlerResource = repository
-                    .GetResourceAsync<HttpHandlerResource>(CancellationToken.None)
+                var provider = new HttpHandlerResourceV3Provider();
+                var providerResult = provider
+                    .TryCreate(repository, CancellationToken.None)
                     .GetAwaiter()
                     .GetResult();
+                var handlerResource = (HttpHandlerResourceV3)providerResult.Item2;
 
                 allowAutoRedirect = handlerResource.ClientHandler.AllowAutoRedirect;
                 handlerResource.ClientHandler.ServerCertificateCustomValidationCallback = ValidateLoopbackCertificate;
@@ -476,11 +475,10 @@ namespace V5E010E1
                     messageHandler = delegatingHandler.InnerHandler;
                 }
 
-                var sourceResource = repository
-                    .GetResourceAsync<HttpSourceResource>(CancellationToken.None)
-                    .GetAwaiter()
-                    .GetResult();
-                var httpSource = sourceResource.HttpSource;
+                var httpSource = new HttpSource(
+                    packageSource,
+                    () => Task.FromResult<HttpHandlerResource>(handlerResource),
+                    NullThrottle.Instance);
 
                 var httpSourceRequest = new HttpSourceRequest(() =>
                 {
