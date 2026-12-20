@@ -71,14 +71,14 @@ jobs:
               public IActionResult Token([FromServices] IAntiforgery af)
               {
                   var set = af.GetAndStoreTokens(HttpContext);
-                  return Json(new { token = set.RequestToken });
+                  return new JsonResult(new { token = set.RequestToken });
               }
 
               [HttpPost("/action")]
               [AutoValidateAntiforgeryToken]
               public IActionResult Act([FromForm] string note)
               {
-                  return Json(new { marker = "v5h066-form-action-executed", note, seenMethod = HttpContext.Request.Method });
+                  return new JsonResult(new { marker = "v5h066-form-action-executed", note, seenMethod = HttpContext.Request.Method });
               }
           }
           CS
