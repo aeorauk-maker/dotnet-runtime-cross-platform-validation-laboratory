@@ -32,3 +32,14 @@ jobs:
             --filter-not-trait 'quarantined=true' \
             --filter-not-trait 'outerloop=true'
           echo "FIX_TEST_EXIT=0"
+      - name: Run only the new lock-sidecar symlink theory
+        timeout-minutes: 30
+        run: |
+          set -euxo pipefail
+          cd aspire
+          ./dotnet.sh test --project tests/Aspire.Cli.Tests/Aspire.Cli.Tests.csproj \
+            --no-launch-profile \
+            -- --filter-method '*.Publication_RefusesExistingAndDanglingSymbolicLinkLockSidecars' \
+            --filter-not-trait 'quarantined=true' \
+            --filter-not-trait 'outerloop=true'
+          echo "FIX_METHOD_TEST_EXIT=0"
