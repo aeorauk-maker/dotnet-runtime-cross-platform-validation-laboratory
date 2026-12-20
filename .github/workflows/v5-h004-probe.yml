@@ -1,0 +1,80 @@
+name: v5-h004 probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h004-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: Run synthetic loopback pairing probe
+        shell: bash
+        run: |
+          set -u
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet --version
+          dotnet tool install --global dotnet-dsrouter > tool-install.log 2>&1 || { cat tool-install.log; exit 1; }
+          dotnet-dsrouter --help > router-help.log 2>&1 || true
+          cat > /tmp/v5h004_peer.py <<'PY'
+          import socket, struct, sys, time
+          host = '127.0.0.1'
+          port = int(sys.argv[1])
+          mode = sys.argv[2]
+          s = socket.create_connection((host, port), timeout=10)
+          magic = b'ADVR_V1\x00' if mode == 'good' else b'ADVR_BAD'
+          cookie = bytes([0x5a]) * 16
+          msg = magic + cookie + struct.pack('<Q', 424242) + struct.pack('<H', 0)
+          s.sendall(msg)
+          print('SENT', mode, len(msg), flush=True)
+          s.settimeout(8)
+          try:
+              data = s.recv(4096)
+              print('RECV', mode, len(data), data[:64].hex(), flush=True)
+          except Exception as e:
+              print('RECV_ERR', mode, repr(e), flush=True)
+          finally:
+              s.close()
+          PY
+          chmod 755 /tmp/v5h004_peer.py
+          rm -f /tmp/v5h004-tool.sock
+          dotnet-dsrouter server-server --ipc-server /tmp/v5h004-tool.sock --tcp-server 127.0.0.1:19400 --verbose debug --runtime-timeout 90 > /tmp/v5h004-router.log 2>&1 &
+          rpid=$!
+          for i in $(seq 1 40); do [ -S /tmp/v5h004-tool.sock ] && break; sleep 0.25; done
+          echo "SOCK=$(test -S /tmp/v5h004-tool.sock && echo yes || echo no)"
+          dotnet-trace collect --diagnostic-port /tmp/v5h004-tool.sock,connect -o /tmp/v5h004-trace.nettrace --duration 00:00:20 > /tmp/v5h004-tool.log 2>&1 &
+          tpid=$!
+          sleep 3
+          echo '--- negative control: bad advertise (nobody uid) ---'
+          sudo -u nobody python3 /tmp/v5h004_peer.py 19400 bad > /tmp/v5h004-bad.log 2>&1 || true
+          cat /tmp/v5h004-bad.log
+          sleep 2
+          echo '--- positive: valid advertise (nobody uid) ---'
+          sudo -u nobody python3 /tmp/v5h004_peer.py 19400 good > /tmp/v5h004-good.log 2>&1 || true
+          cat /tmp/v5h004-good.log
+          sleep 6
+          kill $tpid 2>/dev/null || true
+          kill $rpid 2>/dev/null || true
+          sleep 1
+          echo '--- router log ---'
+          cat /tmp/v5h004-router.log
+          echo '--- tool log ---'
+          cat /tmp/v5h004-tool.log
+          echo '--- files ---'
+          ls -l /tmp/v5h004* || true
