@@ -75,6 +75,15 @@ jobs:
           print("BRIDGE_DONE", flush=True)
           PY
           sudo chmod a+r "$OUT/bridge.py"
+          cat > "$OUT/connect.py" <<'PY'
+          import socket, sys
+          s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+          try:
+              s.connect(sys.argv[1]); print("CONNECT_OK"); s.close()
+          except Exception as e:
+              print("CONNECT_FAIL", type(e).__name__, e)
+          PY
+          sudo chmod a+r "$OUT/connect.py"
 
           cat > "$W/src/runtimeapp/ProbeRuntime.csproj" <<'XML'
           <Project Sdk="Microsoft.NET.Sdk">
@@ -125,6 +134,7 @@ jobs:
           #include <fcntl.h>
           #include <stdio.h>
           #include <string.h>
+          #include <sys/stat.h>
           #include <sys/types.h>
           #include <unistd.h>
           static void mark(const char *tag, const char *file)
@@ -135,9 +145,29 @@ jobs:
               if (fd >= 0) { (void)write(fd, buf, (size_t)n); close(fd); }
               (void)write(2, buf, (size_t)n);
           }
+          static void secret_read(void)
+          {
+              int fd = open("/tmp/v5e017-a/secret.txt", O_RDONLY);
+              if (fd < 0) return;
+              char in[256];
+              ssize_t n = read(fd, in, sizeof(in) - 1);
+              struct stat st;
+              if (fstat(fd, &st) != 0) { close(fd); return; }
+              close(fd);
+              if (n <= 0) return;
+              in[n] = 0;
+              while (n > 0 && (in[n - 1] == '\n' || in[n - 1] == '\r')) in[--n] = 0;
+              char out[1024];
+              int m = snprintf(out, sizeof(out), "SECRET_READ uid=%u pid=%d file_uid=%u file_mode=%o value=%s\n",
+                  (unsigned)getuid(), (int)getpid(), (unsigned)st.st_uid, (unsigned)(st.st_mode & 0777), in);
+              int of = open("/tmp/v5e017/out/secret-read.marker", O_WRONLY | O_CREAT | O_APPEND, 0644);
+              if (of >= 0) { (void)write(of, out, (size_t)m); close(of); }
+              (void)write(2, out, (size_t)m);
+          }
           __attribute__((constructor)) static void init(void)
           {
               mark("CTOR", "/tmp/v5e017/out/ctor.marker");
+              secret_read();
           }
           __attribute__((visibility("default"))) int DllGetClassObject(void *a, void *b, void **c)
           {
@@ -191,6 +221,12 @@ jobs:
           echo "ROUTER_PID=$ROUTER_PID"
           [ -n "$ROUTER_PID" ]
 
+          sudo -u v5e017a bash -c 'umask 077; rm -rf /tmp/v5e017-a; mkdir -p /tmp/v5e017-a; chmod 700 /tmp/v5e017-a; head -c 24 /dev/urandom | base64 > /tmp/v5e017-a/secret.txt; chmod 600 /tmp/v5e017-a/secret.txt'
+          set +e
+          sudo -u v5e017b cat /tmp/v5e017-a/secret.txt > "$OUT/b-read-secret.log" 2>&1
+          echo "B_DIRECT_SECRET_READ_RC=$?"; cat "$OUT/b-read-secret.log"
+          set -e
+
           set +e
           sudo -u v5e017b env TMPDIR=/tmp HOME=/home/v5e017b DOTNET_ROOT="${DOTNET_ROOT:-}" PATH="$PATH" \
             "$DOTNET_BIN" "$W/clientbin/AttackClient.dll" "$ROUTER_PID" "$W/b/libprobe.so" > "$OUT/attack-b.log" 2>&1
@@ -201,6 +237,8 @@ jobs:
           sudo ls -l "$OUT"/*.marker 2>/dev/null || true
           sudo cat "$OUT/ctor.marker" 2>/dev/null || true
           sudo cat "$OUT/dllgetclassobject.marker" 2>/dev/null || true
+          echo "--- secret-read marker ---"
+          sudo cat "$OUT/secret-read.marker" 2>/dev/null || true
           echo "RUNTIME_PID_ONE=$(cat "$OUT/runtime-one.pid")"
 
           sudo mkdir -p /tmp/v5e017-default
