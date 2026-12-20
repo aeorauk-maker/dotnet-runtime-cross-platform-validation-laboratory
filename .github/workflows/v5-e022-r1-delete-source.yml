@@ -218,8 +218,10 @@ jobs:
           echo "DEFAULT_TTY BEFORE=$BEFORE_DEFAULT AFTER=$AFTER_DEFAULT"
           check DEFAULT_TTY_RC "$TTY_RC" 0
           check DEFAULT_TTY_SENTINEL_BEFORE "$BEFORE_DEFAULT" 1
-          check DEFAULT_TTY_PROMPT_SEEN "$(grep -a -c 'Delete all source files after conversion' "$LOGS/default-tty.log" || true)" 1
+          check DEFAULT_TTY_PROMPT_SEEN "$(grep -a -q 'Delete all source files after conversion' "$LOGS/default-tty.log" && echo 1 || echo 0)" 1
           check DEFAULT_TTY_SENTINEL_DELETED "$AFTER_DEFAULT" 0
+          check DEFAULT_TTY_DEFAULT_CHOICE_IS_YES "$(grep -a -q '> Yes - delete all source files' "$LOGS/default-tty.log" && echo 1 || echo 0)" 1
+          check DEFAULT_TTY_PROMPT_EXPOSES_OUTSIDE_PATH "$(awk '/Deleted source file:/{exit} {print}' "$LOGS/default-tty.log" | grep -c '/tmp/v5e022/outside/default.cs' || true)" 0
           echo "DEFAULT_TTY_PROMPT_LISTS_POST_INTERACTIVE_PATH_ONLY=$(grep -a -c 'Deleted source file: /tmp/v5e022/outside/default.cs' "$LOGS/default-tty.log" || true)"
 
           echo "== ARM INTERACTIVE-EXPLICIT: --interactive -o, single Enter accepts the deletion prompt =="
@@ -230,7 +232,8 @@ jobs:
           AFTER_INT=$(exists "$OUTSIDE/interactive.cs")
           echo "INTERACTIVE BEFORE=$BEFORE_INT AFTER=$AFTER_INT"
           check INTERACTIVE_RC "$INT_RC" 0
-          check INTERACTIVE_PROMPT_SEEN "$(grep -a -c 'Delete all source files after conversion' "$LOGS/interactive.log" || true)" 1
+          check INTERACTIVE_PROMPT_SEEN "$(grep -a -q 'Delete all source files after conversion' "$LOGS/interactive.log" && echo 1 || echo 0)" 1
+          check INTERACTIVE_PROMPT_EXPOSES_OUTSIDE_PATH "$(awk '/Deleted source file:/{exit} {print}' "$LOGS/interactive.log" | grep -c '/tmp/v5e022/outside/interactive.cs' || true)" 0
           check INTERACTIVE_SENTINEL_DELETED "$AFTER_INT" 0
 
           echo "== summary =="
@@ -317,7 +320,9 @@ jobs:
           echo "SDK10_DEFAULT_TTY BEFORE=$BEFORE_DEFAULT AFTER=$AFTER_DEFAULT"
           check SDK10_TTY_RC "$TTY_RC" 0
           check SDK10_DEFAULT_BEFORE "$BEFORE_DEFAULT" 1
-          check SDK10_DEFAULT_PROMPT_SEEN "$(grep -a -c 'Delete all source files after conversion' "$LOGS/default-tty.log" || true)" 1
+          check SDK10_DEFAULT_PROMPT_SEEN "$(grep -a -q 'Delete all source files after conversion' "$LOGS/default-tty.log" && echo 1 || echo 0)" 1
+          check SDK10_DEFAULT_CHOICE_IS_YES "$(grep -a -q '> Yes - delete all source files' "$LOGS/default-tty.log" && echo 1 || echo 0)" 1
+          check SDK10_PROMPT_EXPOSES_OUTSIDE_PATH "$(awk '/Deleted source file:/{exit} {print}' "$LOGS/default-tty.log" | grep -c '/tmp/v5e022-10/outside/default.cs' || true)" 0
           check SDK10_DEFAULT_DELETED "$AFTER_DEFAULT" 0
 
           echo "V5E022_SDK=10.0.405"
