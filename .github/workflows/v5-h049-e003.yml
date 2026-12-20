@@ -144,7 +144,7 @@ jobs:
                   var cms = new SignedCms(new ContentInfo(new Oid(oid), content));
                   var signer = new CmsSigner(_cert)
                   {
-                      DigestAlgorithm = HashAlgorithmName.SHA256,
+                      DigestAlgorithm = new Oid("2.16.840.1.101.3.4.2.1"),
                       IncludeOption = X509IncludeOption.EndCertOnly,
                   };
                   cms.ComputeSignature(signer, silent: true);
