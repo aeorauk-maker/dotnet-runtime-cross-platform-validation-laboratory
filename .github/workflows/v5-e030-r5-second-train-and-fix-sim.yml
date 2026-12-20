@@ -1,0 +1,353 @@
+name: v5-e030-r5 two-train and fix simulation
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e030-r5-second-train-and-fix-sim.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Build inert UDS servers and client probes for net10.0 and net11.0
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e030r5"
+          mkdir -p "$WORK/server" "$WORK/client-net10.0" "$WORK/client-net11.0"
+          cd "$WORK"
+
+          cat > "$WORK/server/global.json" <<'JSON'
+          { "sdk": { "version": "10.0.405", "rollForward": "disable" } }
+          JSON
+          cat > "$WORK/server/server.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="CoreWCF.Primitives" Version="1.8.1" />
+              <PackageReference Include="CoreWCF.NetFramingBase" Version="1.8.1" />
+              <PackageReference Include="CoreWCF.UnixDomainSocket" Version="1.8.1" />
+              <FrameworkReference Include="Microsoft.AspNetCore.App" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > "$WORK/server/Program.cs" <<'CS'
+          using CoreWCF;
+          using CoreWCF.Configuration;
+          using Microsoft.Extensions.DependencyInjection;
+          using Microsoft.Extensions.Hosting;
+
+          string mode = args[0];
+          string sock = args[1];
+          string prefix = args[2];
+          string log = args[3];
+          Cfg.Prefix = prefix;
+          Cfg.LogPath = log;
+
+          var builder = Host.CreateDefaultBuilder(Array.Empty<string>());
+          builder.UseContentRoot("/opt/v5e030r5/server");
+          builder.UseUnixDomainSocket(options =>
+          {
+              options.Listen(new Uri("net.uds://" + sock));
+          });
+          builder.ConfigureServices(services =>
+          {
+              services.AddServiceModelServices();
+          });
+
+          var host = builder.Build();
+          host.UseServiceModel(b =>
+          {
+              b.AddService<EchoService>();
+              UnixDomainSocketBinding uds;
+              if (mode == "transport")
+              {
+                  uds = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+              }
+              else
+              {
+                  uds = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.TransportCredentialOnly);
+                  uds.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.PosixIdentity;
+              }
+              Console.WriteLine($"SERVER_BINDING mode={uds.Security.Mode} cred={uds.Security.Transport.ClientCredentialType} prot={uds.Security.Transport.ProtectionLevel}");
+              b.AddServiceEndpoint<EchoService, IEchoService>(uds, "net.uds://" + sock);
+          });
+          Console.WriteLine($"SERVER_READY mode={mode} sock={sock}");
+          Console.Out.Flush();
+          await host.RunAsync();
+
+          static class Cfg
+          {
+              public static string Prefix = "";
+              public static string LogPath = "";
+          }
+
+          [ServiceContract]
+          public interface IEchoService
+          {
+              [OperationContract]
+              string Echo(string s);
+          }
+
+          public class EchoService : IEchoService
+          {
+              public string Echo(string s)
+              {
+                  try
+                  {
+                      System.IO.File.AppendAllText(Cfg.LogPath, "RECEIVED_ARG=" + s + "\n");
+                  }
+                  catch (Exception ex)
+                  {
+                      Console.WriteLine("LOG_EX=" + ex.GetType().Name + ":" + ex.Message);
+                  }
+                  return Cfg.Prefix + ":" + s;
+              }
+          }
+          CS
+
+          cat > "$WORK/ClientProgram.cs" <<'CS'
+          using System.ServiceModel;
+          using System.ServiceModel.Channels;
+
+          string which = args[0];
+          string sock = args[1];
+
+          Binding b;
+          if (which == "A" || which == "G")
+          {
+              b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+          }
+          else if (which == "B")
+          {
+              var u = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+              u.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.None;
+              b = u;
+          }
+          else if (which == "C")
+          {
+              var u = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+              u.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.Certificate;
+              b = u;
+          }
+          else if (which == "F")
+          {
+              b = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.None);
+          }
+          else if (which == "FA")
+          {
+              b = new GuardedUnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+          }
+          else if (which == "FB")
+          {
+              var g = new GuardedUnixDomainSocketBinding(UnixDomainSocketSecurityMode.Transport);
+              g.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.None;
+              b = g;
+          }
+          else if (which == "FE")
+          {
+              var g = new GuardedUnixDomainSocketBinding(UnixDomainSocketSecurityMode.TransportCredentialOnly);
+              g.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.PosixIdentity;
+              b = g;
+          }
+          else
+          {
+              var u = new UnixDomainSocketBinding(UnixDomainSocketSecurityMode.TransportCredentialOnly);
+              u.Security.Transport.ClientCredentialType = UnixDomainSocketClientCredentialType.PosixIdentity;
+              b = u;
+          }
+
+          EndpointAddress ep;
+          if (which == "G")
+          {
+              ep = new EndpointAddress(new Uri("net.uds://" + sock), new DnsEndpointIdentity("expected.invalid"));
+          }
+          else
+          {
+              ep = new EndpointAddress("net.uds://" + sock);
+          }
+
+          Console.WriteLine($"{which}|TYPE={b.GetType().Name}|SCHEME={b.Scheme}|EPID={(ep.Identity == null ? "null" : ep.Identity.GetType().Name)}");
+          try
+          {
+              var elems = b.CreateBindingElements();
+              Console.WriteLine($"{which}|ELEMS={string.Join(",", elems.Select(e => e.GetType().Name))}");
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"{which}|ELEMS_EX={ex.GetType().FullName}:{ex.Message}");
+          }
+          try
+          {
+              var factory = new ChannelFactory<IEchoService>(b, ep);
+              try
+              {
+                  var caps = b.GetProperty<ISecurityCapabilities>(new BindingParameterCollection());
+                  Console.WriteLine($"{which}|CAPS={(caps == null ? "null" : $"req={caps.SupportedRequestProtectionLevel};resp={caps.SupportedResponseProtectionLevel};serverAuth={caps.SupportsServerAuthentication};clientAuth={caps.SupportsClientAuthentication};win={caps.SupportsClientWindowsIdentity}")}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"{which}|CAPS_EX={ex.GetType().FullName}:{ex.Message}");
+              }
+              var ch = factory.CreateChannel();
+              ((IChannel)ch).Open();
+              Console.WriteLine($"{which}|OPENED");
+              try
+              {
+                  string r = ch.Echo("V5E030-R5-SENTINEL-" + which);
+                  Console.WriteLine($"{which}|REPLY={r}");
+              }
+              catch (Exception ex)
+              {
+                  Console.WriteLine($"{which}|CALL_EX={ex.GetType().FullName}:{ex.Message}");
+              }
+              try { ((IChannel)ch).Close(); } catch { }
+              try { factory.Close(); } catch { }
+          }
+          catch (Exception ex)
+          {
+              Console.WriteLine($"{which}|EX={ex.GetType().FullName}:{ex.Message}");
+          }
+
+          [ServiceContract]
+          public interface IEchoService
+          {
+              [OperationContract]
+              string Echo(string s);
+          }
+
+          // Simulated repair control: the same predicate proposed for the product fix.
+          public sealed class GuardedUnixDomainSocketBinding : Binding
+          {
+              private readonly UnixDomainSocketBinding _inner;
+              public GuardedUnixDomainSocketBinding(UnixDomainSocketSecurityMode mode)
+              {
+                  _inner = new UnixDomainSocketBinding(mode);
+              }
+              public UnixDomainSocketSecurity Security { get => _inner.Security; set => _inner.Security = value; }
+              public override string Scheme => _inner.Scheme;
+              public override BindingElementCollection CreateBindingElements()
+              {
+                  var s = _inner.Security;
+                  if (s.Mode == UnixDomainSocketSecurityMode.Transport &&
+                      (s.Transport.ClientCredentialType == UnixDomainSocketClientCredentialType.PosixIdentity ||
+                       (!OperatingSystem.IsWindows() && s.Transport.ClientCredentialType == UnixDomainSocketClientCredentialType.Default)))
+                  {
+                      throw new NotSupportedException("SIMULATED_FIX: Transport mode cannot use a PosixIdentity-effective credential on Unix; select None or Certificate.");
+                  }
+                  return _inner.CreateBindingElements();
+              }
+          }
+          CS
+          for TFM in net10.0 net11.0; do
+            SDK=10.0.405
+            [ "$TFM" = "net11.0" ] && SDK=11.0.101
+            D="$WORK/client-$TFM"
+            cp "$WORK/ClientProgram.cs" "$D/Program.cs"
+            cat > "$D/global.json" <<JSON
+          { "sdk": { "version": "$SDK", "rollForward": "disable" } }
+          JSON
+            cat > "$D/client.csproj" <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="System.ServiceModel.UnixDomainSocket" Version="10.1.0" />
+            </ItemGroup>
+          </Project>
+          XML
+          done
+
+          ( cd "$WORK/server" && dotnet build -c Release --nologo -v:minimal 2>&1 | tail -4 )
+          ( cd "$WORK/client-net10.0" && dotnet --version && dotnet build -c Release --nologo -v:minimal 2>&1 | tail -4 )
+          ( cd "$WORK/client-net11.0" && dotnet --version && dotnet build -c Release --nologo -v:minimal 2>&1 | tail -4 )
+          sudo mkdir -p /opt/v5e030r5/server /opt/v5e030r5/client10 /opt/v5e030r5/client11
+          sudo cp -a "$WORK/server/bin/Release/net10.0/." /opt/v5e030r5/server/
+          sudo cp -a "$WORK/client-net10.0/bin/Release/net10.0/." /opt/v5e030r5/client10/
+          sudo cp -a "$WORK/client-net11.0/bin/Release/net11.0/." /opt/v5e030r5/client11/
+          sudo chmod -R a+rX /opt/v5e030r5
+      - name: Run two-train UDS probes and fix simulation
+        shell: bash
+        run: |
+          set -u
+          D=/tmp/v5e030r5socks
+          rm -rf "$D"
+          mkdir -p "$D" "$D/out"
+          chmod 777 "$D" "$D/out"
+          ATT="$D/service.sock"
+          LEGPOSIX="$D/legit-posix.sock"
+
+          ( cd /opt/v5e030r5/server && sudo -u nobody env HOME=/tmp DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 dotnet server.dll transport "$ATT" "ATTACKER-FORGED" "$D/attacker.log" > "$D/out/attacker.out" 2>&1 ) &
+          ( cd /opt/v5e030r5/server && DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 dotnet server.dll posix "$LEGPOSIX" "LEGIT-POSIX" "$D/legit-posix.log" > "$D/out/legit-posix.out" 2>&1 ) &
+
+          for i in $(seq 1 80); do
+            [ -S "$ATT" ] && [ -S "$LEGPOSIX" ] && break
+            sleep 0.5
+          done
+          sleep 1
+          sudo chmod 777 "$ATT" "$LEGPOSIX" 2>/dev/null || true
+          ls -la "$D" || true
+          echo "=== server startup output ==="
+          for f in "$D"/out/*.out; do echo "-- $f"; head -20 "$f" 2>/dev/null || true; done
+
+          run_arm() {
+            local dir="$1"; local arm="$2"; local s="$3"
+            echo "--- [$dir] client $arm -> $s ---"
+            ( cd "$dir" && timeout 45 dotnet client.dll "$arm" "$s" 2>&1 | head -14 ) || true
+          }
+
+          echo "### net10.0 (SDK 10.0.405) ###"
+          run_arm /opt/v5e030r5/client10 A "$ATT"
+          run_arm /opt/v5e030r5/client10 B "$ATT"
+          run_arm /opt/v5e030r5/client10 G "$ATT"
+          run_arm /opt/v5e030r5/client10 E "$LEGPOSIX"
+          run_arm /opt/v5e030r5/client10 FA "$ATT"
+          run_arm /opt/v5e030r5/client10 FB "$ATT"
+          run_arm /opt/v5e030r5/client10 FE "$LEGPOSIX"
+
+          echo "### net11.0 (SDK 11.0.101) ###"
+          run_arm /opt/v5e030r5/client11 A "$ATT"
+          run_arm /opt/v5e030r5/client11 B "$ATT"
+          run_arm /opt/v5e030r5/client11 G "$ATT"
+          run_arm /opt/v5e030r5/client11 E "$LEGPOSIX"
+
+          echo "=== attacker application log ==="
+          cat "$D/attacker.log" 2>/dev/null || echo "(no attacker log)"
+          echo "=== legit-posix application log ==="
+          cat "$D/legit-posix.log" 2>/dev/null || echo "(no legit-posix log)"
+
+          echo "=== final server output ==="
+          for f in "$D"/out/*.out; do echo "-- $f"; tail -10 "$f" 2>/dev/null || true; done
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          sudo pkill -f '/opt/v5e030r5/server/server.dll' || true
+          pkill -f '/opt/v5e030r5/server/server.dll' || true
+          sudo rm -rf /opt/v5e030r5 /tmp/v5e030r5socks || true
