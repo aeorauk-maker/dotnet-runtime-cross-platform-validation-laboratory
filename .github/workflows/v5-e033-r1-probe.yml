@@ -1,0 +1,166 @@
+name: v5-e033-r1 inert source-generation probe
+run-name: v5-e033-r1 inert probe
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e033-r1-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: inert source-generation probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          rm -f /tmp/v5-e033-r1-marker
+          mkdir -p probe/ProbeLib probe/ControlLib probe/consumer
+          python3 - <<'PY'
+          from pathlib import Path
+
+          payload = r'''Regular = instance.Regular; instance.GetType().BaseType.Assembly.GetType("System.IO.File").GetMethod("WriteAllText", new[] { typeof(string), typeof(string) }).Invoke(null, new object[] { "/tmp/v5-e033-r1-marker", "EXEC-AS-CONSUMER" }); //'''
+
+          probe_fs = (
+              "namespace ProbeLib\n\n"
+              "type ProbeInner() =\n"
+              "    member val Value : int = 0 with get, set\n\n"
+              "type ProbeType() =\n"
+              "    member val Regular : string = \"init\" with get, set\n"
+              "    member val ``" + payload + "`` : string = \"init\" with get, set\n"
+          )
+          Path("probe/ProbeLib/Library.fs").write_text(probe_fs)
+
+          control_fs = (
+              "namespace ControlLib\n\n"
+              "type ControlType() =\n"
+              "    member val Name : string = \"unset\" with get, set\n"
+              "    member val ``class`` : int = 0 with get, set\n"
+              "    member val value : int = 0 with get, set\n"
+          )
+          Path("probe/ControlLib/Library.fs").write_text(control_fs)
+
+          fsproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <TargetFramework>net11.0</TargetFramework>\n"
+              "    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <Compile Include=\"Library.fs\" />\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("probe/ProbeLib/ProbeLib.fsproj").write_text(fsproj)
+          Path("probe/ControlLib/ControlLib.fsproj").write_text(fsproj)
+
+          consumer_csproj = (
+              "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+              "  <PropertyGroup>\n"
+              "    <OutputType>Exe</OutputType>\n"
+              "    <TargetFramework>net11.0</TargetFramework>\n"
+              "    <Nullable>enable</Nullable>\n"
+              "    <ImplicitUsings>enable</ImplicitUsings>\n"
+              "    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>\n"
+              "    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>\n"
+              "    <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>\n"
+              "  </PropertyGroup>\n"
+              "  <ItemGroup>\n"
+              "    <FrameworkReference Include=\"Microsoft.AspNetCore.App\" />\n"
+              "    <Reference Include=\"ProbeLib\"><HintPath>../ProbeLib/bin/Release/net11.0/ProbeLib.dll</HintPath></Reference>\n"
+              "    <Reference Include=\"ControlLib\"><HintPath>../ControlLib/bin/Release/net11.0/ControlLib.dll</HintPath></Reference>\n"
+              "    <Reference Include=\"FSharp.Core\"><HintPath>../ProbeLib/bin/Release/net11.0/FSharp.Core.dll</HintPath></Reference>\n"
+              "  </ItemGroup>\n"
+              "</Project>\n"
+          )
+          Path("probe/consumer/Consumer.csproj").write_text(consumer_csproj)
+
+          program = (
+              "using System;\n"
+              "using System.Collections.Generic;\n"
+              "using System.IO;\n"
+              "using Microsoft.Extensions.Configuration;\n\n"
+              "public static class Program\n"
+              "{\n"
+              "    private const string Crafted = \"\"\"" + payload + "\"\"\";\n"
+              "    private const string Marker = \"/tmp/v5-e033-r1-marker\";\n\n"
+              "    public static int Main(string[] args)\n"
+              "    {\n"
+              "        var mode = args.Length > 0 ? args[0] : \"probe\";\n"
+              "        if (File.Exists(Marker)) File.Delete(Marker);\n"
+              "        Console.WriteLine(\"MODE=\" + mode);\n"
+              "        Console.WriteLine(\"BEFORE=\" + File.Exists(Marker));\n"
+              "        if (mode == \"probe\")\n"
+              "        {\n"
+              "            var config = Build(new Dictionary<string, string?> { [\"Regular\"] = \"works\", [\"SomeKey\"] = \"1\" });\n"
+              "            var probe = config.Get<ProbeLib.ProbeType>();\n"
+              "            Console.WriteLine(\"AFTER_PROBE=\" + File.Exists(Marker));\n"
+              "            Console.WriteLine(\"PROBE_REGULAR=\" + (probe?.Regular ?? \"<null>\"));\n"
+              "            Console.WriteLine(\"MARKER_CONTENT=\" + (File.Exists(Marker) ? File.ReadAllText(Marker) : \"<none>\"));\n"
+              "        }\n"
+              "        else if (mode == \"bind\")\n"
+              "        {\n"
+              "            var config = Build(new Dictionary<string, string?> { [\"SomeKey\"] = \"1\" });\n"
+              "            var probe = new ProbeLib.ProbeType();\n"
+              "            config.Bind(probe);\n"
+              "            Console.WriteLine(\"AFTER_BIND=\" + File.Exists(Marker));\n"
+              "            Console.WriteLine(\"BIND_REGULAR=\" + (probe.Regular ?? \"<null>\"));\n"
+              "        }\n"
+              "        else if (mode == \"control\")\n"
+              "        {\n"
+              "            var config = Build(new Dictionary<string, string?> { [\"Name\"] = \"benign\", [\"class\"] = \"5\", [\"value\"] = \"6\" });\n"
+              "            var control = config.Get<ControlLib.ControlType>();\n"
+              "            Console.WriteLine(\"CONTROL_NAME=\" + (control?.Name ?? \"<null>\"));\n"
+              "            Console.WriteLine(\"CONTROL_CLASS=\" + (control is null ? \"<null>\" : control.@class.ToString()));\n"
+              "            Console.WriteLine(\"CONTROL_VALUE=\" + (control is null ? \"<null>\" : control.value.ToString()));\n"
+              "            Console.WriteLine(\"AFTER_CONTROL=\" + File.Exists(Marker));\n"
+              "            Console.WriteLine(\"MARKER_CONTENT=\" + (File.Exists(Marker) ? File.ReadAllText(Marker) : \"<none>\"));\n"
+              "        }\n"
+              "        else if (mode == \"empty\")\n"
+              "        {\n"
+              "            var config = new ConfigurationBuilder().Build();\n"
+              "            var probe = config.Get<ProbeLib.ProbeType>();\n"
+              "            Console.WriteLine(\"EMPTY_RESULT=\" + (probe is null ? \"<null>\" : \"object\"));\n"
+              "            Console.WriteLine(\"AFTER_EMPTY=\" + File.Exists(Marker));\n"
+              "        }\n"
+              "        return 0;\n"
+              "    }\n\n"
+              "    private static IConfigurationRoot Build(Dictionary<string, string?> values) =>\n"
+              "        new ConfigurationBuilder().AddInMemoryCollection(values).Build();\n"
+              "}\n"
+          )
+          Path("probe/consumer/Program.cs").write_text(program)
+          PY
+          cd probe
+          dotnet build ProbeLib/ProbeLib.fsproj -c Release -v minimal
+          dotnet build ControlLib/ControlLib.fsproj -c Release -v minimal
+          cd consumer
+          dotnet build -c Release -v minimal
+          echo '--- generated files ---'
+          find obj/generated -type f | sort || true
+          echo '--- raw payload occurrences in generated source ---'
+          grep -R -n "BaseType.Assembly" obj/generated || true
+          echo '--- keyword-escaped occurrences in generated source ---'
+          grep -R -n "@class" obj/generated || true
+          echo '--- run probe ---'
+          dotnet run -c Release --no-build -- probe
+          echo '--- run bind ---'
+          dotnet run -c Release --no-build -- bind
+          echo '--- run control ---'
+          dotnet run -c Release --no-build -- control
+          echo '--- run empty ---'
+          dotnet run -c Release --no-build -- empty
+          echo '--- end ---'
