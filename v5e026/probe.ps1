@@ -80,17 +80,17 @@ function New-SeedRepo([string]$name, [string]$linkRelPath, [string]$linkTarget) 
   $sha = git -C $seed hash-object -w $tmp
   git -C $seed update-index --add --cacheinfo ("120000," + $sha + "," + $linkRelPath)
   git -C $seed commit -q -m ("V5-E026 inert fixture " + $name)
-  Write-Output ("SEED=" + $seed + " ENTRY=" + $linkRelPath + " MODE120000 TARGET=" + $linkTarget)
-  git -C $seed ls-files -s | ForEach-Object { Write-Output ("  SEED_INDEX: " + $_) }
+  Write-Host ("SEED=" + $seed + " ENTRY=" + $linkRelPath + " MODE120000 TARGET=" + $linkTarget)
+  git -C $seed ls-files -s | ForEach-Object { Write-Host ("  SEED_INDEX: " + $_) }
   return $seed
 }
 
 function New-Clone([string]$seed, [string]$name, [string]$symlinks) {
   $dest = Join-Path $root ("clones\" + $name)
   if ($symlinks) {
-    & git -c ("core.symlinks=" + $symlinks) clone -q $seed $dest 2>&1 | ForEach-Object { Write-Output ("  CLONE: " + $_) }
+    & git -c ("core.symlinks=" + $symlinks) clone -q $seed $dest 2>&1 | ForEach-Object { Write-Host ("  CLONE: " + $_) }
   } else {
-    & git clone -q $seed $dest 2>&1 | ForEach-Object { Write-Output ("  CLONE: " + $_) }
+    & git clone -q $seed $dest 2>&1 | ForEach-Object { Write-Host ("  CLONE: " + $_) }
   }
   return $dest
 }
