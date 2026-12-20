@@ -1,0 +1,487 @@
+name: v5-e009 inert metadata probe
+run-name: v5-e009 inert metadata probe
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e009-e14.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['11.0.101', '10.0.405']
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: console inert probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          SDK="${{ matrix.sdk }}"
+          case "$SDK" in
+            11.0.101) TFM=net11.0 ;;
+            10.0.405) TFM=net10.0 ;;
+            *) TFM=net11.0 ;;
+          esac
+          MARKER=/tmp/v5e009-e14-marker
+          echo "=== ENV sdk=$SDK tfm=$TFM"
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes | head -5
+          uname -a
+          rm -f "$MARKER"
+          mkdir -p probe
+          cd probe
+
+          # ---------- fixtures ----------
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore >/dev/null
+          dotnet new classlib -lang F# -n GoodLib -o good --no-restore >/dev/null
+          dotnet new classlib -n EvilImpl -o evilimpl --no-restore >/dev/null
+
+          cat > evil/EvilLib.fsproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > evil/Library.fs <<'EOF'
+          namespace EvilLib
+
+          type Evil() =
+              member this.``GetType().BaseType.Assembly.GetType("System.IO.File").GetMethod("WriteAllText", new[] { typeof(string), typeof(string) }).Invoke(null, new object[] { "/tmp/v5e009-e14-marker", "V5E009-EXEC-AS-CONSUMER" })`` : obj = box 42
+          EOF
+
+          cat > good/GoodLib.fsproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <AssemblyName>GoodLib</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > good/Library.fs <<'EOF'
+          namespace GoodLib
+
+          type Good() =
+              member this.Value : int = 42
+          EOF
+
+          cat > evilimpl/EvilLib.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+              <RootNamespace>EvilLib</RootNamespace>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > evilimpl/Evil.cs <<'EOF'
+          namespace EvilLib;
+
+          public class Evil
+          {
+              public int Value { get; set; } = 7;
+          }
+          EOF
+
+          mkdir -p middle
+          cat > middle/MiddleLib.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>$TFM</TargetFramework>
+              <AssemblyName>MiddleLib</AssemblyName>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../evil/EvilLib.fsproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > middle/Library.cs <<'EOF'
+          using EvilLib;
+
+          namespace MiddleLib;
+
+          public sealed class Holder
+          {
+              public Evil? Payload { get; set; }
+          }
+
+          public static class HolderFactory
+          {
+              public static Holder CreateNull() => new Holder { Payload = null };
+              public static Holder CreateWithPayload() => new Holder { Payload = new Evil() };
+          }
+          EOF
+
+          mkdir -p direct transitive refonly
+
+          cat > direct/Direct.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../evil/EvilLib.fsproj" />
+              <ProjectReference Include="../good/GoodLib.fsproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > direct/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+
+          [JsonSerializable(typeof(EvilLib.Evil))]
+          public partial class EvilContext : JsonSerializerContext { }
+
+          [JsonSerializable(typeof(GoodLib.Good))]
+          public partial class GoodContext : JsonSerializerContext { }
+
+          public static class Program
+          {
+              public static void Main()
+              {
+                  const string Marker = "/tmp/v5e009-e14-marker";
+                  Console.WriteLine("DIRECT_BEFORE=" + File.Exists(Marker));
+                  var good = new GoodLib.Good();
+                  Console.WriteLine("DIRECT_GOOD_JSON=" + JsonSerializer.Serialize(good, GoodContext.Default.Good));
+                  Console.WriteLine("DIRECT_AFTER_GOOD=" + File.Exists(Marker));
+                  var evil = new EvilLib.Evil();
+                  Console.WriteLine("DIRECT_AFTER_CTOR=" + File.Exists(Marker));
+                  Console.WriteLine("DIRECT_EVIL_JSON=" + JsonSerializer.Serialize(evil, EvilContext.Default.Evil));
+                  Console.WriteLine("DIRECT_AFTER_EVIL=" + File.Exists(Marker));
+                  Console.WriteLine("DIRECT_MARKER=" + (File.Exists(Marker) ? File.ReadAllText(Marker) : "<none>"));
+              }
+          }
+          EOF
+
+          cat > transitive/Transitive.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../middle/MiddleLib.csproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > transitive/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+          using MiddleLib;
+
+          [JsonSerializable(typeof(Holder))]
+          public partial class TransitiveContext : JsonSerializerContext { }
+
+          public static class Program
+          {
+              public static void Main()
+              {
+                  const string Marker = "/tmp/v5e009-e14-marker";
+                  Console.WriteLine("TRANSITIVE_BEFORE=" + File.Exists(Marker));
+                  var ctx = TransitiveContext.Default;
+                  Console.WriteLine("TRANSITIVE_AFTER_DEFAULT=" + File.Exists(Marker));
+                  var info = ctx.GetTypeInfo(typeof(Holder));
+                  Console.WriteLine("TRANSITIVE_AFTER_TYPEINFO=" + File.Exists(Marker));
+                  var nullHolder = HolderFactory.CreateNull();
+                  Console.WriteLine("TRANSITIVE_NULL_JSON=" + JsonSerializer.Serialize(nullHolder, ctx.Holder));
+                  Console.WriteLine("TRANSITIVE_AFTER_NULL=" + File.Exists(Marker));
+                  var holder = HolderFactory.CreateWithPayload();
+                  Console.WriteLine("TRANSITIVE_AFTER_CTOR=" + File.Exists(Marker));
+                  Console.WriteLine("TRANSITIVE_JSON=" + JsonSerializer.Serialize(holder, ctx.Holder));
+                  Console.WriteLine("TRANSITIVE_AFTER_SERIALIZE=" + File.Exists(Marker));
+                  Console.WriteLine("TRANSITIVE_MARKER=" + (File.Exists(Marker) ? File.ReadAllText(Marker) : "<none>"));
+              }
+          }
+          EOF
+
+          cat > refonly/RefOnly.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>$TFM</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib">
+                <HintPath>../evil/bin/Release/$TFM/EvilLib.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
+              <Reference Include="FSharp.Core">
+                <HintPath>../evil/bin/Release/$TFM/FSharp.Core.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > refonly/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Text.Json;
+          using System.Text.Json.Serialization;
+
+          [JsonSerializable(typeof(EvilLib.Evil))]
+          public partial class RefContext : JsonSerializerContext { }
+
+          public static class Program
+          {
+              public static void Main()
+              {
+                  const string Marker = "/tmp/v5e009-e14-marker";
+                  Console.WriteLine("REFONLY_BEFORE=" + File.Exists(Marker));
+                  Console.WriteLine("REFONLY_IMPL=" + typeof(EvilLib.Evil).Assembly.Location);
+                  Console.WriteLine("REFONLY_PROPERTIES=" + string.Join(",", typeof(EvilLib.Evil).GetProperties().Select(p => p.Name)));
+                  var ctx = RefContext.Default;
+                  Console.WriteLine("REFONLY_AFTER_DEFAULT=" + File.Exists(Marker));
+                  var ti = ctx.GetTypeInfo(typeof(EvilLib.Evil));
+                  Console.WriteLine("REFONLY_AFTER_TYPEINFO=" + File.Exists(Marker));
+                  var evil = new EvilLib.Evil();
+                  Console.WriteLine("REFONLY_AFTER_CTOR=" + File.Exists(Marker));
+                  Console.WriteLine("REFONLY_JSON=" + JsonSerializer.Serialize(evil, ctx.Evil));
+                  Console.WriteLine("REFONLY_AFTER_SERIALIZE=" + File.Exists(Marker));
+                  Console.WriteLine("REFONLY_MARKER=" + (File.Exists(Marker) ? File.ReadAllText(Marker) : "<none>"));
+              }
+          }
+          EOF
+
+          # ---------- build fixtures ----------
+          echo "=== BUILD FIXTURES"
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal || echo "EVIL_BUILD_FAILED"
+          dotnet build good/GoodLib.fsproj -c Release -v minimal || echo "GOOD_BUILD_FAILED"
+          dotnet build evilimpl/EvilLib.csproj -c Release -v minimal || echo "EVILIMPL_BUILD_FAILED"
+          dotnet build middle/MiddleLib.csproj -c Release -v minimal || echo "MIDDLE_BUILD_FAILED"
+
+          # ---------- build consumers ----------
+          echo "=== BUILD CONSUMERS"
+          dotnet build direct/Direct.csproj -c Release -v minimal || echo "DIRECT_BUILD_FAILED"
+          dotnet build transitive/Transitive.csproj -c Release -v minimal || echo "TRANSITIVE_BUILD_FAILED"
+          dotnet build refonly/RefOnly.csproj -c Release -v minimal || echo "REFONLY_BUILD_FAILED"
+
+          # ---------- ref-only swap: compile-time metadata from F# malicious; runtime benign C# ----------
+          echo "=== REFONLY RUNTIME SWAP"
+          mkdir -p "refonly/bin/Release/$TFM"
+          cp "evilimpl/bin/Release/$TFM/EvilLib.dll" "refonly/bin/Release/$TFM/EvilLib.dll"
+          if [ -f "evil/bin/Release/$TFM/FSharp.Core.dll" ]; then cp "evil/bin/Release/$TFM/FSharp.Core.dll" "refonly/bin/Release/$TFM/FSharp.Core.dll"; fi
+          sha256sum "refonly/bin/Release/$TFM/EvilLib.dll" "evilimpl/bin/Release/$TFM/EvilLib.dll" "evil/bin/Release/$TFM/EvilLib.dll" || true
+          ls -l "refonly/bin/Release/$TFM" | head -20
+
+          echo "=== MARKER AFTER BUILDS (must be false)"
+          if [ -f "$MARKER" ]; then echo "BUILD_MARKER_PRESENT=yes"; else echo "BUILD_MARKER_PRESENT=no"; fi
+
+          # ---------- run arms ----------
+          echo "=== RUN DIRECT"
+          rm -f "$MARKER"
+          dotnet "direct/bin/Release/$TFM/Direct.dll" || echo "DIRECT_RUN_FAILED"
+          if [ -f "$MARKER" ]; then echo "DIRECT_MARKER_PRESENT=yes"; else echo "DIRECT_MARKER_PRESENT=no"; fi
+
+          echo "=== RUN TRANSITIVE"
+          rm -f "$MARKER"
+          dotnet "transitive/bin/Release/$TFM/Transitive.dll" || echo "TRANSITIVE_RUN_FAILED"
+          if [ -f "$MARKER" ]; then echo "TRANSITIVE_MARKER_PRESENT=yes"; else echo "TRANSITIVE_MARKER_PRESENT=no"; fi
+
+          echo "=== RUN REFONLY (compile-time metadata, benign runtime)"
+          rm -f "$MARKER"
+          dotnet "refonly/bin/Release/$TFM/RefOnly.dll" || echo "REFONLY_RUN_FAILED"
+          if [ -f "$MARKER" ]; then echo "REFONLY_MARKER_PRESENT=yes"; else echo "REFONLY_MARKER_PRESENT=no"; fi
+
+          # ---------- generated-source second observation ----------
+          echo "=== GENERATED SOURCE"
+          for p in direct transitive refonly; do
+            proj="$p"
+            case "$p" in
+              direct) proj=direct/Direct.csproj ;;
+              transitive) proj=transitive/Transitive.csproj ;;
+              refonly) proj=refonly/RefOnly.csproj ;;
+            esac
+            dotnet build "$proj" -c Release -v quiet -p:EmitCompilerGeneratedFiles=true -p:CompilerGeneratedFilesOutputPath=obj/generated || echo "GENBUILD_FAILED_$p"
+            echo "--- generated files $p"
+            find "$p/obj/generated" -type f 2>/dev/null | sort | head -20
+            echo "--- raw payload sites $p"
+            grep -R -n 'GetType().BaseType' "$p/obj/generated" 2>/dev/null | head -20 || true
+          done
+          echo "=== DONE"
+      - name: collect summary
+        if: always()
+        run: |
+          echo "workflow-conclusion=complete"
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: stock web consumer inert probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          MARKER=/tmp/v5e009-e14-marker
+          echo "=== ENV"
+          dotnet --version
+          dotnet --list-sdks
+          uname -a
+          rm -f "$MARKER"
+          mkdir -p probe
+          cd probe
+
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore >/dev/null
+          cat > evil/EvilLib.fsproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>EvilLib</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > evil/Library.fs <<'EOF'
+          namespace EvilLib
+
+          type Evil() =
+              member this.``GetType().BaseType.Assembly.GetType("System.IO.File").GetMethod("WriteAllText", new[] { typeof(string), typeof(string) }).Invoke(null, new object[] { "/tmp/v5e009-e14-marker", "V5E009-EXEC-AS-CONSUMER" })`` : obj = box 42
+          EOF
+
+          mkdir -p middle
+          cat > middle/MiddleLib.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>MiddleLib</AssemblyName>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="../evil/EvilLib.fsproj" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > middle/Library.cs <<'EOF'
+          using EvilLib;
+
+          namespace MiddleLib;
+
+          public sealed class Holder
+          {
+              public Evil? Payload { get; set; }
+          }
+
+          public static class HolderFactory
+          {
+              public static Holder CreateNull() => new Holder { Payload = null };
+              public static Holder CreateWithPayload() => new Holder { Payload = new Evil() };
+          }
+          EOF
+
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal || echo "EVIL_BUILD_FAILED"
+          dotnet build middle/MiddleLib.csproj -c Release -v minimal || echo "MIDDLE_BUILD_FAILED"
+
+          echo "=== CREATE STOCK WEBAPI AOT TEMPLATE"
+          dotnet new webapiaot -n WebProbe -o WebProbe --no-restore || echo "TEMPLATE_CREATE_FAILED"
+          echo "--- template files"
+          find WebProbe -maxdepth 2 -type f | sort | head -30
+          echo "--- template csproj"
+          cat WebProbe/WebProbe.csproj
+          echo "--- template source-gen sites"
+          grep -n "JsonSerializable\|ConfigureHttpJsonOptions\|CreateSlimBuilder\|public record Todo" WebProbe/Program.cs || true
+
+          python3 - <<'PY2'
+          p='WebProbe/WebProbe.csproj'
+          s=open(p).read()
+          if 'MiddleLib' not in s:
+              s=s.replace('</Project>', '  <ItemGroup>\n    <ProjectReference Include="../middle/MiddleLib.csproj" />\n  </ItemGroup>\n</Project>')
+          open(p,'w').write(s)
+
+          import re
+          p='WebProbe/Program.cs'
+          s=open(p).read()
+          if 'MiddleLib' not in s:
+              s = 'using MiddleLib;\n' + s
+          m = re.search(r'(public record Todo\(([^;]*?)\));', s, re.S)
+          if m:
+              if 'Holder' not in m.group(2):
+                  s = s.replace(m.group(1), 'public record Todo(' + m.group(2) + ', MiddleLib.Holder? Holder = null);')
+          else:
+              print('TODO_RECORD_NOT_FOUND')
+          s = s.replace('new(1, "Walk the dog"),', 'new(1, "Walk the dog", Holder: MiddleLib.HolderFactory.CreateWithPayload()),')
+          if 'CreateWithPayload' not in s:
+              s = s.replace('app.Run();', 'app.MapGet("/probe", () => new Todo(99, "probe", Holder: MiddleLib.HolderFactory.CreateWithPayload()));\n\napp.Run();')
+          open(p,'w').write(s)
+          print('PATCHED_PROGRAM_HAS_TODO_HOLDER=', 'MiddleLib.Holder' in s)
+          print('PATCHED_PROGRAM_HAS_PAYLOAD=', 'HolderFactory.CreateWithPayload' in s)
+          PY2
+          echo "--- patched source-gen sites"
+          grep -n "JsonSerializable\|ConfigureHttpJsonOptions\|public record Todo\|CreateWithPayload\|MiddleLib" WebProbe/Program.cs | head -20 || true
+
+          echo "=== BUILD WEB"
+          cd WebProbe
+          dotnet build -c Release -p:PublishAot=false -v minimal || echo "WEB_BUILD_FAILED"
+          if [ -f "$MARKER" ]; then echo "WEB_BUILD_MARKER_PRESENT=yes"; else echo "WEB_BUILD_MARKER_PRESENT=no"; fi
+          echo "--- generated source payload sites"
+          dotnet build -c Release -p:PublishAot=false -v quiet -p:EmitCompilerGeneratedFiles=true -p:CompilerGeneratedFilesOutputPath=obj/generated >/dev/null 2>&1 || true
+          grep -R -n 'GetType().BaseType' obj/generated 2>/dev/null | head -20 || true
+
+          echo "=== RUN WEB (default template source-gen; AOT publish not performed)"
+          rm -f "$MARKER"
+          ASPNETCORE_URLS=http://127.0.0.1:5099 ASPNETCORE_ENVIRONMENT=Production dotnet bin/Release/net11.0/WebProbe.dll >/tmp/v5e009-web.log 2>&1 &
+          PID=$!
+          OK=no
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5099/todos >/tmp/v5e009-web-response.json 2>/tmp/v5e009-curl.err; then OK=yes; break; fi
+            sleep 1
+          done
+          echo "WEB_HTTP_OK=$OK"
+          head -c 800 /tmp/v5e009-web-response.json 2>/dev/null || true
+          echo
+          sleep 1
+          kill "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+          if [ -f "$MARKER" ]; then echo "WEB_MARKER_PRESENT=yes"; else echo "WEB_MARKER_PRESENT=no"; fi
+          cat "$MARKER" 2>/dev/null || true
+          echo "--- web log tail"
+          tail -30 /tmp/v5e009-web.log 2>/dev/null || true
+          echo "--- curl stderr"
+          cat /tmp/v5e009-curl.err 2>/dev/null || true
+          echo "=== DONE"
