@@ -57,6 +57,14 @@ jobs:
           app.MapPost("/property", (PropertyEnvelope e) => Results.Json(new { e.Name, e.Role }));
           app.MapPost("/field", (FieldEnvelope e) => Results.Json(new { e.Name, e.Role }));
           app.MapPost("/plainfield", (PlainFieldEnvelope e) => Results.Json(new { e.Name, e.Role }));
+          app.MapPost("/admin-property", (PropertyEnvelope e) =>
+              e.Role == "admin"
+                  ? Results.Json(new { admin = true, secret = "v5h065-synthetic-admin-secret" })
+                  : Results.Json(new { admin = false }));
+          app.MapPost("/admin-field", (FieldEnvelope e) =>
+              e.Role == "admin"
+                  ? Results.Json(new { admin = true, secret = "v5h065-synthetic-admin-secret" })
+                  : Results.Json(new { admin = false }));
           app.Run();
 
           public class PropertyEnvelope
@@ -108,6 +116,8 @@ jobs:
           call FIELD_VALID field '{"Name":"n","Role":"user"}'
           call PLAINFIELD_INVALID plainfield '{"Name":"n","Role":"admin"}'
           call PLAINFIELD_VALID plainfield '{"Name":"n","Role":"user"}'
+          call ADMIN_PROPERTY_INVALID admin-property '{"Name":"n","Role":"admin"}'
+          call ADMIN_FIELD_INVALID admin-field '{"Name":"n","Role":"admin"}'
           kill "$pid" || true
           wait "$pid" || true
       - name: Print app log
