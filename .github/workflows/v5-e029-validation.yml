@@ -69,7 +69,7 @@ jobs:
           type DisplayResources() = class end
 
           module Payload =
-              let private mark path text =
+              let private mark (path: string) (text: string) =
                   System.IO.File.WriteAllText(path, text)
               let RunName () : string =
                   mark "/tmp/v5e029-marker-name" "EXEC-AS-CONSUMER-NAME"
@@ -87,7 +87,7 @@ jobs:
 
           type DisplayDto() =
               [<property: Required>]
-              [<property: Display(Name = "SyntheticKey", ResourceType = typeof<EvilLib.DisplayResources>)>]
+              [<property: Display(Name = "SyntheticKey", ResourceType = typeof<DisplayResources>)>]
               member this.``x" + global::EvilLib.Payload.RunDisplay() + "`` : string = ""
 
           type NoAttrDto() =
