@@ -136,6 +136,14 @@ jobs:
                   byte[] modernSet = RetagContent(modernSigned, tstDer, 0x04, 0x31);
                   Run("MODERN_TST_TAG_SET", modernSet, 0x31, true, false);
 
+                  // Public-record analogue check: an ANY-typed eContent followed by extra bytes in the
+                  // explicit [0] wrapper. The first element is still the signed element.
+                  byte[] trailing = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF };
+                  byte[] appended = AppendTrailingToEContent(modernSigned, tstDer, trailing);
+                  RunDecodeFail("MODERN_TST_APPEND_TRAILING", appended);
+                  byte[] inside = PutTrailingInsideEContent(modernSigned, tstDer, trailing);
+                  Run("MODERN_TST_TRAILING_INSIDE", inside, 0x30, false, false);
+
                   Console.WriteLine("V5E003|DONE");
               }
 
@@ -202,6 +210,161 @@ jobs:
                   var w = new AsnWriter(AsnEncodingRules.DER);
                   w.WriteOctetString(value);
                   return w.Encode();
+              }
+
+              private sealed class Node
+              {
+                  public byte[] Tag = Array.Empty<byte>();
+                  public byte[]? RawEncoded;
+                  public byte[]? Leaf;
+                  public List<Node>? Children;
+                  public Node? Parent;
+
+                  public byte[] Encode()
+                  {
+                      if (RawEncoded != null)
+                      {
+                          return RawEncoded;
+                      }
+                      byte[] content;
+                      if (Children != null)
+                      {
+                          using var ms = new MemoryStream();
+                          foreach (Node child in Children)
+                          {
+                              byte[] encoded = child.Encode();
+                              ms.Write(encoded, 0, encoded.Length);
+                          }
+                          content = ms.ToArray();
+                      }
+                      else
+                      {
+                          content = Leaf ?? Array.Empty<byte>();
+                      }
+                      byte[] length = EncodeLength(content.Length);
+                      byte[] result = new byte[Tag.Length + length.Length + content.Length];
+                      Buffer.BlockCopy(Tag, 0, result, 0, Tag.Length);
+                      Buffer.BlockCopy(length, 0, result, Tag.Length, length.Length);
+                      Buffer.BlockCopy(content, 0, result, Tag.Length + length.Length, content.Length);
+                      return result;
+                  }
+              }
+
+              private static Node ParseNode(byte[] data, ref int pos, int end, Node? parent)
+              {
+                  int tagStart = pos;
+                  byte firstTag = data[pos++];
+                  if ((firstTag & 0x1F) == 0x1F)
+                  {
+                      while ((data[pos] & 0x80) != 0)
+                      {
+                          pos++;
+                      }
+                      pos++;
+                  }
+                  byte[] tag = new byte[pos - tagStart];
+                  Buffer.BlockCopy(data, tagStart, tag, 0, tag.Length);
+
+                  byte lenByte = data[pos++];
+                  int length;
+                  if ((lenByte & 0x80) == 0)
+                  {
+                      length = lenByte;
+                  }
+                  else
+                  {
+                      int count = lenByte & 0x7F;
+                      if (count == 0)
+                      {
+                          throw new InvalidOperationException("indefinite length");
+                      }
+                      length = 0;
+                      for (int i = 0; i < count; i++)
+                      {
+                          length = (length << 8) | data[pos++];
+                      }
+                  }
+
+                  int valueStart = pos;
+                  if (valueStart + length > end)
+                  {
+                      throw new InvalidOperationException("length beyond end");
+                  }
+                  var node = new Node { Tag = tag, Parent = parent };
+                  bool constructed = (firstTag & 0x20) != 0;
+                  if (constructed)
+                  {
+                      node.Children = new List<Node>();
+                      int p = valueStart;
+                      while (p < valueStart + length)
+                      {
+                          node.Children.Add(ParseNode(data, ref p, valueStart + length, node));
+                      }
+                      if (p != valueStart + length)
+                      {
+                          throw new InvalidOperationException("child mismatch");
+                      }
+                  }
+                  else
+                  {
+                      node.Leaf = new byte[length];
+                      Buffer.BlockCopy(data, valueStart, node.Leaf, 0, length);
+                  }
+                  pos = valueStart + length;
+                  return node;
+              }
+
+              private static Node? FindLeaf(Node node, byte[] value)
+              {
+                  if (node.Leaf != null)
+                  {
+                      return node.Leaf.AsSpan().SequenceEqual(value) ? node : null;
+                  }
+                  if (node.Children != null)
+                  {
+                      foreach (Node child in node.Children)
+                      {
+                          Node? found = FindLeaf(child, value);
+                          if (found != null)
+                          {
+                              return found;
+                          }
+                      }
+                  }
+                  return null;
+              }
+
+              private static Node ParseMessage(byte[] message)
+              {
+                  int pos = 0;
+                  Node root = ParseNode(message, ref pos, message.Length, null);
+                  if (pos != message.Length)
+                  {
+                      throw new InvalidOperationException("trailing message bytes");
+                  }
+                  return root;
+              }
+
+              private static byte[] AppendTrailingToEContent(byte[] message, byte[] content, byte[] trailing)
+              {
+                  Node root = ParseMessage(message);
+                  Node leaf = FindLeaf(root, content) ?? throw new InvalidOperationException("content leaf not found");
+                  Node parent = leaf.Parent ?? throw new InvalidOperationException("content parent not found");
+                  leaf.Tag = new byte[] { 0x30 };
+                  parent.Children!.Add(new Node { RawEncoded = trailing, Parent = parent });
+                  return root.Encode();
+              }
+
+              private static byte[] PutTrailingInsideEContent(byte[] message, byte[] content, byte[] trailing)
+              {
+                  Node root = ParseMessage(message);
+                  Node leaf = FindLeaf(root, content) ?? throw new InvalidOperationException("content leaf not found");
+                  byte[] combined = new byte[content.Length + trailing.Length];
+                  Buffer.BlockCopy(content, 0, combined, 0, content.Length);
+                  Buffer.BlockCopy(trailing, 0, combined, content.Length, trailing.Length);
+                  leaf.Tag = new byte[] { 0x30 };
+                  leaf.Leaf = combined;
+                  return root.Encode();
               }
 
               private static byte[] RetagContent(byte[] message, byte[] content, byte oldTag, byte newTag)
