@@ -201,7 +201,7 @@ jobs:
           p.write_text(s)
           PY
           dotnet build "$PROJ" -c Release -f net11.0-ios -p:RuntimeIdentifier="$RID"
-          APP="$(find "$W/app" -name 'V5E017App.app' -type d -print | head -1 || true)"
+          APP="$(find "$W/app/bin" -name 'V5E017App.app' -type d -print | head -1 || true)"
           echo "APP_BUNDLE=$APP"
           [ -n "$APP" ]
           plutil -p "$APP/Info.plist" | grep -i -E 'Diagnostic|CFBundleIdentifier|LSEnvironment' || true
