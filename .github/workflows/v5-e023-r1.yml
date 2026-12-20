@@ -1,0 +1,83 @@
+name: v5-e023 r1 inert probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e023-r1.yml'
+      - 'probes/v5-e023/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: '11.0.101'
+            tfm: 'net11.0'
+          - sdk: '10.0.405'
+            tfm: 'net10.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Build inert probe
+        run: |
+          set -euxo pipefail
+          dotnet --info
+          dotnet --list-runtimes
+          mkdir -p /tmp/v5e023
+          cat > /tmp/v5e023/probe.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>${{ matrix.tfm }}</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>probe</AssemblyName>
+              <RootNamespace>V5E023</RootNamespace>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cp probes/v5-e023/Program.cs /tmp/v5e023/Program.cs
+          dotnet publish /tmp/v5e023/probe.csproj -c Release -o /tmp/v5e023/out
+      - name: Run inert probe
+        run: |
+          set -uo pipefail
+          echo '127.0.0.1 a.example.com b.example.com' | sudo tee -a /etc/hosts >/dev/null
+          dotnet /tmp/v5e023/out/probe.dll server > /tmp/v5e023-server.log 2>&1 &
+          spid=$!
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sk --max-time 1 https://a.example.com:5443/ping >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo 'SERVER DID NOT BECOME READY'
+            cat /tmp/v5e023-server.log || true
+            kill $spid 2>/dev/null || true
+            exit 1
+          fi
+          dotnet /tmp/v5e023/out/probe.dll client
+          rc=$?
+          sleep 1
+          kill $spid 2>/dev/null || true
+          wait $spid 2>/dev/null || true
+          echo '--- server log ---'
+          cat /tmp/v5e023-server.log
+          exit $rc
