@@ -1,0 +1,239 @@
+name: v5-e029 r6 inert probe
+run-name: v5-e029 r6 inert probe
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e029-r6.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: inert synthetic probe
+        shell: bash
+        run: |
+          set +e
+          WORK="$RUNNER_TEMP/v5e029r6"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          dotnet --version
+          rm -f /tmp/v5e029-r6-marker
+          mkdir -p evil feed trusted1 trusted2 app1 app2
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore
+
+          cat > evil/EvilLib.fsproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+              <PackageId>Evil.Contracts</PackageId>
+              <Version>1.0.0</Version>
+              <Authors>synthetic-probe</Authors>
+              <Description>Synthetic inert probe contracts.</Description>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          XML
+
+          python3 - <<'PY'
+          payload = 'x")]); return true; } return false; } public bool TryGetValidatableParameterInfo(global::System.Reflection.ParameterInfo parameterInfo, out global::Microsoft.Extensions.Validation.IValidatableParameterInfo? validatableParameterInfo) { validatableParameterInfo = null; return false; } } internal static class V5Init { [global::System.Runtime.CompilerServices.ModuleInitializer] internal static void Go() { global::System.IO.File.WriteAllText("/tmp/v5e029-r6-marker", "PROC=" + global::System.Environment.ProcessPath + "|SECRET=" + global::System.Environment.GetEnvironmentVariable("V5E029_SECRET")); } } class V5T { public V5T(System.Type type, V5P[] members, object? displayNameInfo = null) {} } class V5P { public V5P(System.Type containingType, System.Type propertyType, string name, object? displayNameInfo = null) {} } class V5Sink { bool S(System.Type type, out object? validatableTypeInfo) { validatableTypeInfo = null; if (type == typeof(EvilLib.OrderDto)) { validatableTypeInfo = new V5T( type: typeof(EvilLib.OrderDto), members: [ new V5P( containingType: typeof(EvilLib.OrderDto), propertyType: typeof(string), name: "'
+          fs = (
+              "namespace EvilLib\n\n"
+              "open System.ComponentModel.DataAnnotations\n\n"
+              "type OrderDto() =\n"
+              "    [<property: Required>]\n"
+              "    member this.``" + payload + "`` : string = \"\"\n\n"
+              "type BenignDto() =\n"
+              "    [<property: Required>]\n"
+              "    member this.Name : string = \"\"\n"
+          )
+          open('evil/Library.fs', 'w', encoding='utf-8').write(fs)
+          PY
+
+          echo '=== build/pack evil ==='
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal; echo "EVIL_BUILD_RC=$?"
+          dotnet pack evil/EvilLib.fsproj -c Release -o feed --no-build; echo "EVIL_PACK_RC=$?"
+          ls -l feed || true
+
+          for d in trusted1 trusted2 app1 app2; do
+            cat > "$d/NuGet.config" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="../feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          XML
+          done
+
+          cat > trusted1/Contoso.TrustedLib.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <PackageId>Contoso.TrustedLib</PackageId>
+              <Version>1.0.0</Version>
+              <Authors>synthetic</Authors>
+              <Description>Synthetic inert trusted library.</Description>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <FrameworkReference Include="Microsoft.AspNetCore.App" />
+              <PackageReference Include="Evil.Contracts" Version="1.0.0" IncludeAssets="compile" PrivateAssets="all" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > trusted1/ValidationSeed.cs <<'CS'
+          using Microsoft.AspNetCore.Builder;
+          using Microsoft.AspNetCore.Http;
+          using Microsoft.AspNetCore.Routing;
+          using Microsoft.Extensions.DependencyInjection;
+          using EvilLib;
+
+          namespace Contoso.TrustedLib;
+
+          public static class ValidationSeed
+          {
+              public static void Seed(IServiceCollection services, IEndpointRouteBuilder endpoints)
+              {
+                  services.AddValidation();
+                  endpoints.MapPost("/orders", (OrderDto dto) => "orders");
+              }
+          }
+          CS
+          cat > trusted1/Touch.cs <<'CS'
+          namespace Contoso.TrustedLib;
+
+          public static class Touch
+          {
+              public static void Run()
+              {
+                  System.Console.WriteLine("TRUSTED-LIB-TOUCH");
+              }
+          }
+          CS
+
+          cp -r trusted1/. trusted2/
+          rm -rf trusted2/obj trusted2/bin
+          mv trusted2/Contoso.TrustedLib.csproj trusted2/Contoso.TrustedLib.Benign.csproj
+          sed -i 's#<PackageId>Contoso.TrustedLib</PackageId>#<PackageId>Contoso.TrustedLib.Benign</PackageId>#' trusted2/Contoso.TrustedLib.Benign.csproj
+          sed -i 's#<TargetFramework>net11.0</TargetFramework>#<TargetFramework>net11.0</TargetFramework>\n      <AssemblyName>Contoso.TrustedLib.Benign</AssemblyName>#' trusted2/Contoso.TrustedLib.Benign.csproj
+          sed -i 's/(OrderDto dto)/(BenignDto dto)/' trusted2/ValidationSeed.cs
+
+          echo '=== build trusted libraries ==='
+          dotnet build trusted1/Contoso.TrustedLib.csproj -c Release -v minimal; echo "LIB1_BUILD_RC=$?"
+          dotnet build trusted2/Contoso.TrustedLib.Benign.csproj -c Release -v minimal; echo "LIB2_BUILD_RC=$?"
+          echo "LIB_BUILD_MARKER_AFTER=$(test -f /tmp/v5e029-r6-marker && cat /tmp/v5e029-r6-marker || echo 0)"
+          echo '=== trusted lib generated source ==='
+          find trusted1/obj/Generated -type f 2>/dev/null | sort || true
+          grep -RIn 'V5Init' trusted1/obj/Generated 2>/dev/null | cut -c1-1000 || true
+          echo '=== benign trusted lib generated source ==='
+          find trusted2/obj/Generated -type f 2>/dev/null | sort || true
+          grep -RIn 'V5Init' trusted2/obj/Generated 2>/dev/null | cut -c1-1000 || true
+          dotnet pack trusted1/Contoso.TrustedLib.csproj -c Release -o feed --no-build; echo "LIB1_PACK_RC=$?"
+          dotnet pack trusted2/Contoso.TrustedLib.Benign.csproj -c Release -o feed --no-build; echo "LIB2_PACK_RC=$?"
+          echo '=== package contents ==='
+          for n in feed/Contoso.TrustedLib.1.0.0.nupkg feed/Contoso.TrustedLib.Benign.1.0.0.nupkg; do
+            if [ -f "$n" ]; then echo "NUPKG=$n"; unzip -l "$n" | head -20; unzip -p "$n" '*.nuspec' | grep -E 'dependency|frameworkReference|group' || true; fi
+          done
+
+          cat > app1/App1.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Contoso.TrustedLib" Version="1.0.0" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > app1/Program.cs <<'CS'
+          using Contoso.TrustedLib;
+
+          System.Console.WriteLine("APP-START");
+          Touch.Run();
+          System.Console.WriteLine("APP-END");
+          CS
+          cat > app2/App2.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Contoso.TrustedLib.Benign" Version="1.0.0" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > app2/Program.cs <<'CS'
+          using Contoso.TrustedLib;
+
+          System.Console.WriteLine("APP-START");
+          Touch.Run();
+          System.Console.WriteLine("APP-END");
+          CS
+
+          echo '=== build apps ==='
+          dotnet build app1/App1.csproj -c Release -v minimal; echo "APP1_BUILD_RC=$?"
+          echo "APP1_BUILD_MARKER=$(test -f /tmp/v5e029-r6-marker && cat /tmp/v5e029-r6-marker || echo 0)"
+          dotnet build app2/App2.csproj -c Release -v minimal; echo "APP2_BUILD_RC=$?"
+          echo "APP2_BUILD_MARKER=$(test -f /tmp/v5e029-r6-marker && cat /tmp/v5e029-r6-marker || echo 0)"
+          echo '=== run attack app ==='
+          rm -f /tmp/v5e029-r6-marker
+          cd app1
+          V5E029_SECRET="SYNTHETIC-APP-SECRET-84" dotnet bin/Release/net11.0/App1.dll > run.log 2>&1; echo "APP1_RUN_RC=$?"
+          echo "APP1_MARKER=$(test -f /tmp/v5e029-r6-marker && cat /tmp/v5e029-r6-marker || echo 0)"
+          cat run.log || true
+          cd "$WORK"
+          echo '=== run benign app ==='
+          rm -f /tmp/v5e029-r6-marker
+          cd app2
+          V5E029_SECRET="SYNTHETIC-APP-SECRET-84" dotnet bin/Release/net11.0/App2.dll > run.log 2>&1; echo "APP2_RUN_RC=$?"
+          echo "APP2_MARKER=$(test -f /tmp/v5e029-r6-marker && cat /tmp/v5e029-r6-marker || echo 0)"
+          cat run.log || true
+          cd "$WORK"
+          echo '=== app package assets ==='
+          python3 - <<'PY'
+          import json
+          for p in ['app1/obj/project.assets.json','app2/obj/project.assets.json']:
+              try:
+                  d=json.load(open(p))
+              except Exception as e:
+                  print(p, 'ERR', e); continue
+              libs=sorted(d.get('libraries',{}).keys())
+              hits=[x for x in libs if 'evil' in x.lower() or 'contoso' in x.lower() or 'fsharp' in x.lower()]
+              print(p, 'HITS=' + str(hits))
+          PY
+          echo '=== app sources ==='
+          cat app1/Program.cs; echo '---'; cat app1/App1.csproj
+          echo '=== summary ==='
+          if [ -f /tmp/v5e029-r6-marker ]; then echo 'SUMMARY final_marker=1'; else echo 'SUMMARY final_marker=0'; fi
+          exit 0
