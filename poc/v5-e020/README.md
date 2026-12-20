@@ -20,6 +20,7 @@ The assigned candidate claimed that the stock single-file diagnostic tools force
 
 Runs (public Aeora runners; Ubuntu 26.04.1 x64, macOS 26 arm64, SDK 11.0.101 / runtime 10.0.16 + 11.0.1):
 
+- clean reproduction from this PR branch: https://github.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-laboratory/actions/runs/50682339537 (commit `5795dc7`)
 - r5 (Linux + macOS decisive arms): https://github.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-laboratory/actions/runs/50680763633 (commit `28b5f4a`)
 - r3 (Linux stock tool + payload): https://github.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-laboratory/actions/runs/50680242828 (commit `dff0150`)
 - r4 (macOS extract-all variants): https://github.com/aeorauk-maker/dotnet-runtime-cross-platform-validation-laboratory/actions/runs/50680569196 (commit `1edc330`)
