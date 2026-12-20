@@ -83,6 +83,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          set +e
           cd /tmp/v5h019
           "$HOME/v5sdk/dotnet" run -c Release --no-build > /tmp/v5h019/app.log 2>&1 &
           echo $! > /tmp/v5h019/app.pid
