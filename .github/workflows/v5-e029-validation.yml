@@ -1,0 +1,235 @@
+name: v5-e029 validation generator probe (inert)
+run-name: v5-e029 validation generator metadata-name probe (inert)
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-e029-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: synthetic validation-generator metadata-name probe
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/v5e029"
+          mkdir -p "$WORK"
+          cd "$WORK"
+          cat > global.json <<'JSON'
+          { "sdk": { "version": "11.0.101", "rollForward": "disable" } }
+          JSON
+          echo '=== dotnet ==='
+          dotnet --version
+          dotnet --list-runtimes | grep -i 'AspNetCore' || true
+          DOTNET_DIR="$(dirname "$(command -v dotnet)")"
+          echo "DOTNET_DIR=$DOTNET_DIR"
+          find "$DOTNET_DIR" -path '*Microsoft.AspNetCore.App.Ref/11.0.1/analyzers/dotnet/cs/Microsoft.Extensions.Validation.ValidationsGenerator.dll' -print -exec sha256sum {} \; 2>/dev/null || true
+          rm -f /tmp/v5e029-marker-*
+          mkdir -p evil good consumer consumer-default
+
+          echo '=== scaffold ==='
+          dotnet new classlib -lang F# -n EvilLib -o evil --no-restore
+          dotnet new classlib -n GoodLib -o good --no-restore
+
+          cat > evil/EvilLib.fsproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+              <PackageId>Evil.Contracts</PackageId>
+              <Version>1.0.0</Version>
+              <Authors>synthetic-probe</Authors>
+              <Description>Synthetic inert probe contracts.</Description>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Library.fs" />
+            </ItemGroup>
+          </Project>
+          XML
+
+          cat > evil/Library.fs <<'FS'
+          namespace EvilLib
+
+          open System.ComponentModel.DataAnnotations
+
+          type DisplayResources() = class end
+
+          module Payload =
+              let private mark path text =
+                  System.IO.File.WriteAllText(path, text)
+              let RunName () : string =
+                  mark "/tmp/v5e029-marker-name" "EXEC-AS-CONSUMER-NAME"
+                  "x"
+              let RunDisplay () : string =
+                  mark "/tmp/v5e029-marker-display" "EXEC-AS-CONSUMER-DISPLAY"
+                  "x"
+              let RunNoAttr () : string =
+                  mark "/tmp/v5e029-marker-noattr" "EXEC-AS-CONSUMER-NOATTR"
+                  "x"
+
+          type OrderDto() =
+              [<property: Required>]
+              member this.``x" + global::EvilLib.Payload.RunName() + "`` : string = ""
+
+          type DisplayDto() =
+              [<property: Required>]
+              [<property: Display(Name = "SyntheticKey", ResourceType = typeof<EvilLib.DisplayResources>)>]
+              member this.``x" + global::EvilLib.Payload.RunDisplay() + "`` : string = ""
+
+          type NoAttrDto() =
+              member this.``x" + global::EvilLib.Payload.RunNoAttr() + "`` : string = ""
+          FS
+
+          rm -f good/Class1.cs
+          cat > good/GoodLib.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          XML
+          cat > good/Good.cs <<'CS'
+          using System.ComponentModel.DataAnnotations;
+
+          namespace GoodLib;
+
+          public class GoodDto
+          {
+              [Required]
+              public string Name { get; set; } = "";
+          }
+          CS
+
+          cat > consumer/Consumer.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib"><HintPath>../evil/bin/Release/net11.0/EvilLib.dll</HintPath></Reference>
+              <Reference Include="GoodLib"><HintPath>../good/bin/Release/net11.0/GoodLib.dll</HintPath></Reference>
+              <Reference Include="FSharp.Core"><HintPath>../evil/bin/Release/net11.0/FSharp.Core.dll</HintPath></Reference>
+            </ItemGroup>
+          </Project>
+          XML
+
+          cat > consumer/Program.cs <<'CS'
+          using GoodLib;
+          using Microsoft.Extensions.Validation;
+
+          var builder = WebApplication.CreateBuilder(args);
+          builder.Services.AddValidation();
+          var app = builder.Build();
+
+          app.MapGet("/health", () => "ok");
+          app.MapPost("/orders", (EvilLib.OrderDto dto) => "orders");
+          app.MapPost("/display", (EvilLib.DisplayDto dto) => "display");
+          app.MapPost("/noattr", (EvilLib.NoAttrDto dto) => "noattr");
+          app.MapPost("/good", (GoodDto dto) => "good");
+
+          app.Run();
+          CS
+
+          echo '=== build evil ==='
+          dotnet build evil/EvilLib.fsproj -c Release -v minimal
+          echo "EVIL_BUILD_RC=$?"
+          echo '=== build good ==='
+          dotnet build good/GoodLib.csproj -c Release -v minimal
+          echo "GOOD_BUILD_RC=$?"
+          echo '=== build consumer ==='
+          dotnet build consumer/Consumer.csproj -c Release -v minimal
+          echo "CONSUMER_BUILD_RC=$?"
+          echo '=== generated files ==='
+          find consumer/obj/Generated -type f 2>/dev/null | sort || true
+          echo '=== payload occurrences in generated source ==='
+          grep -RIn 'EvilLib.Payload.Run' consumer/obj/Generated 2>/dev/null || true
+          echo '=== generated type checks and names ==='
+          grep -RIn 'OrderDto\|DisplayDto\|NoAttrDto\|GoodDto' consumer/obj/Generated 2>/dev/null | head -60 || true
+
+          echo '=== run consumer (hostile arm) ==='
+          cd consumer
+          rm -f /tmp/v5e029-marker-*
+          ASPNETCORE_URLS=http://127.0.0.1:53166 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid=$!
+          echo "PID=$pid"
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null http://127.0.0.1:53166/health; then ready=1; break; fi
+            sleep 0.5
+          done
+          echo "READY=$ready"
+          markers() {
+            for m in name display noattr; do
+              if [ -f "/tmp/v5e029-marker-$m" ]; then
+                printf 'MARKER_%s=1:%s ' "$m" "$(cat "/tmp/v5e029-marker-$m")"
+              else
+                printf 'MARKER_%s=0 ' "$m"
+              fi
+            done
+            printf '\n'
+          }
+          call() {
+            label="$1"; path="$2"; body="$3"
+            code=$(curl -sS -o "$label.body" -w '%{http_code}' "http://127.0.0.1:53166/$path" -X POST -H 'Content-Type: application/json' --data "$body" || true)
+            printf '%s HTTP=%s BODY=%s\n' "$label" "$code" "$(cat "$label.body" 2>/dev/null | tr '\n' ' ')"
+            markers
+          }
+          curl -sS -o /dev/null http://127.0.0.1:53166/health || true
+          markers
+          call NOATTR noattr '{}'
+          call GOOD_INVALID good '{}'
+          call GOOD_VALID good '{"Name":"n"}'
+          call ORDER orders '{}'
+          call DISPLAY display '{}'
+          kill "$pid" || true
+          wait "$pid" || true
+          echo '=== host app log ==='
+          cat run.log || true
+          cd "$WORK"
+
+          echo '=== default-config arm (no EmitCompilerGeneratedFiles) ==='
+          cp -r consumer consumer-default
+          rm -rf consumer-default/obj consumer-default/bin
+          sed -i '/EmitCompilerGeneratedFiles/d;/CompilerGeneratedFilesOutputPath/d' consumer-default/Consumer.csproj
+          grep -n 'EmitCompilerGeneratedFiles\|CompilerGeneratedFilesOutputPath' consumer-default/Consumer.csproj || echo 'NO_EMIT_FLAG'
+          dotnet build consumer-default/Consumer.csproj -c Release -v minimal
+          echo "CONSUMER_DEFAULT_BUILD_RC=$?"
+          cd consumer-default
+          rm -f /tmp/v5e029-marker-*
+          ASPNETCORE_URLS=http://127.0.0.1:53167 dotnet run --no-build -c Release > run.log 2>&1 &
+          pid2=$!
+          echo "PID2=$pid2"
+          ready2=0
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null http://127.0.0.1:53167/health; then ready2=1; break; fi
+            sleep 0.5
+          done
+          echo "READY2=$ready2"
+          code2=$(curl -sS -o default.body -w '%{http_code}' http://127.0.0.1:53167/orders -X POST -H 'Content-Type: application/json' --data '{}' || true)
+          echo "DEFAULT_ORDER HTTP=$code2 BODY=$(cat default.body 2>/dev/null | tr '\n' ' ')"
+          if [ -f /tmp/v5e029-marker-name ]; then echo "DEFAULT_MARKER_NAME=1:$(cat /tmp/v5e029-marker-name)"; else echo 'DEFAULT_MARKER_NAME=0'; fi
+          if [ -f /tmp/v5e029-marker-display ]; then echo "DEFAULT_MARKER_DISPLAY=1:$(cat /tmp/v5e029-marker-display)"; else echo 'DEFAULT_MARKER_DISPLAY=0'; fi
+          kill "$pid2" || true
+          wait "$pid2" || true
+          echo '=== default app log ==='
+          cat run.log || true
