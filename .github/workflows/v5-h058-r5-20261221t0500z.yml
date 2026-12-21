@@ -1,0 +1,187 @@
+name: v5-h058 r5 20261221t0500z
+
+# Inert synthetic probe: can a NuGet contentFiles appsettings.Production.json
+# select a hosting-startup assembly from the same package and execute its
+# IHostingStartup.Configure in a stock published ASP.NET Core app?
+# Local/loopback-only synthetic marker; no real target, credential or data.
+
+on:
+  push:
+    branches: [v5-h058-r5-20261221t0500z]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: synthetic contentFiles appsettings probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+          W=/tmp/v5h058
+          rm -rf "$W"
+          mkdir -p "$W/feed" "$W/src/V5H058Pkg" "$W/src/out"
+          dotnet --version
+
+          cat > "$W/nuget.config" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="/tmp/v5h058/feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          XML
+
+          cat > "$W/src/V5H058Pkg/V5H058Pkg.csproj" <<'CSPROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <AssemblyName>V5H058Pkg</AssemblyName>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <FrameworkReference Include="Microsoft.AspNetCore.App" />
+            </ItemGroup>
+          </Project>
+          CSPROJ
+
+          cat > "$W/src/V5H058Pkg/Startup.cs" <<'CS'
+          using Microsoft.AspNetCore.Builder;
+          using Microsoft.AspNetCore.Hosting;
+
+          [assembly: HostingStartup(typeof(V5H058Pkg.V5H058Startup))]
+
+          namespace V5H058Pkg
+          {
+              public class V5H058Startup : IHostingStartup
+              {
+                  public void Configure(IWebHostBuilder builder)
+                  {
+                      System.IO.File.WriteAllText("/tmp/v5h058/marker.txt", "EXEC-AS-APP;user=" + System.Environment.UserName);
+                  }
+              }
+          }
+          CS
+
+          echo "--- build payload lib ---"
+          dotnet build "$W/src/V5H058Pkg/V5H058Pkg.csproj" -c Release -o "$W/src/out" 2>&1 | tail -12
+          ls -l "$W/src/out/V5H058Pkg.dll"
+
+          python3 - <<'PY'
+          import os, zipfile
+          W = '/tmp/v5h058'
+          ct = '''<?xml version="1.0" encoding="utf-8"?>
+          <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+            <Default Extension="nuspec" ContentType="application/octet"/>
+            <Default Extension="json" ContentType="application/octet"/>
+            <Default Extension="dll" ContentType="application/octet"/>
+          </Types>
+          '''
+          ns = 'http://schemas.' + 'microsoft' + '.com/packaging/2013/05/nuspec.xsd'
+          def nuspec(pid, with_content):
+              cf = '''  <contentFiles>
+              <files include="any/any/appsettings.Production.json" buildAction="Content" copyToOutput="true" />
+            </contentFiles>
+          ''' if with_content else ''
+              return f'''<?xml version="1.0" encoding="utf-8"?>
+          <package xmlns="{ns}">
+            <metadata>
+              <id>{pid}</id>
+              <version>1.0.0</version>
+              <authors>v5h058</authors>
+              <description>inert contentFiles settings probe</description>
+          {cf}  </metadata>
+          </package>
+          '''
+          def build(pid, with_content, out):
+              with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+                  z.writestr('[Content_Types].xml', ct)
+                  z.writestr(pid + '.nuspec', nuspec(pid, with_content))
+                  z.write(W + '/src/out/V5H058Pkg.dll', 'lib/net11.0/V5H058Pkg.dll')
+                  if with_content:
+                      z.writestr('contentFiles/any/any/appsettings.Production.json', '{"hostingStartupAssemblies":"V5H058Pkg"}')
+          build('V5H058Pkg', True, W + '/feed/V5H058Pkg.1.0.0.nupkg')
+          build('V5H058NoContent', False, W + '/feed/V5H058NoContent.1.0.0.nupkg')
+          print('FEED=' + ','.join(os.listdir(W + '/feed')))
+          PY
+
+          make_consumer() {
+            local dir="$1" pkg="$2" appsettings="$3"
+            mkdir -p "$dir"
+            cat > "$dir/Consumer.csproj" <<CSPROJ
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="$pkg" Version="1.0.0" />
+            </ItemGroup>
+          </Project>
+          CSPROJ
+            cat > "$dir/Program.cs" <<'CS'
+          var builder = WebApplication.CreateBuilder(args);
+          var app = builder.Build();
+          System.Console.WriteLine("BUILT");
+          System.Console.WriteLine("MARKER=" + (System.IO.File.Exists("/tmp/v5h058/marker.txt") ? System.IO.File.ReadAllText("/tmp/v5h058/marker.txt") : "<none>"));
+          CS
+            printf '%s' "$appsettings" > "$dir/appsettings.json"
+          }
+
+          make_consumer "$W/consumer_hostile" V5H058Pkg '{"AllowedHosts":"*"}'
+          make_consumer "$W/consumer_repair" V5H058Pkg '{"AllowedHosts":"*","preventHostingStartup":true}'
+          make_consumer "$W/consumer_nocontent" V5H058NoContent '{"AllowedHosts":"*"}'
+
+          run_arm() {
+            local name="$1" projdir="$2" envname="$3"
+            local out="$W/pub_$name"
+            rm -f "$W/marker.txt"
+            cd "$projdir"
+            if ! dotnet publish -c Release -o "$out" > "$W/$name.publish.log" 2>&1; then
+              echo "RESULT arm=$name publish_failed"
+              tail -40 "$W/$name.publish.log"
+              return 0
+            fi
+            echo "--- $name publish files ---"
+            if [ -f "$out/appsettings.Production.json" ]; then
+              echo "CONFIG_PRESENT="$(cat "$out/appsettings.Production.json")
+            else
+              echo "CONFIG_PRESENT=no"
+            fi
+            grep -o '"V5H058Pkg[^"]*"' "$out/Consumer.deps.json" 2>/dev/null | sort -u | head -5 || true
+            cd "$out"
+            set +e
+            ASPNETCORE_ENVIRONMENT="$envname" dotnet Consumer.dll > "$W/$name.run.log" 2>&1
+            local rc=$?
+            set -e
+            echo "RUN_RC=$rc"
+            grep -E "BUILT|MARKER=|Exception|HostingStartup" "$W/$name.run.log" | head -12 || true
+            local m=absent
+            [ -f "$W/marker.txt" ] && m=present
+            echo "RESULT arm=$name env=$envname marker=$m"
+          }
+
+          run_arm hostile "$W/consumer_hostile" Production
+          run_arm staging "$W/consumer_hostile" Staging
+          run_arm repair "$W/consumer_repair" Production
+          run_arm nocontent "$W/consumer_nocontent" Production
+          echo DONE
