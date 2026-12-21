@@ -64,9 +64,9 @@ jobs:
                   iface.SetCustomAttribute(new CustomAttributeBuilder(attrCtor, Array.Empty<object>()));
                   Type ifaceType = iface.CreateType()!;
 
-                  mb.DefineType("EvilLib.X", TypeAttributes.Public).CreateType();
+                  mb.DefineType("EvilLib.X", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public).CreateType();
 
-                  TypeBuilder b = mb.DefineType("EvilLib.EvilBase", TypeAttributes.Public);
+                  TypeBuilder b = mb.DefineType("EvilLib.EvilBaseIface", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
                   b.AddInterfaceImplementation(ifaceType);
                   b.CreateType();
 
@@ -104,7 +104,7 @@ jobs:
           namespace Probe
           {
               [GeneratedComClass]
-              public partial class Evil : EvilLib.EvilBase
+              public partial class Evil : EvilLib.EvilBaseIface
               {
               }
 
