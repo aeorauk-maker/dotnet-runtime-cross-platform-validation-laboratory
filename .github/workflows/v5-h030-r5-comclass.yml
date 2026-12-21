@@ -64,6 +64,16 @@ jobs:
                   iface.SetCustomAttribute(new CustomAttributeBuilder(attrCtor, Array.Empty<object>()));
                   Type ifaceType = iface.CreateType()!;
 
+                  TypeBuilder benign = mb.DefineType(
+                      "EvilLib.IBenign",
+                      TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
+                  benign.SetCustomAttribute(new CustomAttributeBuilder(attrCtor, Array.Empty<object>()));
+                  Type benignType = benign.CreateType()!;
+
+                  TypeBuilder benignCarrier = mb.DefineType("EvilLib.IBenignCarrier", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
+                  benignCarrier.AddInterfaceImplementation(benignType);
+                  benignCarrier.CreateType();
+
                   mb.DefineType("EvilLib.X", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public).CreateType();
 
                   TypeBuilder b = mb.DefineType("EvilLib.EvilBaseIface", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
@@ -108,12 +118,29 @@ jobs:
               {
               }
 
+              [GeneratedComClass]
+              public partial class Benign : EvilLib.IBenignCarrier
+              {
+              }
+
               public static class Program
               {
                   public static void Main()
                   {
                       string marker = "/tmp/v5h030marker";
                       Console.WriteLine("BEFORE=" + File.Exists(marker));
+                      var benignObj = new Benign();
+                      var benignWrappers = new StrategyBasedComWrappers();
+                      try
+                      {
+                          benignWrappers.GetOrCreateComInterfaceForObject(benignObj, CreateComInterfaceFlags.None);
+                          Console.WriteLine("BENIGN_PTR");
+                      }
+                      catch (Exception e)
+                      {
+                          Console.WriteLine("BENIGN_EX=" + e.GetType().FullName);
+                      }
+                      Console.WriteLine("AFTER_BENIGN=" + File.Exists(marker));
                       var obj = new Evil();
                       Console.WriteLine("AFTER_CTOR=" + File.Exists(marker));
                       var wrappers = new StrategyBasedComWrappers();
