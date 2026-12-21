@@ -125,7 +125,8 @@ try
     (int noCookieStatus, string noCookieBody, _) = await SendSignInAsync(client, cookie: null, assertion);
 
     (int secondOptionsStatus, JsonElement secondOptions, string? secondCookie, _) = await GetOptionsAsync(client);
-    (int badSignatureStatus, string badSignatureBody, _) = (0, "", []);
+    int badSignatureStatus = 0;
+    string badSignatureBody = "";
     if (secondOptionsStatus == 200 && secondCookie is not null)
     {
         string secondChallenge = secondOptions.GetProperty("challenge").GetString()!;
