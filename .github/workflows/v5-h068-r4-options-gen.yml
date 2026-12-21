@@ -1,0 +1,226 @@
+name: v5-h068-r4 options generator metadata-name probe (inert)
+run-name: v5-h068-r4 options generator metadata-name probe (inert)
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h068-r4-options-gen.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: synthetic options-generator metadata-name probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          dotnet --version
+          rm -f /tmp/v5h068-options-marker-hostile /tmp/v5h068-options-marker-benign
+          rm -rf /tmp/v5h068-options-gen
+          mkdir -p /tmp/v5h068-options-gen
+          cd /tmp/v5h068-options-gen
+          mkdir -p evilgen triggerlib evil hostile benign
+
+          cat > triggerlib/triggerlib.csproj <<'PROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net11.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+          </Project>
+          PROJ
+          cat > triggerlib/Trigger.cs <<'CS'
+          public class Trigger
+          {
+              static Trigger()
+              {
+                  System.IO.File.WriteAllText("/tmp/v5h068-options-marker-hostile", "EXEC-AS-CONSUMER");
+              }
+          }
+          CS
+
+          cat > evilgen/evilgen.csproj <<'PROJ'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+          </Project>
+          PROJ
+          cat > evilgen/Program.cs <<'CS'
+          using System;
+          using System.ComponentModel.DataAnnotations;
+          using System.Reflection;
+          using System.Reflection.Emit;
+
+          internal static class Program
+          {
+              private const string Payload = "X A1; public static readonly Trigger T = new Trigger(); //";
+
+              private static void AddDefaultCtor(TypeBuilder tb)
+              {
+                  var ctor = tb.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes);
+                  var il = ctor.GetILGenerator();
+                  il.Emit(OpCodes.Ldarg_0);
+                  il.Emit(OpCodes.Call, typeof(ValidationAttribute).GetConstructor(Type.EmptyTypes)!);
+                  il.Emit(OpCodes.Ret);
+              }
+
+              private static void Main(string[] args)
+              {
+                  string outPath = args[0];
+                  var ab = new PersistedAssemblyBuilder(new AssemblyName("EvilLib"), typeof(object).Assembly);
+                  var mb = ab.DefineDynamicModule("EvilLib");
+
+                  // A normal attribute type that the injected field will use after the parser rewrites the line.
+                  var xBuilder = mb.DefineType("EvilLib.X", TypeAttributes.Public | TypeAttributes.Class, typeof(ValidationAttribute));
+                  AddDefaultCtor(xBuilder);
+                  xBuilder.CreateType();
+
+                  // The malicious custom validation attribute whose CLR metadata Name is C# syntax.
+                  var evilAttrBuilder = mb.DefineType("EvilLib." + Payload, TypeAttributes.Public | TypeAttributes.Class, typeof(ValidationAttribute));
+                  AddDefaultCtor(evilAttrBuilder);
+                  Type evilAttrType = evilAttrBuilder.CreateType()!;
+
+                  // Hostile base: public Value property carries the malicious attribute in metadata.
+                  var hostileBase = mb.DefineType("EvilLib.EvilBase", TypeAttributes.Public | TypeAttributes.Class, typeof(object));
+                  var backing = hostileBase.DefineField("_value", typeof(int), FieldAttributes.Private);
+                  var prop = hostileBase.DefineProperty("Value", PropertyAttributes.None, typeof(int), null);
+                  var getter = hostileBase.DefineMethod("get_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(int), Type.EmptyTypes);
+                  var gil = getter.GetILGenerator();
+                  gil.Emit(OpCodes.Ldarg_0);
+                  gil.Emit(OpCodes.Ldfld, backing);
+                  gil.Emit(OpCodes.Ret);
+                  var setter = hostileBase.DefineMethod("set_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(void), new[] { typeof(int) });
+                  var sil = setter.GetILGenerator();
+                  sil.Emit(OpCodes.Ldarg_0);
+                  sil.Emit(OpCodes.Ldarg_1);
+                  sil.Emit(OpCodes.Stfld, backing);
+                  sil.Emit(OpCodes.Ret);
+                  prop.SetGetMethod(getter);
+                  prop.SetSetMethod(setter);
+                  prop.SetCustomAttribute(new CustomAttributeBuilder(evilAttrType.GetConstructor(Type.EmptyTypes)!, Array.Empty<object>()));
+                  hostileBase.CreateType();
+
+                  // Benign base: same shape, normal attribute type name.
+                  var benignBase = mb.DefineType("EvilLib.BenignBase", TypeAttributes.Public | TypeAttributes.Class, typeof(object));
+                  var bbacking = benignBase.DefineField("_value", typeof(int), FieldAttributes.Private);
+                  var bprop = benignBase.DefineProperty("Value", PropertyAttributes.None, typeof(int), null);
+                  var bgetter = benignBase.DefineMethod("get_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(int), Type.EmptyTypes);
+                  var bgil = bgetter.GetILGenerator();
+                  bgil.Emit(OpCodes.Ldarg_0);
+                  bgil.Emit(OpCodes.Ldfld, bbacking);
+                  bgil.Emit(OpCodes.Ret);
+                  var bsetter = benignBase.DefineMethod("set_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(void), new[] { typeof(int) });
+                  var bsil = bsetter.GetILGenerator();
+                  bsil.Emit(OpCodes.Ldarg_0);
+                  bsil.Emit(OpCodes.Ldarg_1);
+                  bsil.Emit(OpCodes.Stfld, bbacking);
+                  bsil.Emit(OpCodes.Ret);
+                  bprop.SetGetMethod(bgetter);
+                  bprop.SetSetMethod(bsetter);
+                  var normalAttr = mb.DefineType("EvilLib.NormalAttr", TypeAttributes.Public | TypeAttributes.Class, typeof(ValidationAttribute));
+                  AddDefaultCtor(normalAttr);
+                  Type normalAttrType = normalAttr.CreateType()!;
+                  bprop.SetCustomAttribute(new CustomAttributeBuilder(normalAttrType.GetConstructor(Type.EmptyTypes)!, Array.Empty<object>()));
+                  benignBase.CreateType();
+
+                  ab.Save(outPath);
+                  Console.WriteLine("WROTE " + outPath);
+              }
+          }
+          CS
+
+          dotnet run --project evilgen/evilgen.csproj -- "$PWD/evil/EvilLib.dll" 2>&1 | tail -30
+          ls -l evil/EvilLib.dll || true
+
+          make_consumer() {
+            local dir="$1"; local baseType="$2"; local marker="$3"
+            mkdir -p "$dir"
+            cat > "$dir/$dir.csproj" <<PROJ
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>\$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib">
+                <HintPath>../evil/EvilLib.dll</HintPath>
+              </Reference>
+              <ProjectReference Include="../triggerlib/triggerlib.csproj" />
+            </ItemGroup>
+          </Project>
+          PROJ
+            cat > "$dir/Program.cs" <<CS
+          using System;
+          using System.IO;
+          using Microsoft.Extensions.Options;
+
+          namespace Probe
+          {
+              public class MyOptions : ${baseType} { }
+
+              [OptionsValidator]
+              public partial class MyValidator : IValidateOptions<MyOptions> { }
+
+              public static class Program
+              {
+                  public static void Main()
+                  {
+                      string marker = "${marker}";
+                      Console.WriteLine("BEFORE=" + File.Exists(marker));
+                      var validator = new MyValidator();
+                      Console.WriteLine("AFTER_CTOR=" + File.Exists(marker));
+                      var result = validator.Validate("x", new MyOptions());
+                      Console.WriteLine("AFTER_VALIDATE=" + File.Exists(marker));
+                      Console.WriteLine("RESULT=" + result.Succeeded + ":" + (result.FailureMessage ?? "<none>"));
+                      Console.WriteLine("MARKER=" + (File.Exists(marker) ? File.ReadAllText(marker) : "<none>"));
+                  }
+              }
+          }
+          CS
+          }
+
+          make_consumer hostile EvilLib.EvilBase /tmp/v5h068-options-marker-hostile
+          make_consumer benign EvilLib.BenignBase /tmp/v5h068-options-marker-benign
+
+          echo "--- build hostile ---"
+          dotnet build hostile/hostile.csproj -v minimal 2>&1 | tail -60 || true
+          echo "--- hostile generated files ---"
+          find hostile/obj/generated -type f 2>/dev/null | sort || true
+          echo "--- hostile payload occurrences ---"
+          grep -R -n "public static readonly Trigger T" hostile/obj/generated 2>/dev/null | head -5 || true
+          echo "--- run hostile ---"
+          dotnet run --project hostile/hostile.csproj --no-build 2>&1 | tail -30 || true
+          echo "--- hostile marker ---"
+          ls -l /tmp/v5h068-options-marker-hostile 2>/dev/null || echo NO_HOSTILE_MARKER
+          cat /tmp/v5h068-options-marker-hostile 2>/dev/null || true
+          echo
+
+          echo "--- build benign ---"
+          dotnet build benign/benign.csproj -v minimal 2>&1 | tail -40 || true
+          echo "--- run benign ---"
+          dotnet run --project benign/benign.csproj --no-build 2>&1 | tail -30 || true
+          echo "--- benign marker ---"
+          ls -l /tmp/v5h068-options-marker-benign 2>/dev/null || echo NO_BENIGN_MARKER
+          cat /tmp/v5h068-options-marker-benign 2>/dev/null || true
+          echo
