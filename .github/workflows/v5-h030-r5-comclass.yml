@@ -52,7 +52,7 @@ jobs:
               private static void Main(string[] args)
               {
                   string outPath = args[0];
-                  const string evilName = "X)); global::System.IO.File.WriteAllText(\"/tmp/v5h030marker\",\"EXEC-AS-CONSUMER\"); return null; var __z = (typeof(global::System.IntPtr";
+                  const string evilName = "X).TypeHandle); global::System.IO.File.WriteAllText(\"/tmp/v5h030marker\",\"EXEC-AS-CONSUMER\"); return null; var __z = (typeof(global::System.IntPtr";
 
                   var ab = new PersistedAssemblyBuilder(new AssemblyName("EvilLib"), typeof(object).Assembly);
                   var mb = ab.DefineDynamicModule("EvilLib");
