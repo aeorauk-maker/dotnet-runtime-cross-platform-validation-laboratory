@@ -97,6 +97,9 @@ jobs:
                   ILGenerator il = tu.GetILGenerator();
                   il.Emit(OpCodes.Ldc_I4, value);
                   il.Emit(OpCodes.Ret);
+
+                  MethodBuilder fr = tb.DefineMethod("Free", MethodAttributes.Public | MethodAttributes.HideBySig, typeof(void), Type.EmptyTypes);
+                  fr.GetILGenerator().Emit(OpCodes.Ret);
               }
           }
           EOF
@@ -279,6 +282,7 @@ jobs:
           {
               public void FromManaged(SourceType2 managed) { }
               public int ToUnmanaged() => 9;
+              public void Free() { }
           }
 
           public static partial class Native
