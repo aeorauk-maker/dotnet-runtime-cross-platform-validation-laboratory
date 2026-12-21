@@ -157,10 +157,10 @@ jobs:
 
           namespace Probe
           {
-              public class MyOptions : ${baseType} { }
+              public class MyOptions : ${baseType} { public int Value { get; set; } }
 
               [OptionsValidator]
-              public partial class MyValidator : IValidateOptions<MyOptions> { }
+              public partial class MyValidator : IValidateOptions<${baseType}> { }
 
               public static class Program
               {
