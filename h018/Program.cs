@@ -54,6 +54,18 @@ app.MapPost("/signin", async (HttpContext httpContext, SignInManager<ProbeUser> 
 
     try
     {
+        PasskeyAssertionResult<ProbeUser> assertion = await signInManager.PerformPasskeyAssertionAsync(credentialJson);
+        if (!assertion.Succeeded)
+        {
+            return Results.Json(new
+            {
+                succeeded = false,
+                stage = "assertion",
+                failure = assertion.Failure?.Message,
+                failureType = assertion.Failure?.GetType().FullName,
+            });
+        }
+
         SignInResult result = await signInManager.PasskeySignInAsync(credentialJson);
         return Results.Json(new
         {
