@@ -100,9 +100,13 @@ jobs:
                       var coreRef = asm.MainModule.AssemblyReferences.FirstOrDefault(r => r.Name == "System.Private.CoreLib");
                       if (coreRef != null)
                       {
+                          Console.WriteLine("CORE_BEFORE " + coreRef.FullName);
                           coreRef.Name = "System.Runtime";
+                          coreRef.HasPublicKey = false;
+                          coreRef.PublicKey = null;
                           coreRef.PublicKeyToken = Convert.FromHexString("B03F5F7F11D50A3A");
                           coreRef.Version = new Version(11, 0, 0, 0);
+                          Console.WriteLine("CORE_AFTER " + coreRef.FullName);
                       }
                       asm.Write(outPath + ".tmp");
                   }
