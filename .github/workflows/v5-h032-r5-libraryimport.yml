@@ -134,6 +134,12 @@ jobs:
                           foreach (var a in cad.ConstructorArguments)
                               Console.WriteLine("    ARG " + a.ArgumentType + " = " + a.Value);
                       }
+                      if (name.EndsWith("Marshaller") || name.EndsWith("Entry") || name.EndsWith("Type"))
+                      {
+                          Console.WriteLine("  BASETYPE=" + (t.BaseType?.FullName ?? "<null>") + " ISVALUE=" + t.IsValueType);
+                          foreach (var m in t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                              Console.WriteLine("    METHOD " + m);
+                      }
                   }
                   Console.WriteLine("ALL TYPES:");
                   foreach (var t in asm.GetTypes())
@@ -243,6 +249,56 @@ jobs:
               }
           }
           EOF
+
+          mkdir -p sourcecontrol
+          cat > sourcecontrol/sourcecontrol.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > sourcecontrol/Program.cs <<'EOF'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Runtime.InteropServices.Marshalling;
+
+          public class SourceType { }
+
+          [NativeMarshalling(typeof(SourceMarshaller))]
+          public class SourceType2 { }
+
+          [CustomMarshaller(typeof(SourceType2), MarshalMode.ManagedToUnmanagedIn, typeof(SourceMarshaller))]
+          public struct SourceMarshaller
+          {
+              public void FromManaged(SourceType2 managed) { }
+              public int ToUnmanaged() => 9;
+          }
+
+          public static partial class Native
+          {
+              [LibraryImport("libc", EntryPoint = "abs")]
+              public static partial int CallSource(SourceType2 value);
+          }
+
+          public static class Program
+          {
+              public static void Main()
+              {
+                  Console.WriteLine("RESULT=" + Native.CallSource(new SourceType2()));
+              }
+          }
+          EOF
+          echo "--- build sourcecontrol ---"
+          dotnet build sourcecontrol/sourcecontrol.csproj -v minimal 2>&1 | tail -30 || true
+          echo "--- run sourcecontrol ---"
+          dotnet run --project sourcecontrol/sourcecontrol.csproj --no-build 2>&1 | tail -10 || true
 
           echo "--- build hostile ---"
           dotnet build hostile/hostile.csproj -v minimal 2>&1 | tail -40 || true
