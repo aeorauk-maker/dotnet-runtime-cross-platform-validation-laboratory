@@ -1,0 +1,228 @@
+name: v5-h032-r5 libraryimport marshaller metadata-name probe (inert)
+run-name: v5-h032-r5 libraryimport custom-marshaller metadata-name probe (inert)
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h032-r5-libraryimport.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: synthetic custom-marshaller metadata-name probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          dotnet --version
+          rm -f /tmp/v5h032marker
+          mkdir -p probe && cd probe
+          mkdir -p evilgen evil hostile benign
+          cat > evilgen/evilgen.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > evilgen/Program.cs <<'EOF'
+          using System;
+          using System.Reflection;
+          using System.Reflection.Emit;
+          using System.Runtime.InteropServices.Marshalling;
+
+          internal static class Program
+          {
+              private static void Main(string[] args)
+              {
+                  string outPath = args[0];
+                  const string payload = "X __value_native__marshaller = new(); global::System.IO.File.WriteAllText(\"/tmp/v5h032marker\",\"EXEC-AS-CONSUMER\");";
+
+                  var ab = new PersistedAssemblyBuilder(new AssemblyName("EvilLib"), typeof(object).Assembly);
+                  var mb = ab.DefineDynamicModule("EvilLib");
+
+                  TypeBuilder x = mb.DefineType("EvilLib.X", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, typeof(ValueType));
+                  TypeBuilder normal = mb.DefineType("EvilLib.NormalMarshaller", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, typeof(ValueType));
+                  TypeBuilder hostile = mb.DefineType("EvilLib.HostileType", TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
+                  TypeBuilder benign = mb.DefineType("EvilLib.BenignType", TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
+                  TypeBuilder hostileEntry = mb.DefineType("EvilLib.HostileEntry", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, typeof(ValueType));
+                  TypeBuilder benignEntry = mb.DefineType("EvilLib.BenignEntry", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, typeof(ValueType));
+                  TypeBuilder crafted = mb.DefineType("EvilLib." + payload, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, typeof(ValueType));
+
+                  ConstructorInfo nativeCtor = typeof(NativeMarshallingAttribute).GetConstructor(new[] { typeof(Type) })!;
+                  ConstructorInfo customCtor = typeof(CustomMarshallerAttribute).GetConstructor(new[] { typeof(Type), typeof(MarshalMode), typeof(Type) })!;
+
+                  hostile.SetCustomAttribute(new CustomAttributeBuilder(nativeCtor, new object[] { hostileEntry }));
+                  benign.SetCustomAttribute(new CustomAttributeBuilder(nativeCtor, new object[] { benignEntry }));
+                  hostileEntry.SetCustomAttribute(new CustomAttributeBuilder(customCtor, new object[] { hostile, MarshalMode.ManagedToUnmanagedIn, crafted }));
+                  benignEntry.SetCustomAttribute(new CustomAttributeBuilder(customCtor, new object[] { benign, MarshalMode.ManagedToUnmanagedIn, normal }));
+
+                  AddMarshaller(x, hostile, 7);
+                  AddMarshaller(crafted, hostile, 7);
+                  AddMarshaller(normal, benign, 7);
+
+                  x.CreateType();
+                  normal.CreateType();
+                  crafted.CreateType();
+                  hostile.CreateType();
+                  benign.CreateType();
+                  hostileEntry.CreateType();
+                  benignEntry.CreateType();
+
+                  ab.Save(outPath);
+                  Console.WriteLine("WROTE " + outPath);
+              }
+
+              private static void AddMarshaller(TypeBuilder tb, TypeBuilder managedType, int value)
+              {
+                  MethodBuilder fm = tb.DefineMethod("FromManaged", MethodAttributes.Public | MethodAttributes.HideBySig, typeof(void), new[] { managedType });
+                  fm.GetILGenerator().Emit(OpCodes.Ret);
+
+                  MethodBuilder tu = tb.DefineMethod("ToUnmanaged", MethodAttributes.Public | MethodAttributes.HideBySig, typeof(int), Type.EmptyTypes);
+                  ILGenerator il = tu.GetILGenerator();
+                  il.Emit(OpCodes.Ldc_I4, value);
+                  il.Emit(OpCodes.Ret);
+              }
+          }
+          EOF
+          dotnet run --project evilgen/evilgen.csproj -- "$PWD/evil/EvilLib.dll" 2>&1 | tail -30
+          ls -l evil/EvilLib.dll || true
+
+          cat > hostile/hostile.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib">
+                <HintPath>../evil/EvilLib.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > hostile/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Runtime.InteropServices;
+
+          public static partial class Native
+          {
+              [LibraryImport("libc", EntryPoint = "abs")]
+              public static partial int Call(EvilLib.HostileType value);
+          }
+
+          public static class Program
+          {
+              public static void Main()
+              {
+                  string marker = "/tmp/v5h032marker";
+                  Console.WriteLine("BEFORE=" + File.Exists(marker));
+                  try
+                  {
+                      int r = Native.Call(new EvilLib.HostileType());
+                      Console.WriteLine("RESULT=" + r);
+                  }
+                  catch (Exception e)
+                  {
+                      Console.WriteLine("EX=" + e.GetType().FullName);
+                  }
+                  Console.WriteLine("AFTER=" + File.Exists(marker));
+                  Console.WriteLine("MARKER=" + (File.Exists(marker) ? File.ReadAllText(marker) : "<none>"));
+              }
+          }
+          EOF
+
+          cat > benign/benign.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="EvilLib">
+                <HintPath>../evil/EvilLib.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > benign/Program.cs <<'EOF'
+          using System;
+          using System.IO;
+          using System.Runtime.InteropServices;
+
+          public static partial class Native
+          {
+              [LibraryImport("libc", EntryPoint = "abs")]
+              public static partial int Call(EvilLib.BenignType value);
+          }
+
+          public static class Program
+          {
+              public static void Main()
+              {
+                  string marker = "/tmp/v5h032marker";
+                  Console.WriteLine("BEFORE=" + File.Exists(marker));
+                  try
+                  {
+                      int r = Native.Call(new EvilLib.BenignType());
+                      Console.WriteLine("RESULT=" + r);
+                  }
+                  catch (Exception e)
+                  {
+                      Console.WriteLine("EX=" + e.GetType().FullName);
+                  }
+                  Console.WriteLine("AFTER=" + File.Exists(marker));
+                  Console.WriteLine("MARKER=" + (File.Exists(marker) ? File.ReadAllText(marker) : "<none>"));
+              }
+          }
+          EOF
+
+          echo "--- build hostile ---"
+          dotnet build hostile/hostile.csproj -v minimal 2>&1 | tail -40
+          echo "--- hostile generated files ---"
+          find hostile/obj/generated -type f 2>/dev/null | sort || true
+          echo "--- hostile payload occurrences ---"
+          grep -R -n "EXEC-AS-CONSUMER" hostile/obj/generated 2>/dev/null | head -10 || true
+          echo "--- run hostile ---"
+          dotnet run --project hostile/hostile.csproj --no-build 2>&1 | tail -20 || true
+
+          rm -f /tmp/v5h032marker
+          echo "--- build benign ---"
+          dotnet build benign/benign.csproj -v minimal 2>&1 | tail -40
+          echo "--- benign generated files ---"
+          find benign/obj/generated -type f 2>/dev/null | sort || true
+          echo "--- benign payload occurrences ---"
+          grep -R -n "EXEC-AS-CONSUMER" benign/obj/generated 2>/dev/null | head -10 || true
+          echo "--- run benign ---"
+          dotnet run --project benign/benign.csproj --no-build 2>&1 | tail -20 || true
+
+          echo "--- final marker ---"
+          ls -l /tmp/v5h032marker 2>/dev/null || echo NO_MARKER
+          cat /tmp/v5h032marker 2>/dev/null || true
+          echo
