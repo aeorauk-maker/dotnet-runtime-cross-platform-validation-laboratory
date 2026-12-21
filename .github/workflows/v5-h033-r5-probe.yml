@@ -160,7 +160,8 @@ jobs:
           var builder = WebApplication.CreateBuilder(args);
           var app = builder.Build();
           Console.WriteLine("BEFORE=" + File.Exists(marker));
-          app.MapGet("/probe", Handler.Handle);
+          try { app.MapGet("/probe", Handler.Handle); }
+          catch (Exception e) { Console.WriteLine("MAP_EX=" + e.GetType().Name); }
           Console.WriteLine("AFTER=" + File.Exists(marker));
           Console.WriteLine("MARKER=" + (File.Exists(marker) ? File.ReadAllText(marker) : "<none>"));
           EOF
@@ -169,8 +170,8 @@ jobs:
           done
           echo "=== generated files ==="
           find hostile/obj/generated -type f 2>/dev/null | sort || true
-          echo "=== payload occurrences ==="
-          grep -R -n "EXEC-PROBE" hostile/obj/generated 2>/dev/null | head -10 || true
+          echo "=== generated call line ==="
+          grep -R -n "Helper<" hostile/obj/generated 2>/dev/null | head -10 || true
           echo "=== run hostile ==="
           dotnet run --project hostile/consumer.csproj --no-build 2>&1 | tail -30 || true
           echo "=== marker after hostile ==="
