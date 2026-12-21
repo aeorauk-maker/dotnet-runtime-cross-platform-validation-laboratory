@@ -103,6 +103,47 @@ jobs:
           dotnet run --project evilgen/evilgen.csproj -- "$PWD/evil/EvilLib.dll" 2>&1 | tail -30
           ls -l evil/EvilLib.dll || true
 
+          mkdir -p reflect
+          cat > reflect/reflect.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > reflect/Program.cs <<'EOF'
+          using System;
+          using System.Reflection;
+
+          internal static class Program
+          {
+              private static void Main(string[] args)
+              {
+                  var asm = Assembly.LoadFrom(args[0]);
+                  foreach (var name in new[] { "EvilLib.HostileType", "EvilLib.HostileEntry", "EvilLib.BenignType", "EvilLib.BenignEntry" })
+                  {
+                      var t = asm.GetType(name);
+                      Console.WriteLine("TYPE " + name + " => " + (t?.FullName ?? "<null>"));
+                      if (t is null) continue;
+                      foreach (var cad in t.GetCustomAttributesData())
+                      {
+                          Console.WriteLine("  CA " + cad.AttributeType.FullName + " ctor=" + cad.Constructor);
+                          foreach (var a in cad.ConstructorArguments)
+                              Console.WriteLine("    ARG " + a.ArgumentType + " = " + a.Value);
+                      }
+                  }
+                  Console.WriteLine("ALL TYPES:");
+                  foreach (var t in asm.GetTypes())
+                      Console.WriteLine("  " + t.FullName + " attrs=" + t.GetCustomAttributesData().Count);
+              }
+          }
+          EOF
+          echo "--- reflect evil ---"
+          dotnet run --project reflect/reflect.csproj -- "$PWD/evil/EvilLib.dll" 2>&1 | tail -80 || true
+
           cat > hostile/hostile.csproj <<'EOF'
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
@@ -204,7 +245,7 @@ jobs:
           EOF
 
           echo "--- build hostile ---"
-          dotnet build hostile/hostile.csproj -v minimal 2>&1 | tail -40
+          dotnet build hostile/hostile.csproj -v minimal 2>&1 | tail -40 || true
           echo "--- hostile generated files ---"
           find hostile/obj/generated -type f 2>/dev/null | sort || true
           echo "--- hostile payload occurrences ---"
@@ -214,7 +255,7 @@ jobs:
 
           rm -f /tmp/v5h032marker
           echo "--- build benign ---"
-          dotnet build benign/benign.csproj -v minimal 2>&1 | tail -40
+          dotnet build benign/benign.csproj -v minimal 2>&1 | tail -40 || true
           echo "--- benign generated files ---"
           find benign/obj/generated -type f 2>/dev/null | sort || true
           echo "--- benign payload occurrences ---"
