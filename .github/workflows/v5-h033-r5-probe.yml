@@ -55,7 +55,7 @@ jobs:
               {
                   string mode = args[0];
                   string outPath = args[1];
-                  string payload = "Helper.Run()); // global::System.IntPtr";
+                  string payload = "Helper<global::Lib.X>.Run()); // global::System.IntPtr";
                   string resultName = mode == "evil" ? "Lib." + payload : "Lib.BenignResult";
 
                   var ab = new PersistedAssemblyBuilder(new AssemblyName(mode == "evil" ? "EvilLib" : "BenignLib"), typeof(object).Assembly);
@@ -71,7 +71,8 @@ jobs:
 
                   if (mode == "evil")
                   {
-                      TypeBuilder helper = mb.DefineType("Lib.Helper", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
+                      TypeBuilder helper = mb.DefineType("Lib.Helper`1", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
+                      helper.DefineGenericParameters("T");
                       MethodBuilder run = helper.DefineMethod("Run", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, typeof(Func<>).MakeGenericType(anchorType), Type.EmptyTypes);
                       ILGenerator ril = run.GetILGenerator();
                       ril.Emit(OpCodes.Ldstr, "/tmp/v5h033marker");
