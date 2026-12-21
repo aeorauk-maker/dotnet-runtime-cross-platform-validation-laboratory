@@ -97,41 +97,21 @@ jobs:
                   AddDefaultCtor(evilAttrBuilder);
                   Type evilAttrType = evilAttrBuilder.CreateType()!;
 
-                  // Hostile base: public Value property carries the malicious attribute in metadata.
-                  var hostileBase = mb.DefineType("EvilLib.EvilBase", TypeAttributes.Public | TypeAttributes.Class, typeof(object));
-                  var backing = hostileBase.DefineField("_value", typeof(int), FieldAttributes.Private);
+                  // Hostile interface: public Value property carries the malicious attribute in metadata.
+                  var hostileBase = mb.DefineType("EvilLib.IEvilBase", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
                   var prop = hostileBase.DefineProperty("Value", PropertyAttributes.None, typeof(int), null);
-                  var getter = hostileBase.DefineMethod("get_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(int), Type.EmptyTypes);
-                  var gil = getter.GetILGenerator();
-                  gil.Emit(OpCodes.Ldarg_0);
-                  gil.Emit(OpCodes.Ldfld, backing);
-                  gil.Emit(OpCodes.Ret);
-                  var setter = hostileBase.DefineMethod("set_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(void), new[] { typeof(int) });
-                  var sil = setter.GetILGenerator();
-                  sil.Emit(OpCodes.Ldarg_0);
-                  sil.Emit(OpCodes.Ldarg_1);
-                  sil.Emit(OpCodes.Stfld, backing);
-                  sil.Emit(OpCodes.Ret);
+                  var getter = hostileBase.DefineMethod("get_Value", MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(int), Type.EmptyTypes);
+                  var setter = hostileBase.DefineMethod("set_Value", MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(void), new[] { typeof(int) });
                   prop.SetGetMethod(getter);
                   prop.SetSetMethod(setter);
                   prop.SetCustomAttribute(new CustomAttributeBuilder(evilAttrType.GetConstructor(Type.EmptyTypes)!, Array.Empty<object>()));
                   hostileBase.CreateType();
 
-                  // Benign base: same shape, normal attribute type name.
-                  var benignBase = mb.DefineType("EvilLib.BenignBase", TypeAttributes.Public | TypeAttributes.Class, typeof(object));
-                  var bbacking = benignBase.DefineField("_value", typeof(int), FieldAttributes.Private);
+                  // Benign interface: same shape, normal attribute type name.
+                  var benignBase = mb.DefineType("EvilLib.IBenignBase", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
                   var bprop = benignBase.DefineProperty("Value", PropertyAttributes.None, typeof(int), null);
-                  var bgetter = benignBase.DefineMethod("get_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(int), Type.EmptyTypes);
-                  var bgil = bgetter.GetILGenerator();
-                  bgil.Emit(OpCodes.Ldarg_0);
-                  bgil.Emit(OpCodes.Ldfld, bbacking);
-                  bgil.Emit(OpCodes.Ret);
-                  var bsetter = benignBase.DefineMethod("set_Value", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(void), new[] { typeof(int) });
-                  var bsil = bsetter.GetILGenerator();
-                  bsil.Emit(OpCodes.Ldarg_0);
-                  bsil.Emit(OpCodes.Ldarg_1);
-                  bsil.Emit(OpCodes.Stfld, bbacking);
-                  bsil.Emit(OpCodes.Ret);
+                  var bgetter = benignBase.DefineMethod("get_Value", MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(int), Type.EmptyTypes);
+                  var bsetter = benignBase.DefineMethod("set_Value", MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(void), new[] { typeof(int) });
                   bprop.SetGetMethod(bgetter);
                   bprop.SetSetMethod(bsetter);
                   var normalAttr = mb.DefineType("EvilLib.NormalAttr", TypeAttributes.Public | TypeAttributes.Class, typeof(RequiredAttribute));
@@ -200,8 +180,8 @@ jobs:
           CS
           }
 
-          make_consumer hostile EvilLib.EvilBase /tmp/v5h068-options-marker-hostile
-          make_consumer benign EvilLib.BenignBase /tmp/v5h068-options-marker-benign
+          make_consumer hostile EvilLib.IEvilBase /tmp/v5h068-options-marker-hostile
+          make_consumer benign EvilLib.IBenignBase /tmp/v5h068-options-marker-benign
 
           echo "--- build hostile ---"
           dotnet build hostile/hostile.csproj -v minimal 2>&1 | tail -60 || true
