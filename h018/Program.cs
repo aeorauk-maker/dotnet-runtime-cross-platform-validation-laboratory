@@ -86,6 +86,8 @@ app.MapPost("/signin", async (HttpContext httpContext, SignInManager<ProbeUser> 
     }
 });
 
+using var credential = new ProbeCredential();
+
 using (IServiceScope seedScope = app.Services.CreateScope())
 {
     UserManager<ProbeUser> userManager = seedScope.ServiceProvider.GetRequiredService<UserManager<ProbeUser>>();
@@ -95,8 +97,7 @@ using (IServiceScope seedScope = app.Services.CreateScope())
         UserName = "victim@example.com",
     };
     IdentityResult createResult = await userManager.CreateAsync(user);
-    using var seededCredential = new ProbeCredential();
-    IdentityResult passkeyResult = await userManager.AddOrUpdatePasskeyAsync(user, seededCredential.ToPasskey());
+    IdentityResult passkeyResult = await userManager.AddOrUpdatePasskeyAsync(user, credential.ToPasskey());
     Console.WriteLine("SEED=" + JsonSerializer.Serialize(new
     {
         create = createResult.Succeeded,
@@ -112,7 +113,6 @@ try
 {
     using var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false };
     using var client = new HttpClient(handler) { BaseAddress = new Uri(BaseUrl) };
-    using var credential = new ProbeCredential();
 
     (int status, JsonElement optionsJson, string? challengeCookie, string[] optionSetCookies) = await GetOptionsAsync(client);
     Console.WriteLine("OPTIONS=" + JsonSerializer.Serialize(new
