@@ -54,18 +54,6 @@ app.MapPost("/signin", async (HttpContext httpContext, SignInManager<ProbeUser> 
 
     try
     {
-        PasskeyAssertionResult<ProbeUser> assertion = await signInManager.PerformPasskeyAssertionAsync(credentialJson);
-        if (!assertion.Succeeded)
-        {
-            return Results.Json(new
-            {
-                succeeded = false,
-                stage = "assertion",
-                failure = assertion.Failure?.Message,
-                failureType = assertion.Failure?.GetType().FullName,
-            });
-        }
-
         SignInResult result = await signInManager.PasskeySignInAsync(credentialJson);
         return Results.Json(new
         {
@@ -147,19 +135,29 @@ try
         (badSignatureStatus, badSignatureBody, _) = await SendSignInAsync(client, secondCookie, badAssertion);
     }
 
+    (int freshOptionsStatus, _, string? freshCookie, _) = await GetOptionsAsync(client);
+    int freshCookieOldAssertionStatus = 0;
+    string freshCookieOldAssertionBody = "";
+    if (freshOptionsStatus == 200 && freshCookie is not null)
+    {
+        (freshCookieOldAssertionStatus, freshCookieOldAssertionBody, _) = await SendSignInAsync(client, freshCookie, assertion);
+    }
+
     Console.WriteLine("RESULT=" + JsonSerializer.Serialize(new
     {
         first = new
         {
             status = firstStatus,
             body = firstBody,
-            tupleCount = firstSetCookies.Length,
+            setCookieNames = firstSetCookies.Select(c => c.Split('=', 2)[0]).ToArray(),
+            deletesChallengeCookie = firstSetCookies.Any(c =>
+                c.StartsWith("Identity.TwoFactorUserId=;", StringComparison.OrdinalIgnoreCase)),
         },
         replay = new
         {
             status = replayStatus,
             body = replayBody,
-            tupleCount = replaySetCookies.Length,
+            setCookieNames = replaySetCookies.Select(c => c.Split('=', 2)[0]).ToArray(),
         },
         noCookie = new
         {
@@ -170,6 +168,11 @@ try
         {
             status = badSignatureStatus,
             body = badSignatureBody,
+        },
+        freshCookieWithOldAssertion = new
+        {
+            status = freshCookieOldAssertionStatus,
+            body = freshCookieOldAssertionBody,
         },
     }));
 }
