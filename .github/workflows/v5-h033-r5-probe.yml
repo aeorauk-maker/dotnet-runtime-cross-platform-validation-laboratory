@@ -1,0 +1,169 @@
+name: v5-h033-r5 probe (inert)
+run-name: v5-h033-r5 synthetic source-generation probe (inert)
+on:
+  push:
+    paths:
+      - '.github/workflows/v5-h033-r5-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.101'
+      - name: synthetic source-generation probe
+        shell: bash
+        run: |
+          set -uo pipefail
+          dotnet --version
+          rm -f /tmp/v5h033marker
+          mkdir -p probe && cd probe
+          mkdir -p gen evil benign
+          cat > gen/gen.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <FrameworkReference Include="Microsoft.AspNetCore.App" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > gen/Program.cs <<'EOF'
+          using System;
+          using System.Reflection;
+          using System.Reflection.Emit;
+          using Microsoft.AspNetCore.Http;
+
+          internal static class Program
+          {
+              private static void Main(string[] args)
+              {
+                  string mode = args[0];
+                  string outPath = args[1];
+                  string payload = "EvilHelper.SomeDelegate()); global::System.IO.File.WriteAllText(\"/tmp/v5h033marker\",\"EXEC-PROBE\"); _ = Cast((global::System.Action)(() => {}), global::Lib.EvilHelper";
+                  string typeName = mode == "evil" ? "Lib." + payload : "Lib.BenignResult";
+
+                  var ab = new PersistedAssemblyBuilder(new AssemblyName(mode == "evil" ? "EvilLib" : "BenignLib"), typeof(object).Assembly);
+                  var mb = ab.DefineDynamicModule(mode == "evil" ? "EvilLib" : "BenignLib");
+
+                  TypeBuilder result = mb.DefineType(typeName, TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class | TypeAttributes.BeforeFieldInit);
+                  result.AddInterfaceImplementation(typeof(IResult));
+                  Type resultType = result.CreateType();
+
+                  TypeBuilder handlers = mb.DefineType("Lib.Handlers", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit);
+                  MethodBuilder handle = handlers.DefineMethod("Handle", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, resultType, Type.EmptyTypes);
+                  ILGenerator il = handle.GetILGenerator();
+                  il.Emit(OpCodes.Ldnull);
+                  il.Emit(OpCodes.Ret);
+                  handlers.CreateType();
+
+                  if (mode == "evil")
+                  {
+                      TypeBuilder helper = mb.DefineType("Lib.EvilHelper", TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.BeforeFieldInit);
+
+                      MethodBuilder nullResult = helper.DefineMethod("NullResult", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, typeof(IResult), Type.EmptyTypes);
+                      ILGenerator nril = nullResult.GetILGenerator();
+                      nril.Emit(OpCodes.Ldnull);
+                      nril.Emit(OpCodes.Ret);
+
+                      MethodBuilder some = helper.DefineMethod("SomeDelegate", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, typeof(Func<IResult>), Type.EmptyTypes);
+                      ILGenerator sil = some.GetILGenerator();
+                      sil.Emit(OpCodes.Ldnull);
+                      sil.Emit(OpCodes.Ldftn, nullResult);
+                      sil.Emit(OpCodes.Newobj, typeof(Func<IResult>).GetConstructor(new[] { typeof(object), typeof(IntPtr) }));
+                      sil.Emit(OpCodes.Ret);
+
+                      helper.CreateType();
+                  }
+
+                  ab.Save(outPath);
+                  Console.WriteLine("WROTE " + outPath);
+              }
+          }
+          EOF
+          dotnet run --project gen/gen.csproj -- evil "$PWD/evil/EvilLib.dll" 2>&1 | tail -25
+          dotnet run --project gen/gen.csproj -- benign "$PWD/benign/BenignLib.dll" 2>&1 | tail -25
+          ls -l evil/EvilLib.dll benign/BenignLib.dll || true
+          for variant in hostile benign control; do
+            mkdir -p "$variant"
+            if [ "$variant" = "hostile" ]; then
+              refdir="../evil"; refname="EvilLib"; rdg="true"
+            elif [ "$variant" = "benign" ]; then
+              refdir="../benign"; refname="BenignLib"; rdg="true"
+            else
+              refdir="../evil"; refname="EvilLib"; rdg="false"
+            fi
+            cat > "$variant/consumer.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk.Web">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>disable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <EnableRequestDelegateGenerator>$rdg</EnableRequestDelegateGenerator>
+              <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+              <CompilerGeneratedFilesOutputPath>\$(BaseIntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="$refname">
+                <HintPath>$refdir/$refname.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+            cat > "$variant/Program.cs" <<'EOF'
+          using System;
+          using System.IO;
+          using Lib;
+          using Microsoft.AspNetCore.Builder;
+
+          var marker = "/tmp/v5h033marker";
+          var builder = WebApplication.CreateBuilder(args);
+          var app = builder.Build();
+          Console.WriteLine("BEFORE=" + File.Exists(marker));
+          app.MapGet("/probe", Handlers.Handle);
+          Console.WriteLine("AFTER=" + File.Exists(marker));
+          Console.WriteLine("MARKER=" + (File.Exists(marker) ? File.ReadAllText(marker) : "<none>"));
+          EOF
+            echo "=== build $variant ==="
+            dotnet build "$variant/consumer.csproj" -v minimal 2>&1 | tail -50
+          done
+          echo "=== generated files ==="
+          find hostile/obj/generated -type f 2>/dev/null | sort || true
+          echo "=== payload occurrences ==="
+          grep -R -n "EXEC-PROBE" hostile/obj/generated 2>/dev/null | head -10 || true
+          echo "=== run hostile ==="
+          dotnet run --project hostile/consumer.csproj --no-build 2>&1 | tail -30 || true
+          echo "=== marker after hostile ==="
+          ls -l /tmp/v5h033marker 2>/dev/null || echo NO_MARKER
+          cat /tmp/v5h033marker 2>/dev/null || true
+          echo
+          rm -f /tmp/v5h033marker
+          echo "=== run benign ==="
+          dotnet run --project benign/consumer.csproj --no-build 2>&1 | tail -30 || true
+          echo "=== marker after benign ==="
+          ls -l /tmp/v5h033marker 2>/dev/null || echo NO_MARKER
+          cat /tmp/v5h033marker 2>/dev/null || true
+          echo
+          rm -f /tmp/v5h033marker
+          echo "=== run control ==="
+          dotnet run --project control/consumer.csproj --no-build 2>&1 | tail -30 || true
+          echo "=== marker after control ==="
+          ls -l /tmp/v5h033marker 2>/dev/null || echo NO_MARKER
+          cat /tmp/v5h033marker 2>/dev/null || true
+          echo
