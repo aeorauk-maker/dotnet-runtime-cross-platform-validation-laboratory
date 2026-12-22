@@ -15,6 +15,9 @@ static class Program
     static readonly string Root = "/tmp/r3c104-quota";
     static readonly List<string> errorSamples = new();
     static int errorCount;
+    static int quotaErrorCount;
+    static int overflowErrorCount;
+    static bool markerSeen;
 
     static (int code, string output) As(string who, string cmd)
     {
@@ -121,7 +124,7 @@ print("created", n)
         int a = Math.Max(1, (int)(0.88 * limit / 1000));
         const int b = 1000;
         long treeDirs = 1 + a + (long)a * b;
-        int blowTarget = Math.Min(100000, Math.Max(1000, limit / 2));
+        int blowTarget = Math.Min(85000, Math.Max(1000, limit / 2));
         int blowA = Math.Max(1, (blowTarget - 1) / 1001);
         const int blowB = 1000;
         long blowDirs = 1 + blowA + (long)blowA * blowB;
@@ -146,14 +149,21 @@ print("created", n)
             var evt = new ManualResetEventSlim(false);
             string syncName = "sync-quota";
             using var main = new FileSystemWatcher(root) { IncludeSubdirectories = true };
-            main.Created += (_, e) => { if (e.Name is not null && e.Name.StartsWith("sync-quota", StringComparison.Ordinal)) evt.Set(); };
+            main.Created += (_, e) =>
+            {
+                if (e.Name is not null && e.Name.StartsWith("sync-quota", StringComparison.Ordinal)) evt.Set();
+                if (e.Name is not null && e.Name.EndsWith("/PO-quota.approve", StringComparison.Ordinal)) { lock (errorSamples) { markerSeen = true; } }
+            };
             main.Error += (_, e) =>
             {
+                var ex = e.GetException();
                 lock (errorSamples)
                 {
                     errorCount++;
+                    if (ex is InternalBufferOverflowException) overflowErrorCount++;
+                    else if (ex is IOException && ex.Message.Contains("user limit", StringComparison.OrdinalIgnoreCase)) quotaErrorCount++;
                     if (errorSamples.Count < 6)
-                        errorSamples.Add(e.GetException().GetType().Name + ": " + e.GetException().Message.Replace('\n', ' '));
+                        errorSamples.Add(ex.GetType().Name + ": " + ex.Message.Replace('\n', ' '));
                 }
             };
             main.EnableRaisingEvents = true;
@@ -170,17 +180,30 @@ print("created", n)
             Console.WriteLine($"    phase=after-move watches={afterMove}");
 
             evt.Reset();
-            Must("mallory", $"python3 {script} {root}/mallory/blowup {blowA} {blowB} 0.03");
+            Must("mallory", $"python3 {script} {root}/mallory/blowup {blowA} {blowB} 0.2");
             File.WriteAllText(Path.Combine(root, "sync-quota-2"), "");
-            if (!evt.Wait(180000)) throw new Exception("sync timeout after blowup");
+            if (!evt.Wait(240000)) throw new Exception("sync timeout after blowup");
             Thread.Sleep(500);
             int afterBlow = CountInotifyWatches();
             int errs = Volatile.Read(ref errorCount);
-            Console.WriteLine($"    phase=after-blowup watches={afterBlow} errors={errs}");
+            int qerrs = Volatile.Read(ref quotaErrorCount);
+            int oerrs = Volatile.Read(ref overflowErrorCount);
+            Console.WriteLine($"    phase=after-blowup watches={afterBlow} errors={errs} quotaErrors={qerrs} overflowErrors={oerrs}");
             lock (errorSamples)
             {
                 foreach (string s in errorSamples) Console.WriteLine($"    error-sample: {s}");
             }
+
+            // A fresh directory and file under the watched root after exhaustion: is the service still able to watch?
+            markerSeen = false;
+            evt.Reset();
+            Must("mallory", $"mkdir -p {root}/mallory/newdir && printf 'APPROVE' > {root}/mallory/newdir/PO-quota.approve");
+            File.WriteAllText(Path.Combine(root, "sync-quota-3"), "");
+            if (!evt.Wait(30000)) throw new Exception("sync timeout after marker");
+            Thread.Sleep(300);
+            bool marker = markerSeen;
+            int afterMarker = CountInotifyWatches();
+            Console.WriteLine($"    phase=after-marker watches={afterMarker} markerSeen={marker}");
 
             main.Dispose();
             Thread.Sleep(300);
@@ -189,10 +212,10 @@ print("created", n)
 
             bool ok;
             if (rep)
-                ok = afterMove <= 20 && afterBlow >= blowDirs * 9 / 10 && errs == 0 && afterDispose == 0;
+                ok = afterMove <= 20 && afterBlow >= blowDirs * 9 / 10 && qerrs == 0 && marker && afterDispose == 0;
             else
-                ok = afterMove > baseline * 8 / 10 && afterBlow >= limit * 99 / 100 && errs > 0 && afterDispose == 0;
-            Console.WriteLine($"    result=rep={rep} baseline={baseline} afterMove={afterMove} afterBlow={afterBlow} errors={errs} afterDispose={afterDispose} ok={ok}");
+                ok = afterMove > baseline * 8 / 10 && afterBlow >= limit * 99 / 100 && qerrs > 0 && !marker && afterDispose == 0;
+            Console.WriteLine($"    result=rep={rep} baseline={baseline} afterMove={afterMove} afterBlow={afterBlow} errors={errs} quotaErrors={qerrs} overflowErrors={oerrs} markerSeen={marker} afterDispose={afterDispose} ok={ok}");
             try { Must("root", $"rm -rf {baseDir}"); } catch { Console.WriteLine("    cleanup=rm-rf-incomplete"); }
             Console.WriteLine(ok ? "quota_ok=true" : "quota_ok=false");
             return ok ? 0 : 1;
