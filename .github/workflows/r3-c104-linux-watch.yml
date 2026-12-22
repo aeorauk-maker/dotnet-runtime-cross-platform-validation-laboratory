@@ -1,0 +1,190 @@
+name: r3-c104 linux FileSystemWatcher final validation
+run-name: "r3-c104 linux FileSystemWatcher final validation (synthetic)"
+on:
+  push:
+    paths:
+      - '.github/workflows/r3-c104-linux-watch.yml'
+      - 'r3-c104/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      R3C104_N: "20"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+
+      - name: Host, toolchain and source facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          cat /etc/os-release
+          id
+          df -h /tmp || true
+          df -i /tmp || true
+          python3 --version
+          command -v setpriv
+          dotnet --info
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances /proc/sys/fs/inotify/max_queued_events
+          sha256sum r3-c104/r2c104/src/FileSystemWatcher.Linux.cs r3-c104/r2c104/src-main/FileSystemWatcher.Linux.cs r3-c104/r2c104/fix/FileSystemWatcher.Linux.cs
+          echo "v11_tag_files=$(find r3-c104/r2c104/src -maxdepth 1 -type f | wc -l)"
+          echo "main_support_files=$(find r3-c104/r2c104/src-main -maxdepth 1 -type f | wc -l)"
+          sha256sum r3-c104/r2c104/src/FileSystemWatcher.Linux.cs r3-c104/r2c104/src-main/FileSystemWatcher.Linux.cs
+
+      - name: Build harnesses (shipped, v11.0.1 source, repaired, main-watcher hybrid)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for b in shipped source fixed main; do mkdir -p /tmp/r3c104/out-$b; done
+          dotnet build r3-c104/r2c104/app/r2c104.csproj -c Release -p:LabTfm=net11.0 -o /tmp/r3c104/out-shipped
+          dotnet build r3-c104/r2c104/app/r2c104.csproj -c Release -p:LabTfm=net11.0 -p:SrcDir="$PWD/r3-c104/r2c104/src" -o /tmp/r3c104/out-source
+          dotnet build r3-c104/r2c104/app/r2c104.csproj -c Release -p:LabTfm=net11.0 -p:SrcDir="$PWD/r3-c104/r2c104/fix" -o /tmp/r3c104/out-fixed
+          dotnet build r3-c104/r2c104/app/r2c104.csproj -c Release -p:LabTfm=net11.0 -p:SrcDir="$PWD/r3-c104/r2c104/src-main" -o /tmp/r3c104/out-main
+          sha256sum /tmp/r3c104/out-shipped/r2c104.dll /tmp/r3c104/out-source/r2c104.dll /tmp/r3c104/out-fixed/r2c104.dll /tmp/r3c104/out-main/r2c104.dll
+
+      - name: Run shipped .NET 11.0.1 arms
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r3c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r3c104/out-shipped/r2c104.dll shipped "$R3C104_N" 2>&1 | tee /tmp/r3c104/shipped.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Run unmodified v11.0.1 source arms
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r3c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r3c104/out-source/r2c104.dll source "$R3C104_N" 2>&1 | tee /tmp/r3c104/source.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Run repaired v11.0.1 source arms
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r3c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r3c104/out-fixed/r2c104.dll fixed "$R3C104_N" 2>&1 | tee /tmp/r3c104/fixed.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Run main-watcher hybrid arms
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r3c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r3c104/out-main/r2c104.dll main "$R3C104_N" 2>&1 | tee /tmp/r3c104/main.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Verify all four arm runs
+        shell: bash
+        run: |
+          set -uo pipefail
+          fail=0
+          for f in shipped source fixed main; do
+            echo "=== ARMS $f ==="
+            if [ ! -f "/tmp/r3c104/$f.txt" ]; then echo "missing $f output"; fail=1; continue; fi
+            cat "/tmp/r3c104/$f.txt"
+            if ! grep -q '^arms not as expected: 0$' "/tmp/r3c104/$f.txt"; then
+              echo "NONZERO_OR_MISSING_FINAL_LINE $f"
+              fail=1
+            fi
+          done
+          exit $fail
+
+  quota:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+
+      - name: Host and toolchain facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          cat /etc/os-release
+          id
+          df -h /tmp || true
+          df -i /tmp || true
+          python3 --version
+          command -v setpriv
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances /proc/sys/fs/inotify/max_queued_events
+
+      - name: Build quota probes (shipped and repaired)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/r3c104/out-quota-shipped /tmp/r3c104/out-quota-fixed
+          dotnet build r3-c104/r3c104/app/r3c104.csproj -c Release -p:LabTfm=net11.0 -o /tmp/r3c104/out-quota-shipped
+          dotnet build r3-c104/r3c104/app/r3c104.csproj -c Release -p:LabTfm=net11.0 -p:SrcDir="$PWD/r3-c104/r2c104/fix" -o /tmp/r3c104/out-quota-fixed
+          sha256sum /tmp/r3c104/out-quota-shipped/r3c104.dll /tmp/r3c104/out-quota-fixed/r3c104.dll
+
+      - name: Run quota probe shipped .NET 11.0.1
+        id: quota_shipped
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r3c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r3c104/out-quota-shipped/r3c104.dll shipped quota 2>&1 | tee /tmp/r3c104/quota-shipped.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Run quota probe repaired source
+        id: quota_fixed
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r3c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r3c104/out-quota-fixed/r3c104.dll fixed quota 2>&1 | tee /tmp/r3c104/quota-fixed.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Summarize quota results
+        shell: bash
+        run: |
+          set -uo pipefail
+          for f in quota-shipped quota-fixed; do
+            echo "=== $f ==="
+            if [ -f "/tmp/r3c104/$f.txt" ]; then cat "/tmp/r3c104/$f.txt"; else echo "missing $f output"; fi
+          done
+          if grep -q '^quota_ok=true$' /tmp/r3c104/quota-shipped.txt 2>/dev/null; then echo "QUOTA_SHIPPED_OK=true"; else echo "QUOTA_SHIPPED_OK=false"; fi
+          if grep -q '^quota_ok=true$' /tmp/r3c104/quota-fixed.txt 2>/dev/null; then echo "QUOTA_FIXED_OK=true"; else echo "QUOTA_FIXED_OK=false"; fi
+          exit 0

@@ -1,0 +1,140 @@
+name: r2-c104 linux FileSystemWatcher move validation
+run-name: "r2-c104 linux FileSystemWatcher move validation (synthetic)"
+on:
+  push:
+    paths:
+      - '.github/workflows/r2-c104-linux-watch.yml'
+      - 'r2c104/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      R2C104_N: "20"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.101"
+
+      - name: Host and toolchain facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          cat /etc/os-release
+          id
+          command -v setpriv
+          dotnet --info
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances /proc/sys/fs/inotify/max_queued_events
+          sha256sum r2c104/src/FileSystemWatcher.Linux.cs r2c104/fix/FileSystemWatcher.Linux.cs
+
+      - name: Build harnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/r2c104/out-shipped /tmp/r2c104/out-source /tmp/r2c104/out-fixed
+          dotnet build r2c104/app/r2c104.csproj -c Release -p:LabTfm=net11.0 -o /tmp/r2c104/out-shipped
+          dotnet build r2c104/app/r2c104.csproj -c Release -p:LabTfm=net11.0 -p:SrcDir="$PWD/r2c104/src" -o /tmp/r2c104/out-source
+          dotnet build r2c104/app/r2c104.csproj -c Release -p:LabTfm=net11.0 -p:SrcDir="$PWD/r2c104/fix" -o /tmp/r2c104/out-fixed
+          sha256sum /tmp/r2c104/out-shipped/r2c104.dll /tmp/r2c104/out-source/r2c104.dll /tmp/r2c104/out-fixed/r2c104.dll
+
+      - name: Run shipped .NET 11.0.1
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r2c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r2c104/out-shipped/r2c104.dll shipped "$R2C104_N" 2>&1 | tee /tmp/r2c104/shipped.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Run unmodified v11.0.1 source
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r2c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r2c104/out-source/r2c104.dll source "$R2C104_N" 2>&1 | tee /tmp/r2c104/source.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Run repaired v11.0.1 source
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r2c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r2c104/out-fixed/r2c104.dll fixed "$R2C104_N" 2>&1 | tee /tmp/r2c104/fixed.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Watch-leak probe shipped .NET 11.0.1
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r2c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r2c104/out-shipped/r2c104.dll leak shipped 2>&1 | tee /tmp/r2c104/leak-shipped.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Watch-leak probe unmodified v11.0.1 source
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r2c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r2c104/out-source/r2c104.dll leak source 2>&1 | tee /tmp/r2c104/leak-source.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Watch-leak probe repaired v11.0.1 source
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          DOTNET=$(command -v dotnet)
+          DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$(dirname "$(readlink -f "$DOTNET")")")}
+          sudo -E env HOME=/root DOTNET_CLI_HOME=/tmp/r2c104-root-home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_ROOT="$DOTNET_ROOT" "$DOTNET" /tmp/r2c104/out-fixed/r2c104.dll leak fixed 2>&1 | tee /tmp/r2c104/leak-fixed.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Verify all six runs completed
+        shell: bash
+        run: |
+          set -uo pipefail
+          fail=0
+          for f in shipped source fixed; do
+            echo "=== $f ==="
+            if [ ! -f "/tmp/r2c104/$f.txt" ]; then echo "missing $f output"; fail=1; continue; fi
+            cat "/tmp/r2c104/$f.txt"
+            if ! grep -q '^arms not as expected: 0$' "/tmp/r2c104/$f.txt"; then
+              echo "NONZERO_OR_MISSING_FINAL_LINE $f"
+              fail=1
+            fi
+          done
+          for f in shipped source fixed; do
+            echo "=== leak-$f ==="
+            if [ ! -f "/tmp/r2c104/leak-$f.txt" ]; then echo "missing leak-$f output"; fail=1; continue; fi
+            cat "/tmp/r2c104/leak-$f.txt"
+            if ! grep -q '^leakprobe_ok=true$' "/tmp/r2c104/leak-$f.txt"; then
+              echo "LEAKPROBE_FAILED $f"
+              fail=1
+            fi
+          done
+          exit $fail
