@@ -326,7 +326,7 @@ if (-not (Test-Path -LiteralPath $template)) { $template = Join-Path $PSScriptRo
 Log "POLICY_TEMPLATE $template exists=$(Test-Path -LiteralPath $template)"
 $ps51 = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $buildScript = Join-Path $PSScriptRoot 'build-policy.ps1'
-$br = Invoke-Child -Exe $ps51 -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildScript, '-Mode', $PolicyMode, '-TemplateXml', $template, '-OutDir', $lab, '-CertCerPath', $certCer, '-CertSubject', $certSubject, '-CertThumbprint', $cert.Thumbprint) -Tag 'build-policy' -TimeoutMs 300000
+$br = Invoke-Child -Exe $ps51 -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildScript, '-Mode', $PolicyMode, '-TemplateXml', $template, '-OutDir', $lab, '-CertCerPath', $certCer, '-CertSubject', ('"' + $certSubject + '"'), '-CertThumbprint', $cert.Thumbprint) -Tag 'build-policy' -TimeoutMs 300000
 Log "BUILD_POLICY exit=$($br.Exit)"
 LogLines 'build-policy out' ($br.Out -split "`r?`n")
 if ($br.Err.Trim()) { LogLines 'build-policy err' ($br.Err -split "`r?`n") }
