@@ -1,5 +1,7 @@
 name: h28
 on:
+  push:
+    branches: [ps-esc-04-20261226]
   workflow_dispatch:
 permissions:
   contents: read
