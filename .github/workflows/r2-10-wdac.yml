@@ -1,0 +1,39 @@
+name: R2-10 signed App Control lab
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wdac:
+    name: signed WDAC ${{ matrix.os }} ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        mode: [toolallowed, default]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out lab
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run signed App Control lab
+        continue-on-error: true
+        timeout-minutes: 55
+        shell: pwsh
+        run: >
+          pwsh -NoProfile -NonInteractive -File r2-10/wdac/lab/run-signed-wdac.ps1
+          -PolicyMode '${{ matrix.mode }}' -OsLabel '${{ matrix.os }}'
+
+      - name: Upload lab evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: r2-10-${{ matrix.os }}-${{ matrix.mode }}-${{ github.run_id }}
+          path: C:\wdaclab\out\**
+          if-no-files-found: warn
+          retention-days: 3

@@ -1,0 +1,1 @@
+New-Object -ComObject ([Lazy[object]][Func[object]]{ [IO.File]::WriteAllText([Environment]::GetEnvironmentVariable('MK'), "ran pid=" + [Environment]::ProcessId + " mode=" + $ExecutionContext.SessionState.LanguageMode + " session=" + [Environment]::GetEnvironmentVariable('WC_SESSIONMODE')) }).Value
