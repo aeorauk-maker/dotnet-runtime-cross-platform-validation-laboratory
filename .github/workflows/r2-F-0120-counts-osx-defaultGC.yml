@@ -1,0 +1,77 @@
+name: r2-F-0120 counts default GC macOS arm64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  counts:
+    name: F-0120 default-GC counts macOS arm64
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p inventory
+          {
+            echo "OS=$RUNNER_OS ARCH=$RUNNER_ARCH"
+            dotnet --version
+            dotnet --list-sdks
+            dotnet --list-runtimes
+            uname -a
+          } > inventory/dotnet-info.txt 2>&1
+          cat inventory/dotnet-info.txt
+          dotnet --info > inventory/dotnet-info-full.txt 2>&1
+
+      - name: Build four Native AOT arms in Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app11 app10
+          cp r2-F-0120/app/Program.cs r2-F-0120/app/web.csproj app11/
+          cp r2-F-0120/app/Program.cs r2-F-0120/app/web.csproj app10/
+          printf '{"sdk":{"version":"11.0.101","rollForward":"latestPatch"}}\n' > app11/global.json
+          printf '{"sdk":{"version":"10.0.405","rollForward":"latestPatch"}}\n' > app10/global.json
+          {
+            (cd app11 && dotnet publish -r osx-arm64 -c Release -p:V=11.0 -o ../out/w11 -v q --nologo)
+            (cd app11 && dotnet publish -r osx-arm64 -c Release -p:V=11.0 -p:CTL=1 -o ../out/ctl11 -v q --nologo)
+            (cd app10 && dotnet publish -r osx-arm64 -c Release -p:V=10.0 -o ../out/w10 -v q --nologo)
+            (cd app10 && dotnet publish -r osx-arm64 -c Release -p:V=10.0 -p:CTL=1 -o ../out/ctl10 -v q --nologo)
+          } > build.log 2>&1
+          tail -5 build.log
+          (cd out && shasum -a 256 w11/web w10/web ctl11/web ctl10/web > ../built.sha256)
+          cat built.sha256
+          file out/w11/web out/w10/web | tee binary-info.txt
+
+      - name: N=25 per arm, 2 runs, fresh server per line, default GC
+        shell: bash
+        run: |
+          set -uo pipefail
+          python3 r2-F-0120/drivers/run_counts_defaultGC.py \
+            --runs 2 --n 25 --max-uploads 1600 --logdir logs \
+            --arm w11=out/w11/web \
+            --arm w10=out/w10/web \
+            --arm ctl11=out/ctl11/web \
+            --arm ctl10=out/ctl10/web \
+            | tee counts.log
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r2-F-0120-counts-osx-defaultGC
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            counts.log
+            built.sha256
+            binary-info.txt
+            build.log
+            inventory
+            logs

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net$(V)</TargetFramework>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot Condition="'$(PublishAot)' == ''">true</PublishAot>
+    <DefineConstants Condition="'$(CTL)' == '1'">$(DefineConstants);CTL</DefineConstants>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+</Project>
