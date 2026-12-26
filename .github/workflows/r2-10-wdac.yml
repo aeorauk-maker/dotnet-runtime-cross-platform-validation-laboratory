@@ -1,6 +1,8 @@
 name: R2-10 signed App Control lab
 
 on:
+  push:
+    branches: [ps-r2-10-20261226]
   workflow_dispatch:
 
 permissions:
