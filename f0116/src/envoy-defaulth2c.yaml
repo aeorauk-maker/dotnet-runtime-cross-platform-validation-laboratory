@@ -1,0 +1,28 @@
+# all sizes default. HTTP/2 without TLS to the server
+static_resources:
+  listeners:
+  - address: { socket_address: { address: 0.0.0.0, port_value: 9000 } }
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: f
+          use_remote_address: true
+          normalize_path: true
+          merge_slashes: true
+          http2_protocol_options: {}
+          stream_idle_timeout: 300s
+          request_timeout: 300s
+          route_config:
+            virtual_hosts:
+            - { name: v, domains: ["*"], routes: [ { match: { prefix: / }, route: { cluster: o, idle_timeout: 15s } } ] }
+          http_filters: [ { name: envoy.filters.http.router, typed_config: { "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router } } ]
+  clusters:
+  - name: o
+    type: STATIC
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config: { http2_protocol_options: {} }
+    load_assignment: { cluster_name: o, endpoints: [ { lb_endpoints: [ { endpoint: { address: { socket_address: { address: 127.0.0.1, port_value: 8081 } } } } ] } ] }

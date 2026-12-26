@@ -1,0 +1,8 @@
+FROM envoyproxy/envoy:v1.40.2 AS envoyimg
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101
+COPY --from=mcr.microsoft.com/dotnet/sdk:10.0.405 /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.16 /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.16
+COPY --from=mcr.microsoft.com/dotnet/sdk:10.0.405 /usr/share/dotnet/shared/Microsoft.AspNetCore.App/10.0.16 /usr/share/dotnet/shared/Microsoft.AspNetCore.App/10.0.16
+COPY --from=envoyimg /usr/local/bin/envoy /usr/local/bin/envoy
+COPY hpack /opt/py/hpack
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+ENV PYTHONPATH=/opt/py DOTNET_CLI_TELEMETRY_OPTOUT=1

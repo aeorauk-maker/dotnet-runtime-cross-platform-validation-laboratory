@@ -1,0 +1,122 @@
+name: F-0116 round 2 (Kestrel HTTP/2 cut DATA, x64)
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Which suite to run (x64 | controls | gwonly | gateways | all)
+        type: choice
+        options: [x64, controls, gwonly, gateways, all]
+        default: x64
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64-a11
+            suite: x64
+            jobs: f0116/jobs/x64-a11.jobs
+            chain: "0"
+            runner: runlocal.sh
+          - name: x64-a10
+            suite: x64
+            jobs: f0116/jobs/x64-a10.jobs
+            chain: "0"
+            runner: runlocal.sh
+          - name: x64-b11
+            suite: x64
+            jobs: f0116/jobs/x64-b11.jobs
+            chain: "1"
+            runner: runlocal.sh
+          - name: x64-b10
+            suite: x64
+            jobs: f0116/jobs/x64-b10.jobs
+            chain: "1"
+            runner: runlocal.sh
+          - name: controls
+            suite: controls
+            jobs: f0116/jobs/controls.jobs
+            chain: "0"
+            runner: runlocal.sh
+          - name: gwonly-a
+            suite: gwonly
+            jobs: f0116/jobs/gwonly-a.jobs
+            chain: "0"
+            runner: run_gwonly.sh
+          - name: gwonly-b
+            suite: gwonly
+            jobs: f0116/jobs/gwonly-b.jobs
+            chain: "0"
+            runner: run_gwonly.sh
+          - name: gwonly-c
+            suite: gwonly
+            jobs: f0116/jobs/gwonly-c.jobs
+            chain: "0"
+            runner: run_gwonly.sh
+          - name: gwonly-d
+            suite: gwonly
+            jobs: f0116/jobs/gwonly-d.jobs
+            chain: "0"
+            runner: run_gwonly.sh
+          - name: yarp-11
+            suite: gateways
+            jobs: f0116/jobs/yarp11.jobs
+            chain: "0"
+            runner: runlocal.sh
+          - name: yarp-10
+            suite: gateways
+            jobs: f0116/jobs/yarp10.jobs
+            chain: "0"
+            runner: runlocal.sh
+          - name: traefik-11
+            suite: gateways
+            jobs: f0116/jobs/traefik11.jobs
+            chain: "0"
+            runner: runlocal.sh
+          - name: traefik-10
+            suite: gateways
+            jobs: f0116/jobs/traefik10.jobs
+            chain: "0"
+            runner: runlocal.sh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gate
+        id: gate
+        run: |
+          if [ "${{ inputs.suite }}" = "all" ] || [ "${{ inputs.suite }}" = "${{ matrix.suite }}" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Bootstrap lab and work dir
+        if: steps.gate.outputs.run == 'true'
+        env:
+          W: ${{ github.workspace }}/work
+        run: bash f0116/ci/bootstrap.sh
+      - name: Run rounds
+        if: steps.gate.outputs.run == 'true'
+        env:
+          W: ${{ github.workspace }}/work
+        run: bash f0116/ci/run_jobs.sh "${{ matrix.jobs }}" "${{ matrix.chain }}" "${{ matrix.runner }}"
+      - name: Summarize
+        if: always() && steps.gate.outputs.run == 'true'
+        env:
+          W: ${{ github.workspace }}/work
+        run: python3 f0116/ci/summary.py || true
+      - name: Package evidence
+        if: always() && steps.gate.outputs.run == 'true'
+        run: |
+          tar -czf "${{ matrix.name }}.tgz" -C "${{ github.workspace }}" work/provenance work/results work/logs || true
+          ls -la "${{ matrix.name }}.tgz" 2>/dev/null || true
+      - name: Upload evidence
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: f0116-${{ matrix.name }}
+          path: ${{ matrix.name }}.tgz
+          retention-days: 7
+          if-no-files-found: warn

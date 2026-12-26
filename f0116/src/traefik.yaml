@@ -1,0 +1,4 @@
+# Traefik 3.x: one https:// server. HTTP/2 to it is Traefik's own default (ALPN).
+entryPoints: { web: { address: ":9000" }, websecure: { address: ":9443", http: { tls: {} } } }
+providers: { file: { filename: /w/conf/traefik-dyn.yaml } }
+log: { level: ERROR }

@@ -1,0 +1,3 @@
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101
+COPY --from=mcr.microsoft.com/dotnet/sdk:10.0.405 /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.16 /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.16
+COPY --from=mcr.microsoft.com/dotnet/sdk:10.0.405 /usr/share/dotnet/shared/Microsoft.AspNetCore.App/10.0.16 /usr/share/dotnet/shared/Microsoft.AspNetCore.App/10.0.16

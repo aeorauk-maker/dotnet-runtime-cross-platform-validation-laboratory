@@ -1,0 +1,4 @@
+http:
+  routers: { r: { rule: "PathPrefix(`/`)", service: s, entryPoints: [web] }, rs: { rule: "PathPrefix(`/`)", service: s, entryPoints: [websecure], tls: {} } }
+  services: { s: { loadBalancer: { serversTransport: t, passHostHeader: true, servers: [ { url: "https://127.0.0.1:8443" } ] } } }
+  serversTransports: { t: { insecureSkipVerify: true } }
