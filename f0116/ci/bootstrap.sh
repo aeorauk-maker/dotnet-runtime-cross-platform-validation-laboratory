@@ -10,12 +10,12 @@ echo "== docker build lab image"
 docker build -t f0116-lab:latest -f "$ROOT/dockerfiles/Dockerfile.lab" "$ROOT/dockerfiles" >/dev/null
 echo "== publish server (net10.0 with SDK 10.0.405, net11.0 with SDK 11.0.101)"
 rm -rf /tmp/f0116-build && mkdir -p /tmp/f0116-build
-docker run --rm -v "$ROOT/src:/src" -v /tmp/f0116-build:/out -w /src mcr.microsoft.com/dotnet/sdk:10.0.405 sh -c 'DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish srv.csproj -c Release -f net10.0 -o /out/net10' >/dev/null
-docker run --rm -v "$ROOT/src:/src" -v /tmp/f0116-build:/out -w /src mcr.microsoft.com/dotnet/sdk:11.0.101 sh -c 'DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish srv.csproj -c Release -f net11.0 -o /out/net11' >/dev/null
+docker run --rm -v "$ROOT/src:/src" -v /tmp/f0116-build:/out -w /src mcr.microsoft.com/dotnet/sdk:10.0.405 sh -c 'DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish srv.csproj -c Release -f net10.0 -p:TargetFrameworks=net10.0 -o /out/net10' >"$W/provenance/publish-net10.log" 2>&1 || { tail -40 "$W/provenance/publish-net10.log"; exit 1; }
+docker run --rm -v "$ROOT/src:/src" -v /tmp/f0116-build:/out -w /src mcr.microsoft.com/dotnet/sdk:11.0.101 sh -c 'DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish srv.csproj -c Release -f net11.0 -p:TargetFrameworks=net11.0 -o /out/net11' >"$W/provenance/publish-net11.log" 2>&1 || { tail -40 "$W/provenance/publish-net11.log"; exit 1; }
 cp -R /tmp/f0116-build/net10/. "$W/srv/bin/Release/net10.0/"
 cp -R /tmp/f0116-build/net11/. "$W/srv/bin/Release/net11.0/"
 echo "== publish YARP 2.3.0"
-docker run --rm -v "$ROOT/yarp:/src" -v /tmp/f0116-build:/out -w /src mcr.microsoft.com/dotnet/sdk:11.0.101 sh -c 'DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish yarp.csproj -c Release -f net10.0 -o /out/yarp' >/tmp/f0116-yarp-build.log 2>&1 || { tail -60 /tmp/f0116-yarp-build.log; exit 1; }
+docker run --rm -v "$ROOT/yarp:/src" -v /tmp/f0116-build:/out -w /src mcr.microsoft.com/dotnet/sdk:10.0.405 sh -c 'DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish yarp.csproj -c Release -f net10.0 -o /out/yarp' >"$W/provenance/publish-yarp.log" 2>&1 || { tail -60 "$W/provenance/publish-yarp.log"; exit 1; }
 cp -R /tmp/f0116-build/yarp/. "$W/yarp/bin/Release/net10.0/"
 echo "== extract Envoy 1.40.2 and Traefik 3.5"
 docker create --name f0116-x-envoy f0116-lab:latest >/dev/null
