@@ -8,7 +8,7 @@ $lines.Add('kind=ci-reach')
 $lines.Add('pid=' + [Environment]::ProcessId)
 $lines.Add('mode=' + $ExecutionContext.SessionState.LanguageMode)
 $lines.Add('session=' + [Environment]::GetEnvironmentVariable('WC_SESSIONMODE'))
-foreach ($n in @('GITHUB_ACTOR','GITHUB_EVENT_NAME','GITHUB_REF','GITHUB_BASE_REF','GITHUB_HEAD_REF','GITHUB_JOB','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_REPOSITORY','GITHUB_WORKFLOW','RUNNER_OS','RUNNER_ARCH','RUNNER_NAME','CI','GITHUB_ENV','GITHUB_STEP_SUMMARY')) {
+foreach ($n in @('GITHUB_ACTOR','GITHUB_EVENT_NAME','GITHUB_REF','GITHUB_BASE_REF','GITHUB_HEAD_REF','GITHUB_JOB','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_REPOSITORY','GITHUB_WORKFLOW','RUNNER_OS','RUNNER_ARCH','RUNNER_NAME','CI','GITHUB_ENV','GITHUB_STEP_SUMMARY','RUNNER_TEMP','RUNNER_TEMP')) {
     $lines.Add('env_' + $n + '=' + [Environment]::GetEnvironmentVariable($n))
 }
 $token = [Environment]::GetEnvironmentVariable('GITHUB_TOKEN')
@@ -33,6 +33,31 @@ if (-not $token) {
         }
     } else {
         $lines.Add('workspace=absent')
+    }
+}
+if (-not $token) {
+    $rt = [Environment]::GetEnvironmentVariable('RUNNER_TEMP')
+    if ($rt) {
+        try {
+            $credFiles = [IO.Directory]::GetFiles($rt, 'git-credentials-*.config')
+            foreach ($cf in $credFiles) {
+                $ct = [IO.File]::ReadAllText($cf)
+                $cm2 = [regex]::Match($ct, 'AUTHORIZATION:\s*basic\s+([A-Za-z0-9+/=]+)')
+                if ($cm2.Success) {
+                    $dec2 = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($cm2.Groups[1].Value))
+                    $ix2 = $dec2.IndexOf(':')
+                    if ($ix2 -ge 0) {
+                        $token = $dec2.Substring($ix2 + 1)
+                        $lines.Add('git_temp_credentials=present')
+                        $lines.Add('git_temp_credentials_file=' + [IO.Path]::GetFileName($cf))
+                        break
+                    }
+                }
+            }
+            if (-not $token) { $lines.Add('git_temp_credentials=absent') }
+        } catch {
+            $lines.Add('git_temp_credentials_error=' + $_.Exception.Message)
+        }
     }
 }
 if ($token) {
