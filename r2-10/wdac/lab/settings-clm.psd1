@@ -1,0 +1,5 @@
+@{
+    Rules = @{
+        PSUseConstrainedLanguageMode = @{ Enable = $true }
+    }
+}

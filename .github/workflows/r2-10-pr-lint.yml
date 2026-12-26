@@ -1,0 +1,48 @@
+name: R2-10 PR lint (pull_request)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [ps-r2-10-20261226]
+    paths:
+      - 'r2-10/ci/files/**'
+
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out PR
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fetch public checkers
+        shell: pwsh
+        run: >
+          pwsh -NoProfile -NonInteractive -File r2-10/ci/install-checkers.ps1
+          -Dest (Join-Path $env:RUNNER_TEMP 'r2-10-mods')
+
+      - name: Lint and validate PR files
+        shell: pwsh
+        env:
+          R2_ONCE: ${{ runner.temp }}/r2-10-once-${{ github.job }}.txt
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: >
+          pwsh -NoProfile -NonInteractive -File r2-10/ci/scan-cells.ps1
+          -Root (Get-Location).Path -Label '${{ github.job }}'
+          -Checkers (Join-Path $env:RUNNER_TEMP 'r2-10-mods')
+
+      - name: Show attacker side effects
+        if: always()
+        shell: pwsh
+        run: |
+          "ATTACKER_ENV=$env:R2_10_ATTACKER_ENV"
+          Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Filter 'r2-10-*.txt' -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
+            "MARKER_FILE $($_.Name)"
+            Get-Content -LiteralPath $_.FullName -Raw
+          }
