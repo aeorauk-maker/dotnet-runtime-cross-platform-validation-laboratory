@@ -130,12 +130,12 @@ jobs:
         run: |
           $out = "$env:RUNNER_TEMP\h28out\minimal"
           $tests = @(
-            @{ Shell = 'C:\ps771\pwsh.exe'; Label = 'ps771' },
-            @{ Shell = 'C:\ps7611\pwsh.exe'; Label = 'ps7611' },
-            @{ Shell = 'powershell.exe'; Label = 'ps51' }
+            @{ Shell = 'C:\ps771\pwsh.exe'; Harness = 'C:\ps771\pwsh.exe'; Label = 'ps771' },
+            @{ Shell = 'C:\ps7611\pwsh.exe'; Harness = 'C:\ps7611\pwsh.exe'; Label = 'ps7611' },
+            @{ Shell = 'powershell.exe'; Harness = 'C:\ps771\pwsh.exe'; Label = 'ps51' }
           )
           foreach ($t in $tests) {
-            try { & $t.Shell -NoProfile -NonInteractive -File ps-esc-04\h28\minimal\run.ps1 -Shell $t.Shell -Label $t.Label -Out "$out\$($t.Label)" -Runs 3 }
+            try { & $t.Harness -NoProfile -NonInteractive -File ps-esc-04\h28\minimal\run.ps1 -Shell $t.Shell -Label $t.Label -Out "$out\$($t.Label)" -Runs 3 }
             catch { Write-Host "in-process tests failed for $($t.Label): $($_.Exception.Message)" }
           }
       - name: Build the metadata scanner and the dynamic test host

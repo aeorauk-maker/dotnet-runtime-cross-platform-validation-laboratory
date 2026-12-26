@@ -6,6 +6,7 @@ var tot = new SortedDictionary<string,int>(); void C(string k,int n=1){ tot[k]=t
 foreach (var dir in args.Skip(1))
 foreach (var file in Directory.EnumerateFiles(dir,"*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Where(f=>f.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)||f.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x,StringComparer.Ordinal)) {
   var rel = Path.GetRelativePath(dir,file); C("pe files");
+  try {
   using var fs = File.OpenRead(file); PEReader pe; 
   try { pe = new PEReader(fs); if(!pe.HasMetadata){ Out("native",rel); C("native only"); continue; } } catch(Exception e){ Out("bad",rel,e.Message); C("unreadable"); continue; }
   var md = pe.GetMetadataReader(); var cf = pe.PEHeaders.CorHeader.Flags; bool il=(cf&CorFlags.ILOnly)!=0; bool r2r = pe.PEHeaders.CorHeader.ManagedNativeHeaderDirectory.Size!=0;
@@ -40,6 +41,7 @@ foreach (var file in Directory.EnumerateFiles(dir,"*",new EnumerationOptions{Rec
     }
   }
   Out("asm",rel,an,il?"il":"notil",r2r?"r2r":"",cf,pub,en,fwd);
+  } catch (Exception e) { Out("bad",rel,"exception",e.GetType().Name,e.Message); C("scanner exceptions"); }
 }
 foreach(var s in w.Values) s.Dispose();
 File.WriteAllLines(pre+".totals.txt",tot.Select(k=>k.Value.ToString().PadLeft(8)+"  "+k.Key)); Console.WriteLine(File.ReadAllText(pre+".totals.txt"));
@@ -47,10 +49,10 @@ static string Full(MetadataReader md, TypeDefinitionHandle h){ var t=md.GetTypeD
 static bool IsPub(MetadataReader md, TypeDefinition t){ var v=t.Attributes&TypeAttributes.VisibilityMask; if(v==TypeAttributes.Public) return true; if(v!=TypeAttributes.NestedPublic) return false; return IsPub(md,md.GetTypeDefinition(t.GetDeclaringType())); }
 static string TN(MetadataReader md, EntityHandle h){ if(h.Kind==HandleKind.TypeReference){ var r=md.GetTypeReference((TypeReferenceHandle)h); var ns=md.GetString(r.Namespace); return ns==""?md.GetString(r.Name):ns+"."+md.GetString(r.Name);} if(h.Kind==HandleKind.TypeDefinition) return Full(md,(TypeDefinitionHandle)h); if(h.Kind==HandleKind.TypeSpecification){ try{ return md.GetTypeSpecification((TypeSpecificationHandle)h).DecodeSignature(new Prov(),null);}catch{return "?";} } return "?"; }
 static string AttrName(MetadataReader md, CustomAttributeHandle h){ var a=md.GetCustomAttribute(h); if(a.Constructor.Kind==HandleKind.MemberReference) return TN(md,md.GetMemberReference((MemberReferenceHandle)a.Constructor).Parent); if(a.Constructor.Kind==HandleKind.MethodDefinition) return Full(md,md.GetMethodDefinition((MethodDefinitionHandle)a.Constructor).GetDeclaringType()); return "?"; }
-static List<string> Calls(PEReader pe, MetadataReader md, MethodDefinition m){ var l=new List<string>(); if(m.RelativeVirtualAddress==0) return l; var il=pe.GetMethodBody(m.RelativeVirtualAddress).GetILBytes(); 
+static List<string> Calls(PEReader pe, MetadataReader md, MethodDefinition m){ var l=new List<string>(); try { if(m.RelativeVirtualAddress==0) return l; var il=pe.GetMethodBody(m.RelativeVirtualAddress).GetILBytes(); 
   for(int i=0;i<il.Length;){ int op=il[i++]; if(op==0xFE) op=0xFE00|il[i++]; int sz = Il.Size(op); if(op==0x45){ int n=BitConverter.ToInt32(il,i); i+=4+4*n; continue; }
     if(op is 0x28 or 0x6F or 0x73){ var h=MetadataTokens.EntityHandle(BitConverter.ToInt32(il,i)); string s="?"; if(h.Kind==HandleKind.MethodSpecification) h=md.GetMethodSpecification((MethodSpecificationHandle)h).Method; if(h.Kind==HandleKind.MemberReference){ var r=md.GetMemberReference((MemberReferenceHandle)h); s=TN(md,r.Parent)+"::"+md.GetString(r.Name);} else if(h.Kind==HandleKind.MethodDefinition){ var d=md.GetMethodDefinition((MethodDefinitionHandle)h); s=Full(md,d.GetDeclaringType())+"::"+md.GetString(d.Name)+((d.Attributes&MethodAttributes.PinvokeImpl)!=0?"[PINVOKE]":""); } l.Add(s); }
-    i+=sz; } return l.Distinct().ToList(); }
+    i+=sz; } return l.Distinct().ToList(); } catch { return l; } }
 static class Il { public static int Size(int op)=> op switch { 0x0E or 0x0F or 0x10 or 0x11 or 0x12 or 0x13 or 0x1F or 0xDE =>1, >=0x2B and <=0x37 =>1, 0x20 or 0x22 or 0x27 or 0x28 or 0x29 or 0xDD =>4, 0x21 or 0x23 =>8, >=0x38 and <=0x44 =>4, 0x6F or 0x70 or 0x71 or 0x72 or 0x73 or 0x74 or 0x75 or 0x79 or 0x7B or 0x7C or 0x7D or 0x7E or 0x7F or 0x80 or 0x81 or 0x8C or 0x8D or 0x8F or 0xA3 or 0xA4 or 0xA5 or 0xC2 or 0xC6 or 0xD0 =>4, 0xFE06 or 0xFE07 or 0xFE15 or 0xFE16 or 0xFE1C =>4, 0xFE09 or 0xFE0A or 0xFE0B or 0xFE0C or 0xFE0D or 0xFE0E =>2, 0xFE12 or 0xFE19 =>1, _=>0 }; }
 class Prov : ISignatureTypeProvider<string,object>, ICustomAttributeTypeProvider<string> {
   public string GetArrayType(string e, ArrayShape s)=>e+"[,]"; public string GetByReferenceType(string e)=>e+"&"; public string GetFunctionPointerType(MethodSignature<string> s)=>"fnptr"; public string GetGenericInstantiation(string g, ImmutableArray<string> a)=>g+"<"+string.Join(",",a)+">"; public string GetGenericMethodParameter(object c,int i)=>"!!"+i; public string GetGenericTypeParameter(object c,int i)=>"!"+i; public string GetModifiedType(string m,string u,bool r)=>u; public string GetPinnedType(string e)=>e; public string GetPointerType(string e)=>e+"*"; public string GetPrimitiveType(PrimitiveTypeCode c)=>"System."+c; public string GetSZArrayType(string e)=>e+"[]";

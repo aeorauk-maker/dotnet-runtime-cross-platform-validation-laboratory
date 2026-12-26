@@ -15,4 +15,4 @@ $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$
 "CHILD_PID=$PID"
 "parser errors: $(@($e).Count)"
 foreach ($x in @($e)) { "  $($x.Message)" }
-if ($Kind -like 'shadow*') { try { throw 'hello' } catch { $_ | Out-Default } }
+if ($Kind -like 'shadow*') { $ErrorView = 'ConciseView'; try { throw 'hello' } catch { $_ | Out-Default } }

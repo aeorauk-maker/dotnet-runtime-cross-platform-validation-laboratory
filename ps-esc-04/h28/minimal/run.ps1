@@ -4,7 +4,10 @@ $ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force $Out | Out-
 $work = Join-Path $Out 'work'; New-Item -ItemType Directory -Force $work | Out-Null
 $rows = [System.Collections.Generic.List[object]]::new()
 & (Join-Path $PSScriptRoot 'build.ps1') -Shell $Shell -Out $work
-$shadow = Join-Path $work 'Shadow.dll'; $conv = Join-Path $work 'Conv.dll'
+$short = Join-Path 'C:\h28t' $Label; New-Item -ItemType Directory -Force $short | Out-Null
+Copy-Item (Join-Path $work 'Conv.dll') (Join-Path $short 'Conv.dll') -Force
+$conv = Join-Path $short 'Conv.dll'; $shadow = Join-Path $short 'Shadow.dll'
+if (Test-Path (Join-Path $work 'Shadow.dll')) { Copy-Item (Join-Path $work 'Shadow.dll') $shadow -Force }
 $cases = @(
     @{ Kind = 'conv-attack'; Dll = $conv; Expect = 'hit' },
     @{ Kind = 'conv-absent'; Dll = $conv; Expect = 'none' },
@@ -28,7 +31,9 @@ foreach ($c in $cases) {
         $m = if (Test-Path $mark) { (Get-Content -Raw $mark).Trim() } else { '' }
         $hit = $m -match "^pid=$($r.Id)(;|$)"
         $ok = if ($c.Expect -eq 'hit') { $hit } else { -not $hit }
-        $rows.Add([pscustomobject]@{ Case = "$Label/$($c.Kind) #$i"; Expect = $c.Expect; Status = 'ran'; Ok = $ok; Hit = $hit; Shell = $Shell; ChildPid = $r.Id; Marker = $m; Detail = ($r.Out -replace '\s+',' ').Substring(0,[Math]::Min(280,($r.Out -replace '\s+',' ').Length)) })
+        $detail = ([string]$r.Out) -replace '\s+', ' '
+        if ($detail.Length -gt 280) { $detail = $detail.Substring(0, 280) }
+        $rows.Add([pscustomobject]@{ Case = "$Label/$($c.Kind) #$i"; Expect = $c.Expect; Status = 'ran'; Ok = $ok; Hit = $hit; Shell = $Shell; ChildPid = $r.Id; Marker = $m; Detail = $detail })
         ConvertTo-Json -InputObject $rows -Depth 4 | Set-Content (Join-Path $Out "results-$Label.json")
         Write-Host ("{0,-28} expect={1,-4} hit={2,-5} pid={3} {4}" -f $c.Kind, $c.Expect, $hit, $r.Id, $m)
     }
