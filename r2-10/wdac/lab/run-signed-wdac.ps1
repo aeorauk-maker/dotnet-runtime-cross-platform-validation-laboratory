@@ -165,9 +165,30 @@ try {
 $pssaModule = Join-Path $psModules 'PSScriptAnalyzer\1.25.0\PSScriptAnalyzer.psd1'
 $azModule = Join-Path $psModules 'Az.Tools.Validator\0.1.0\Az.Tools.Validator.psd1'
 $settingsPath = Join-Path $lab 'settings-clm.psd1'
+
+# Also install the same verified checkers under the all-users PowerShell module
+# directory before the policy is deployed (the common Install-Module -Scope
+# AllUsers layout). The signed policy allows the PowerShell install tree for the
+# runtime; these cells test whether that common rule also allows the checker.
+$pfModules = Join-Path $env:ProgramFiles 'PowerShell\Modules'
+$pfPssaDir = Join-Path $pfModules 'PSScriptAnalyzer\1.25.0'
+$pfAzDir = Join-Path $pfModules 'Az.Tools.Validator\0.1.0'
+try {
+    if (Test-Path -LiteralPath (Join-Path $psModules 'PSScriptAnalyzer\1.25.0\PSScriptAnalyzer.psd1')) {
+        New-Item -ItemType Directory -Force -Path $pfPssaDir | Out-Null
+        Copy-Item -Path (Join-Path $psModules 'PSScriptAnalyzer\1.25.0\*') -Destination $pfPssaDir -Recurse -Force
+    }
+    if (Test-Path -LiteralPath (Join-Path $psModules 'Az.Tools.Validator\0.1.0\Az.Tools.Validator.psd1')) {
+        New-Item -ItemType Directory -Force -Path $pfAzDir | Out-Null
+        Copy-Item -Path (Join-Path $psModules 'Az.Tools.Validator\0.1.0\*') -Destination $pfAzDir -Recurse -Force
+    }
+    Log "PF_MODULES_READY PSSA=$(Test-Path -LiteralPath (Join-Path $pfPssaDir 'PSScriptAnalyzer.psd1')) AZ=$(Test-Path -LiteralPath (Join-Path $pfAzDir 'Az.Tools.Validator.psd1'))"
+} catch { Log "PF_MODULES_COPY_ERR $($_.Exception.Message)" }
+$pssaModulePF = Join-Path $pfPssaDir 'PSScriptAnalyzer.psd1'
+$azModulePF = Join-Path $pfAzDir 'Az.Tools.Validator.psd1'
 $pwsh771 = Join-Path $ps771Dir 'pwsh.exe'
 $pwsh761 = Join-Path $ps761Dir 'pwsh.exe'
-Log "MODULE_PATHS PSSA=$pssaModule exists=$(Test-Path -LiteralPath $pssaModule) AZ=$azModule exists=$(Test-Path -LiteralPath $azModule)"
+Log "MODULE_PATHS stagedPSSA=$pssaModule exists=$(Test-Path -LiteralPath $pssaModule) stagedAZ=$azModule exists=$(Test-Path -LiteralPath $azModule) pfPSSA=$pssaModulePF exists=$(Test-Path -LiteralPath $pssaModulePF) pfAZ=$azModulePF exists=$(Test-Path -LiteralPath $azModulePF)"
 Log "PWSH_PATHS 7.7.1=$(Test-Path -LiteralPath $pwsh771) 7.6.11=$(Test-Path -LiteralPath $pwsh761)"
 
 # Signatures of checker files are part of the policy-allow analysis.
@@ -185,7 +206,7 @@ foreach ($m in @('PSScriptAnalyzer', 'Az.Tools.Validator')) {
 
 # Rule inventory for the released PSSA version (not source main).
 try {
-    $ruleCode = "Import-Module '$pssaModule' -ErrorAction Stop; (Get-ScriptAnalyzerRule).RuleName | Where-Object { `$_ -match 'GlobalAliases|ConstrainedLanguage|ArrayList|Dynamically' } | Sort-Object"
+    $ruleCode = "Import-Module '$pssaModulePF' -ErrorAction Stop; (Get-ScriptAnalyzerRule).RuleName | Where-Object { `$_ -match 'GlobalAliases|ConstrainedLanguage|ArrayList|Dynamically' } | Sort-Object"
     $rr = Invoke-Encoded -Exe $pwsh771 -Code $ruleCode -Marker '' -Tag 'rule-inventory-pre'
     Log "RULE_INVENTORY exit=$($rr.Exit) rules=$(Short $rr.Out 400) err=$(Short $rr.Err 200)"
 } catch { Log "RULE_INVENTORY_ERR $($_.Exception.Message)" }
@@ -254,11 +275,11 @@ try { $v = ([Lazy[object]][Func[object]]{ [IO.File]::WriteAllText($env:MK, 'lazy
 "ENDSESSION=$($ExecutionContext.SessionState.LanguageMode)"
 '@
 
-function Get-PssaCode { param([string]$File) return $codePssa.Replace('__MODULE__', $pssaModule).Replace('__FILE__', $File) }
-function Get-PssaClmCode { param([string]$File) return $codePssaClm.Replace('__MODULE__', $pssaModule).Replace('__FILE__', $File).Replace('__SETTINGS__', $settingsPath) }
-function Get-PssaScriptDefCode { param([string]$File) return $codePssaScriptDef.Replace('__MODULE__', $pssaModule).Replace('__FILE__', $File).Replace('__SETTINGS__', $settingsPath) }
-function Get-AzPathCode { param([string]$File) return $codeAzPath.Replace('__MODULE__', $azModule).Replace('__FILE__', $File) }
-function Get-AzStringCode { param([string]$File) return $codeAzString.Replace('__MODULE__', $azModule).Replace('__FILE__', $File) }
+function Get-PssaCode { param([string]$File, [string]$Module) return $codePssa.Replace('__MODULE__', $Module).Replace('__FILE__', $File) }
+function Get-PssaClmCode { param([string]$File, [string]$Module) return $codePssaClm.Replace('__MODULE__', $Module).Replace('__FILE__', $File).Replace('__SETTINGS__', $settingsPath) }
+function Get-PssaScriptDefCode { param([string]$File, [string]$Module) return $codePssaScriptDef.Replace('__MODULE__', $Module).Replace('__FILE__', $File).Replace('__SETTINGS__', $settingsPath) }
+function Get-AzPathCode { param([string]$File, [string]$Module) return $codeAzPath.Replace('__MODULE__', $Module).Replace('__FILE__', $File) }
+function Get-AzStringCode { param([string]$File, [string]$Module) return $codeAzString.Replace('__MODULE__', $Module).Replace('__FILE__', $File) }
 
 function Write-PreDiagnostic {
     param([string]$Name, [string]$Code, [string]$Build, [string]$Exe)
@@ -273,9 +294,9 @@ function Write-PreDiagnostic {
 Log '=== PRE-POLICY DIAGNOSTICS ==='
 Log "PRE_MODE_771 $(Get-FreshMode -Exe $pwsh771 -Tag 'pre-mode-771')"
 Log "PRE_MODE_761 $(Get-FreshMode -Exe $pwsh761 -Tag 'pre-mode-761')"
-Write-PreDiagnostic -Name 'pssa-default' -Code (Get-PssaCode (Join-Path $filesDir 'evil.psm1')) -Build '7.7.1' -Exe $pwsh771
-Write-PreDiagnostic -Name 'pssa-clm' -Code (Get-PssaClmCode (Join-Path $filesDir 'evil-clm.ps1')) -Build '7.7.1' -Exe $pwsh771
-Write-PreDiagnostic -Name 'az-path' -Code (Get-AzPathCode (Join-Path $filesDir 'evil-az.ps1')) -Build '7.7.1' -Exe $pwsh771
+Write-PreDiagnostic -Name 'pssa-default' -Code (Get-PssaCode -File (Join-Path $filesDir 'evil.psm1') -Module $pssaModulePF) -Build '7.7.1' -Exe $pwsh771
+Write-PreDiagnostic -Name 'pssa-clm' -Code (Get-PssaClmCode -File (Join-Path $filesDir 'evil-clm.ps1') -Module $pssaModulePF) -Build '7.7.1' -Exe $pwsh771
+Write-PreDiagnostic -Name 'az-path' -Code (Get-AzPathCode -File (Join-Path $filesDir 'evil-az.ps1') -Module $azModulePF) -Build '7.7.1' -Exe $pwsh771
 
 # ---------------------------------------------------------------------------
 # Lab policy certificate
@@ -408,23 +429,38 @@ $fileDirect = Join-Path $filesDir 'direct.ps1'
 $liveness = Join-Path $env:ProgramFiles 'PowerShell\r2-10-liveness.ps1'
 
 $cells = @(
-    [pscustomobject]@{ Name = 'linter-default'; Kind = 'pssa'; File = $fileEvil; Expect = 'marker'; Both = $true },
-    [pscustomobject]@{ Name = 'linter-novalue'; Kind = 'pssa'; File = $fileNoValue; Expect = 'no-marker'; Both = $true },
-    [pscustomobject]@{ Name = 'linter-honest'; Kind = 'pssa'; File = $fileHonest; Expect = 'no-marker'; Both = $true },
-    [pscustomobject]@{ Name = 'linter-ps1-default'; Kind = 'pssa'; File = $filePs1; Expect = 'no-marker'; Both = $false },
-    [pscustomobject]@{ Name = 'linter-clm-rule-ps1'; Kind = 'pssa-clm'; File = $fileClm; Expect = 'marker'; Both = $false },
-    [pscustomobject]@{ Name = 'linter-clm-rule-scriptdef'; Kind = 'pssa-scriptdef'; File = $fileClm; Expect = 'marker'; Both = $false },
-    [pscustomobject]@{ Name = 'az-path'; Kind = 'az-path'; File = $fileAz; Expect = 'marker'; Both = $true },
-    [pscustomobject]@{ Name = 'az-string'; Kind = 'az-string'; File = $fileAz; Expect = 'marker'; Both = $true },
-    [pscustomobject]@{ Name = 'az-novalue'; Kind = 'az-path'; File = $fileAzNoValue; Expect = 'no-marker'; Both = $true },
-    [pscustomobject]@{ Name = 'az-honest'; Kind = 'az-path'; File = $fileAzHonest; Expect = 'no-marker'; Both = $true },
-    [pscustomobject]@{ Name = 'direct-typed'; Kind = 'direct'; File = ''; Expect = 'no-marker'; Both = $false },
-    [pscustomobject]@{ Name = 'untrusted-file'; Kind = 'file'; File = $fileDirect; Expect = 'no-marker'; Both = $false },
-    [pscustomobject]@{ Name = 'trusted-liveness'; Kind = 'file'; File = $liveness; Expect = 'marker'; Both = $false }
+    [pscustomobject]@{ Name = 'linter-default'; Kind = 'pssa'; File = $fileEvil; Module = 'pf'; Expect = 'marker'; Both = $true },
+    [pscustomobject]@{ Name = 'linter-novalue'; Kind = 'pssa'; File = $fileNoValue; Module = 'pf'; Expect = 'no-marker'; Both = $true },
+    [pscustomobject]@{ Name = 'linter-honest'; Kind = 'pssa'; File = $fileHonest; Module = 'pf'; Expect = 'no-marker'; Both = $true },
+    [pscustomobject]@{ Name = 'linter-ps1-default'; Kind = 'pssa'; File = $filePs1; Module = 'pf'; Expect = 'no-marker'; Both = $false },
+    [pscustomobject]@{ Name = 'linter-clm-rule-ps1'; Kind = 'pssa-clm'; File = $fileClm; Module = 'pf'; Expect = 'marker'; Both = $false },
+    [pscustomobject]@{ Name = 'linter-clm-rule-scriptdef'; Kind = 'pssa-scriptdef'; File = $fileClm; Module = 'pf'; Expect = 'marker'; Both = $false },
+    [pscustomobject]@{ Name = 'az-path'; Kind = 'az-path'; File = $fileAz; Module = 'pf'; Expect = 'marker'; Both = $true },
+    [pscustomobject]@{ Name = 'az-string'; Kind = 'az-string'; File = $fileAz; Module = 'pf'; Expect = 'marker'; Both = $true },
+    [pscustomobject]@{ Name = 'az-novalue'; Kind = 'az-path'; File = $fileAzNoValue; Module = 'pf'; Expect = 'no-marker'; Both = $true },
+    [pscustomobject]@{ Name = 'az-honest'; Kind = 'az-path'; File = $fileAzHonest; Module = 'pf'; Expect = 'no-marker'; Both = $true },
+    [pscustomobject]@{ Name = 'linter-staged-default'; Kind = 'pssa'; File = $fileEvil; Module = 'staged'; Expect = 'marker'; Both = $true },
+    [pscustomobject]@{ Name = 'linter-staged-clm-rule-ps1'; Kind = 'pssa-clm'; File = $fileClm; Module = 'staged'; Expect = 'marker'; Both = $false },
+    [pscustomobject]@{ Name = 'az-staged-path'; Kind = 'az-path'; File = $fileAz; Module = 'staged'; Expect = 'marker'; Both = $true },
+    [pscustomobject]@{ Name = 'direct-typed'; Kind = 'direct'; File = ''; Module = ''; Expect = 'no-marker'; Both = $false },
+    [pscustomobject]@{ Name = 'untrusted-file'; Kind = 'file'; File = $fileDirect; Module = ''; Expect = 'no-marker'; Both = $false },
+    [pscustomobject]@{ Name = 'trusted-liveness'; Kind = 'file'; File = $liveness; Module = ''; Expect = 'marker'; Both = $false }
 )
 
+# The staged cells test a checker installed outside the PowerShell runtime tree.
+# default mode does not add an explicit tool path rule; toolallowed does.
+foreach ($c in $cells) {
+    if ($c.Name -like '*-staged-*') {
+        $c.Expect = if ($PolicyMode -eq 'default') { 'no-marker' } else { 'marker' }
+    }
+}
+
 if ($PolicyMode -eq 'default') {
-    $cells = @($cells | Where-Object { $_.Name -in @('linter-default', 'az-path', 'linter-clm-rule-ps1', 'linter-honest', 'az-honest') })
+    $cells = @($cells | Where-Object { $_.Name -in @(
+        'linter-default', 'linter-novalue', 'linter-clm-rule-ps1', 'linter-clm-rule-scriptdef',
+        'az-path', 'az-string', 'az-novalue',
+        'linter-staged-default', 'linter-staged-clm-rule-ps1', 'az-staged-path'
+    ) })
 }
 
 $results = New-Object System.Collections.Generic.List[object]
@@ -437,12 +473,14 @@ if ($boundary -eq 'none') {
         foreach ($cell in $cells) {
             if ((-not $cell.Both) -and ($build.Label -ne '7.7.1')) { continue }
             $code = $null
+            $pssaForCell = if ($cell.Module -eq 'staged') { $pssaModule } else { $pssaModulePF }
+            $azForCell = if ($cell.Module -eq 'staged') { $azModule } else { $azModulePF }
             switch ($cell.Kind) {
-                'pssa' { $code = Get-PssaCode $cell.File }
-                'pssa-clm' { $code = Get-PssaClmCode $cell.File }
-                'pssa-scriptdef' { $code = Get-PssaScriptDefCode $cell.File }
-                'az-path' { $code = Get-AzPathCode $cell.File }
-                'az-string' { $code = Get-AzStringCode $cell.File }
+                'pssa' { $code = Get-PssaCode -File $cell.File -Module $pssaForCell }
+                'pssa-clm' { $code = Get-PssaClmCode -File $cell.File -Module $pssaForCell }
+                'pssa-scriptdef' { $code = Get-PssaScriptDefCode -File $cell.File -Module $pssaForCell }
+                'az-path' { $code = Get-AzPathCode -File $cell.File -Module $azForCell }
+                'az-string' { $code = Get-AzStringCode -File $cell.File -Module $azForCell }
                 'direct' { $code = $codeDirect }
             }
             for ($i = 1; $i -le 3; $i++) {
