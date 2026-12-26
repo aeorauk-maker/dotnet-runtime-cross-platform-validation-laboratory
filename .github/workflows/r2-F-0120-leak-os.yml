@@ -2,6 +2,12 @@ name: r2-F-0120 leak default GC Windows/macOS
 
 on:
   workflow_dispatch:
+  push:
+    branches: [r2-F-0120-20261226]
+    paths:
+      - '.github/workflows/r2-F-0120-leak-os.yml'
+      - 'r2-F-0120/app/**'
+      - 'r2-F-0120/drivers/leak_counts_defaultGC.py'
 
 permissions:
   contents: read
