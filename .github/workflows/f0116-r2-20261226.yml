@@ -7,6 +7,9 @@ on:
         type: choice
         options: [x64, controls, gwonly, gateways, all]
         default: x64
+  push:
+    paths:
+      - 'f0116/trigger/**'
 permissions:
   contents: read
 jobs:
@@ -84,10 +87,18 @@ jobs:
             runner: runlocal.sh
     steps:
       - uses: actions/checkout@v4
+      - name: Determine suite
+        id: suite
+        run: |
+          if [ -n "${{ inputs.suite }}" ]; then
+            echo "value=${{ inputs.suite }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=$(cat f0116/trigger/suite.txt)" >> "$GITHUB_OUTPUT"
+          fi
       - name: Gate
         id: gate
         run: |
-          if [ "${{ inputs.suite }}" = "all" ] || [ "${{ inputs.suite }}" = "${{ matrix.suite }}" ]; then
+          if [ "${{ steps.suite.outputs.value }}" = "all" ] || [ "${{ steps.suite.outputs.value }}" = "${{ matrix.suite }}" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
