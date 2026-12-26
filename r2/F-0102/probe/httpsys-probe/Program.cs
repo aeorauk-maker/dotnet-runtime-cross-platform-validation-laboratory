@@ -7,6 +7,7 @@ using System.Security.Principal;
 var b = WebApplication.CreateBuilder();
 b.Logging.ClearProviders();
 b.Services.AddAuthentication(HttpSysDefaults.AuthenticationScheme);
+b.Services.AddAuthorization();
 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
 {
     b.WebHost.UseHttpSys(o =>
