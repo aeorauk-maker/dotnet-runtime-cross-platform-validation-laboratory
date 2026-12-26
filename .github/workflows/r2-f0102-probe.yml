@@ -1,0 +1,92 @@
+# F-0102 round 2 probe: can the hosted Windows runner enable the Windows Authentication
+# feature and serve a minimal HTTP.sys Windows-authenticated app? Self-contained, loopback only.
+name: r2-f0102-probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/r2-f0102-probe.yml'
+      - 'r2/F-0102/probe/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Windows Authentication feature (IIS)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          "OS: $([Environment]::OSVersion.VersionString)"
+          "user: $env:USERNAME  admin: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+          foreach ($f in 'IIS-WebServerRole','IIS-WebServer','IIS-WindowsAuthentication','IIS-ManagementConsole') {
+            $x = Get-WindowsOptionalFeature -Online -FeatureName $f -ErrorAction SilentlyContinue
+            "feature $f before: $($x.State)"
+          }
+          $f = Get-WindowsOptionalFeature -Online -FeatureName IIS-WindowsAuthentication -ErrorAction SilentlyContinue
+          if (-not $f -or $f.State -ne 'Enabled') {
+            try {
+              $r = Enable-WindowsOptionalFeature -Online -FeatureName IIS-WindowsAuthentication -All -NoRestart -ErrorAction Stop
+              "Enable-WindowsOptionalFeature result: restartNeeded=$($r.RestartNeeded)"
+            } catch {
+              "ENABLE-ERROR: $_"
+              dism.exe /Online /Enable-Feature /FeatureName:IIS-WindowsAuthentication /All /NoRestart 2>&1 | Out-String
+            }
+          } else { "IIS-WindowsAuthentication already enabled" }
+          foreach ($f in 'IIS-WindowsAuthentication','IIS-WebServerRole') {
+            $x = Get-WindowsOptionalFeature -Online -FeatureName $f -ErrorAction SilentlyContinue
+            "feature $f after: $($x.State) restartNeeded=$($x.RestartNeeded)"
+          }
+          "authsspi.dll: $(Test-Path "$env:windir\System32\inetsrv\authsspi.dll")"
+          "W3SVC: $((Get-Service W3SVC -ErrorAction SilentlyContinue).Status)"
+          "w3wp: $((Get-Service W3SVC -ErrorAction SilentlyContinue).Status)"
+
+      - name: Build minimal HTTP.sys app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          dotnet build r2/F-0102/probe/httpsys-probe -c Release -p:V=11.0.1 -p:Work="$env:RUNNER_TEMP/obj" -p:Out="$env:RUNNER_TEMP/bin"
+          Get-ChildItem "$env:RUNNER_TEMP/bin/11.0.1/httpsys-probe" | Select-Object Name,Length
+
+      - name: Create probe user and run HTTP.sys auth test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $u = 'f0102-probe'; $p = 'Probe-Pass1!x'
+          if (Get-LocalUser -Name $u -ErrorAction SilentlyContinue) { Remove-LocalUser $u }
+          New-LocalUser -Name $u -Password (ConvertTo-SecureString $p -AsPlainText -Force) -Description 'F-0102 probe, safe to delete' | Out-Null
+          try { Add-LocalGroupMember -Group 'Users' -Member $u } catch { "group add: $_" }
+          New-NetFirewallRule -DisplayName 'f0102-probe-7300' -Direction Inbound -Protocol TCP -LocalPort 7300 -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          $log = "$env:RUNNER_TEMP/httpsys-probe.log"; $err = "$env:RUNNER_TEMP/httpsys-probe.err"
+          $proc = Start-Process -FilePath (Get-Command dotnet).Source -ArgumentList 'httpSysProbe.dll','--urls','http://localhost:7300' -PassThru -WindowStyle Hidden -WorkingDirectory "$env:RUNNER_TEMP/bin/11.0.1/httpsys-probe" -RedirectStandardOutput $log -RedirectStandardError $err
+          $ok = $false
+          foreach ($i in 1..40) {
+            Start-Sleep -Milliseconds 500
+            if ($proc.HasExited) { "process exited: $($proc.ExitCode)"; break }
+            try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1',7300); $c.Close(); $ok = $true; break } catch { }
+          }
+          "listening: $ok"
+          if ($ok) {
+            foreach ($scheme in '--ntlm','--negotiate') {
+              "=== curl $scheme as $u"
+              $out = & curl.exe -sS -i --max-time 20 $scheme -u "$env:COMPUTERNAME\$u`:$p" http://localhost:7300/me 2>&1 | Out-String
+              $out
+            }
+            "=== curl no creds (expect 401)"
+            & curl.exe -sS -i --max-time 20 http://localhost:7300/me 2>&1 | Out-String
+          }
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          "=== stdout"; if (Test-Path $log) { Get-Content $log }
+          "=== stderr"; if (Test-Path $err) { Get-Content $err }
+          try { Remove-NetFirewallRule -DisplayName 'f0102-probe-7300' -ErrorAction SilentlyContinue } catch {}
+          try { Remove-LocalUser -Name $u } catch {}
+          "users left: $(@(Get-LocalUser | Where-Object Name -like 'f0102-*').Count)"
+          exit 0

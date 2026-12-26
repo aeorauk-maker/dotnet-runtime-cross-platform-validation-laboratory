@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <V Condition="'$(V)'==''">11.0.1</V>
+    <BaseIntermediateOutputPath>$(Work)/winobj/$(V)/probe/</BaseIntermediateOutputPath>
+    <OutputPath>$(Out)/$(V)/httpsys-probe/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+</Project>
