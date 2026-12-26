@@ -1,0 +1,172 @@
+name: h28
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: h28
+jobs:
+  winrm:
+    runs-on: windows-2025
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get PowerShell 7.6.11 and check its hash
+        shell: pwsh
+        run: |
+          $z = "$env:RUNNER_TEMP\ps7611.zip"
+          curl.exe -fsSL --retry 3 -o $z https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.zip
+          if ((Get-FileHash $z).Hash -ne '6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a') { throw 'hash mismatch' }
+          Expand-Archive $z C:\ps7611
+          C:\ps7611\pwsh.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+      - name: Build the marker DLLs
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          C:\ps7611\pwsh.exe -NoProfile -NonInteractive -File ps-esc-04\jea\mix\build.ps1 -Out C:\h19dll -Pwsh C:\ps7611\pwsh.exe
+          C:\ps7611\pwsh.exe -NoProfile -NonInteractive -File ps-esc-04\h28\build-shadow.ps1 -Out C:\h19dll -Pwsh C:\ps7611\pwsh.exe
+          Get-Content C:\h19dll\dll.json
+      - name: Create users, the share and restricted endpoints
+        continue-on-error: true
+        timeout-minutes: 18
+        shell: pwsh
+        run: C:\ps7611\pwsh.exe -NoProfile -NonInteractive -File ps-esc-04\jea\setup.ps1 -Set main -Dll C:\h19dll -State C:\h19state -Out "$env:RUNNER_TEMP\h28out"
+      - name: Python client for the HostInfo route
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP\h28v"
+          & "$env:RUNNER_TEMP\h28v\Scripts\pip" -q install pypsrp==0.8.1
+      - name: Run the H28 cases
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $py = if (Test-Path "$env:RUNNER_TEMP\h28v\Scripts\python.exe") { "$env:RUNNER_TEMP\h28v\Scripts\python.exe" } else { 'python' }
+          C:\ps7611\pwsh.exe -NoProfile -NonInteractive -File ps-esc-04\h28\run-winrm.ps1 -State C:\h19state -Out "$env:RUNNER_TEMP\h28out" -Runs 3 -Python $py
+      - name: Teardown
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: C:\ps7611\pwsh.exe -NoProfile -NonInteractive -File ps-esc-04\jea\teardown.ps1 -State C:\h19state -Out "$env:RUNNER_TEMP\h28out"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winrm-7611
+          path: ${{ runner.temp }}/h28out/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  client:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get PowerShell 7.7.1 and check its hash
+        shell: pwsh
+        run: |
+          $z = "$env:RUNNER_TEMP\ps771.zip"
+          curl.exe -fsSL --retry 3 -o $z https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip
+          if ((Get-FileHash $z).Hash -ne '8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48') { throw 'hash mismatch' }
+          Expand-Archive $z C:\ps771
+      - name: Build the ssh stand-in
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP\h28cv"
+          & "$env:RUNNER_TEMP\h28cv\Scripts\pip" -q install ./ps-esc-04/lab/shim
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shim" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\h28cv\Scripts\ssh.exe" "$env:RUNNER_TEMP\shim"
+      - name: Run the H28 client cases, real SMB share and Prompt
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $py = "$env:RUNNER_TEMP\h28cv\Scripts\python.exe"
+          C:\ps771\pwsh.exe -NoProfile -NonInteractive -File ps-esc-04\h28\client-lab.ps1 -Pwsh C:\ps771\pwsh.exe -Out "$env:RUNNER_TEMP\h28out" -Shim "$env:RUNNER_TEMP\shim" -Python $py -Runs 3
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-771
+          path: ${{ runner.temp }}/h28out/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  scan:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get PowerShell 7.7.1 and 7.6.11 and check both hashes
+        shell: pwsh
+        run: |
+          $z = "$env:RUNNER_TEMP\ps771.zip"
+          curl.exe -fsSL --retry 3 -o $z https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip
+          if ((Get-FileHash $z).Hash -ne '8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48') { throw '7.7.1 hash mismatch' }
+          Expand-Archive $z C:\ps771
+          $z = "$env:RUNNER_TEMP\ps7611.zip"
+          curl.exe -fsSL --retry 3 -o $z https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.zip
+          if ((Get-FileHash $z).Hash -ne '6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a') { throw '7.6.11 hash mismatch' }
+          Expand-Archive $z C:\ps7611
+          "BuildLabEx: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').BuildLabEx)"
+          dotnet --list-sdks
+          "Windows PowerShell: $(powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')"
+      - name: In-process H28 tests (7.7.1, 7.6.11, 5.1)
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\h28out\minimal"
+          $tests = @(
+            @{ Shell = 'C:\ps771\pwsh.exe'; Label = 'ps771' },
+            @{ Shell = 'C:\ps7611\pwsh.exe'; Label = 'ps7611' },
+            @{ Shell = 'powershell.exe'; Label = 'ps51' }
+          )
+          foreach ($t in $tests) {
+            try { & $t.Shell -NoProfile -NonInteractive -File ps-esc-04\h28\minimal\run.ps1 -Shell $t.Shell -Label $t.Label -Out "$out\$($t.Label)" -Runs 3 }
+            catch { Write-Host "in-process tests failed for $($t.Label): $($_.Exception.Message)" }
+          }
+      - name: Build the metadata scanner and the dynamic test host
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          dotnet build ps-esc-04\scan-tool\scan.csproj -c Release -o C:\h28scan\tool
+          dotnet build ps-esc-04\scan-dyn\dyn.csproj -c Release -o C:\h28scan\bin
+          Get-ChildItem C:\h28scan\bin | Select-Object Name, Length
+      - name: Scan real Windows in-box assemblies
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $r = "$env:RUNNER_TEMP\h28out\scan"; New-Item -ItemType Directory -Force $r | Out-Null
+          if (Test-Path 'C:\Program Files\WindowsPowerShell\Modules') { Copy-Item -Recurse -Force 'C:\Program Files\WindowsPowerShell\Modules' 'C:\h28scan\pfwps' }
+          $dirs = @('C:\Windows\Microsoft.NET\assembly','C:\Windows\assembly','C:\Windows\System32','C:\Windows\Microsoft.NET\Framework64\v4.0.30319','C:\Windows\SysWOW64\WindowsPowerShell\v1.0','C:\Program Files\WindowsPowerShell\Modules','C:\h28scan\pfwps') | Where-Object { Test-Path $_ } | Select-Object -Unique
+          & C:\h28scan\tool\scan.exe "$r\scan" @dirs 2>&1 | Tee-Object "$r\scan-run.log"
+          Get-ChildItem $r | Select-Object Name, Length
+      - name: Run every public type through HostInfo, Prompt, parsing and typed conversion
+        continue-on-error: true
+        timeout-minutes: 95
+        shell: pwsh
+        run: |
+          $r = "$env:RUNNER_TEMP\h28out\scan"
+          if (Test-Path "$r\scan.pubfile.tsv") {
+            & ps-esc-04\scan-dyn\scan-all.ps1 -Scan "$r\scan" -Bin C:\h28scan\bin -Out "$r\dyn" -Pwsh C:\ps7611\pwsh.exe -Chunk 4000 -Python python
+          } else { throw 'the metadata scan produced no types' }
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-windows
+          path: ${{ runner.temp }}/h28out/**
+          if-no-files-found: warn
+          retention-days: 7

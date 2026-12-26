@@ -1,0 +1,2 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable><ImplicitUsings>enable</ImplicitUsings><AssemblyName>Dyn36</AssemblyName></PropertyGroup>
+<ItemGroup><Reference Include="System.Management.Automation"><HintPath>C:\ps7611\System.Management.Automation.dll</HintPath><Private>false</Private></Reference></ItemGroup></Project>

@@ -1,0 +1,10 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "labshim"
+version = "1"
+[project.scripts]
+ssh = "labshim:main"
+[tool.setuptools]
+py-modules = ["labshim"]
