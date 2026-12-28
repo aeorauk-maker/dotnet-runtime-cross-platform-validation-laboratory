@@ -1,0 +1,97 @@
+name: EOP-022 R3 stock ResponseCompression Vary tokenizer lab
+run-name: EOP-022 R3 synthetic inert stock-middleware chain
+
+# Owner-only synthetic/inert lab. No real Microsoft service, credential,
+# customer data or production system. All secrets, tenants and markers are synthetic.
+on:
+  push:
+    branches:
+      - esc3-022-r3-20261228
+    paths:
+      - .github/workflows/eop-esc3-022-r3.yml
+      - r3/eop-esc3-022/**
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            tfm: "11"
+            py: python3
+          - os: ubuntu-latest
+            platform: linux
+            tfm: "10"
+            py: python3
+          - os: windows-latest
+            platform: windows
+            tfm: "11"
+            py: python
+          - os: windows-latest
+            platform: windows
+            tfm: "10"
+            py: python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -uo pipefail
+          uname -a || true
+          cat /etc/os-release 2>/dev/null | head -3 || true
+          id || true
+          whoami || true
+          dotnet --version || true
+          dotnet --list-runtimes | tail -8 || true
+          (command -v gcc && gcc --version | head -1) || true
+          (systemctl is-system-running 2>&1 || true)
+          (pgrep -x cron >/dev/null && echo CRON_RUNNING) || true
+          (sudo -n id -u 2>&1 || true)
+      - name: Publish lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish r3/eop-esc3-022/app -c Release -f net${{ matrix.tfm }}.0 -o r3/eop-esc3-022/pub${{ matrix.tfm }} -v q --nologo
+          sha256sum r3/eop-esc3-022/app/Program.cs r3/eop-esc3-022/pub${{ matrix.tfm }}/R3App.dll || true
+      - name: Run synthetic inert lab
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          export EOP_EXPECT_USER="$(id -un)"
+          ${{ matrix.py }} r3/eop-esc3-022/driver.py --platform ${{ matrix.platform }} --tfm "${{ matrix.tfm }}" --rounds 10 --evidence "r3/eop-esc3-022/evidence/eop022-r3-${{ matrix.platform }}-${{ matrix.tfm }}.json" 2>&1 | tee "r3/eop-esc3-022/evidence/log-${{ matrix.platform }}-${{ matrix.tfm }}.txt"
+          exit ${PIPESTATUS[0]}
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-022-${{ matrix.platform }}-${{ matrix.tfm }}
+          path: r3/eop-esc3-022/evidence
+          if-no-files-found: warn
+      - name: Cleanup host artifacts
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            sudo -n bash -c 'rm -f /etc/ld.so.preload /etc/profile.d/eop022-r3.sh /etc/cron.d/eop022-r3 /etc/systemd/system/eop022-r3.service /etc/systemd/system/eop022-r3.timer /tmp/eop022-r3-* /root/eop022-r3-* 2>/dev/null; systemctl disable --now eop022-r3.timer >/dev/null 2>&1 || true; rm -f /etc/systemd/system/timers.target.wants/eop022-r3.timer; systemctl daemon-reload >/dev/null 2>&1 || true; pkill -f R3App.dll || true; pkill -f downstream.py || true' || true
+          else
+            schtasks //Delete //TN EOP022R3SYSTEM //F 2>/dev/null || true
+            rm -f /c/Windows/System32/eop022-r3-* /c/ProgramData/eop022-r3-* 2>/dev/null || true
+            taskkill //F //IM dotnet.exe 2>/dev/null || true
+          fi
