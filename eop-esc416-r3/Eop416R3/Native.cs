@@ -189,6 +189,27 @@ internal static class Native
     private static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass,
         IntPtr TokenInformation, uint TokenInformationLength, out uint ReturnLength);
 
+    private const int TokenSessionIdClass = 12;
+
+    public static int GetTokenSessionId(IntPtr token)
+    {
+        IntPtr buf = IntPtr.Zero;
+        try
+        {
+            buf = Marshal.AllocHGlobal(4);
+            if (!GetTokenInformation(token, TokenSessionIdClass, buf, 4, out _)) return -1;
+            return Marshal.ReadInt32(buf);
+        }
+        catch
+        {
+            return -1;
+        }
+        finally
+        {
+            if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+        }
+    }
+
     public static bool EnablePrivilege(string name)
     {
         IntPtr token = IntPtr.Zero;
@@ -527,7 +548,7 @@ internal static class Native
             uint wait = WaitForSingleObject(pi.hProcess, (uint)waitMs);
             GetExitCodeProcess(pi.hProcess, out uint exitCode);
             CloseHandle(pi.hProcess);
-            detail = $"LogonUser(LOGON32_LOGON_BATCH) ok assignEnabled={assign} quotaEnabled={quota} envOk={envOk} childPid={pid} wait={wait} childExit={exitCode}";
+            detail = $"LogonUser(LOGON32_LOGON_BATCH) ok assignEnabled={assign} quotaEnabled={quota} envOk={envOk} batchSession={GetTokenSessionId(token)} callerSession={Process.GetCurrentProcess().SessionId} childPid={pid} wait={wait} childExit={exitCode}";
             return true;
         }
         catch (Exception ex)

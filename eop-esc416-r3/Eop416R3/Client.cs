@@ -606,20 +606,41 @@ internal static class Client
     private static void RunPrivLaunch(string selfSid, int rounds)
     {
         Emit($"RUNTIME={Environment.Version} RID={RuntimeInformation.RuntimeIdentifier}");
-        Emit($"PRIVLAUNCH_BEGIN user={Environment.UserName} sid={selfSid} rounds={rounds}");
+        Emit($"PRIVLAUNCH_BEGIN user={Environment.UserName} sid={selfSid} rounds={rounds} session={System.Diagnostics.Process.GetCurrentProcess().SessionId}");
         string childOut = _outPath + ".batchp";
         try { if (File.Exists(childOut)) File.Delete(childOut); } catch { }
         string dll = typeof(Client).Assembly.Location;
         string dotnet = Environment.ProcessPath ?? "dotnet";
         string cmdExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
-        string redirect = " > \"" + childOut + ".stdout\" 2> \"" + childOut + ".stderr\"";
-        string inner = "\"" + dotnet + "\" \"" + dll + "\" client privbatch " + rounds + " eop416r3 \"" + _root + "\" \"" +
-                       childOut + "\" " + _train + " \"" + _machineAdminSid + "\" \"" + _otherSid + "\" " +
-                       _label + " \"" + _password + "\"" + redirect;
-        string childArgs = "/c \"" + inner + "\"";
-        Emit($"PRIVLAUNCH_ARGS dotnet={dotnet} dll={dll} childOut={childOut} childArgs={childArgs}");
+        string cmdFile = Path.Combine(_root, "out", $"batch-child-{_train}.cmd");
+        string whoamiProbe = Path.Combine(_root, "out", $"batch-token-{_train}.txt");
+        string psProbe = Path.Combine(_root, "out", $"batch-ps-{_train}.txt");
+        string batchCmd = string.Join("\r\n", new[]
+        {
+            "@echo off",
+            "whoami /user /priv /groups > \"" + whoamiProbe + "\" 2>&1",
+            "powershell.exe -NoProfile -Command \"$PSVersionTable.PSVersion.ToString(); [System.Security.Principal.WindowsIdentity]::GetCurrent().Name; whoami /groups\" > \"" + psProbe + "\" 2>&1",
+            "\"" + dotnet + "\" \"" + dll + "\" client privbatch " + rounds + " eop416r3 \"" + _root + "\" \"" + childOut + "\" " +
+                _train + " \"" + _machineAdminSid + "\" \"" + _otherSid + "\" " + _label + " \"" + _password + "\" > \"" +
+                childOut + ".stdout\" 2> \"" + childOut + ".stderr\"",
+            ""
+        });
+        File.WriteAllText(cmdFile, batchCmd);
+        string childArgs = "/c \"" + cmdFile + "\"";
+        Emit($"PRIVLAUNCH_ARGS dotnet={dotnet} dll={dll} cmdFile={cmdFile} childArgs={childArgs}");
         bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, cmdExe, childArgs, 120000, out int pid, out string detail);
         Emit($"PRIVLAUNCH ok={ok} pid={pid} detail={detail}");
+        foreach (string probe in new[] { whoamiProbe, psProbe })
+        {
+            if (File.Exists(probe))
+            {
+                foreach (string line in File.ReadAllLines(probe)) Emit("BATCH_PROBE " + line);
+            }
+            else
+            {
+                Emit("BATCH_PROBE_MISSING " + probe);
+            }
+        }
         foreach (string suffix in new[] { ".stdout", ".stderr" })
         {
             string dump = childOut + suffix;
