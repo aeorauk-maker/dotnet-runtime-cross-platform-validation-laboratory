@@ -379,7 +379,7 @@ try {
         if (Test-Path $bitsLog) {
             foreach ($line in (Get-Content $bitsLog -ErrorAction SilentlyContinue | Where-Object { $_ -like 'BITS*' })) { Say "BITS_LINE train=$train $line" }
             $script:Counts["bits_path_nulchecks_$train"] = (Count-Lines $bitsLog 'BITS method=Path\.set .* nulChecks=0')
-            $script:Counts["bits_bind_nulchecks_$train"] = (Count-Lines $bitsLog 'BITS method=Bind .* nulChecks=0')
+            $script:Counts["bits_bind_nulchecks_$train"] = (Count-Lines $bitsLog 'BITS method=Bind.* nulChecks=0')
             $script:Counts["bits_ads_utf16_$train"] = (Count-Lines $bitsLog 'BITS adsOpenObject=.*StringMarshalling=Utf16')
         }
 
@@ -448,7 +448,7 @@ try {
         $machineLog = Join-Path $Out "client-machine-$train.log"
         $rcMachine = Run-Client $train 'machine' $Rounds $tag
         Say "CLIENT_EXIT mode=machine train=$train exit=$rcMachine"
-        Show-Summary "machine$train" $machineLog $Rounds @('MACHINE_SAFE_REACHED_LEGIT','MACHINE_SAFE_ATTACKER_NO_HIT','MACHINE_ATTACK_GUARD_PASSED','MACHINE_NTLM_REACHED_ATTACKER','MACHINE_NTLM_LEGIT_NO_HIT','MACHINE_NTLM_TYPE3_CAPTURED','MACHINE_IDENTITY_CAPTURED')
+        Show-Summary "machine$train" $machineLog $Rounds @('MACHINE_SAFE_REACHED_LEGIT','MACHINE_SAFE_ATTACKER_NO_HIT','MACHINE_ATTACK_GUARD_PASSED','MACHINE_NTLM_REACHED_ATTACKER','MACHINE_NTLM_LEGIT_NO_HIT','MACHINE_NTLM_TYPE3_CAPTURED','MACHINE_EMPTY_IDENTITY')
         Stop-Broker $train
 
         # Directory persistence: stop and restart the directory process from its on-disk state.

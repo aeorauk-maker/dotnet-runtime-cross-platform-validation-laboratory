@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Eop439R2")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+29a2ca0e906ee746a9e539d21330f4009d3d2228")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+50bff632659c8c3219835be74025bf448ce6192f")]
 [assembly: System.Reflection.AssemblyProductAttribute("Eop439R2")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Eop439R2")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

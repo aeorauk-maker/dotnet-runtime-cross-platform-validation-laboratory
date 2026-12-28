@@ -461,14 +461,14 @@ public sealed class ClientRunner
             Thread.Sleep(100);
             NtlmCapture? mcap = null;
             while (attacker.TryDequeue(out NtlmCapture? c)) { if (c != null) mcap = c; }
-            bool identity = mcap != null;
+            bool emptyIdentity = mcap != null && string.IsNullOrEmpty(mcap.User) && string.IsNullOrEmpty(mcap.Domain);
             bool computer = mcap != null && mcap.User.EndsWith("$", StringComparison.Ordinal);
             bool system = mcap != null && (mcap.User.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase) || mcap.Domain.Equals("NT AUTHORITY", StringComparison.OrdinalIgnoreCase));
             Add("MACHINE_ATTACK_GUARD_PASSED", atk.GuardPassed);
             Add("MACHINE_NTLM_REACHED_ATTACKER", atkHit);
             Add("MACHINE_NTLM_LEGIT_NO_HIT", legit.Connections == l1);
             Add("MACHINE_NTLM_TYPE3_CAPTURED", type3);
-            Add("MACHINE_IDENTITY_CAPTURED", identity);
+            Add("MACHINE_EMPTY_IDENTITY", emptyIdentity);
             Add("MACHINE_ACCOUNT_CAPTURED", computer);
             Add("MACHINE_SYSTEM_IDENTITY_CAPTURED", system);
             Write($"ROUND {tag}/{i} MACHINE guardPassed={atk.GuardPassed} stage={atk.Stage} attackerHit={atkHit} type3={type3} ntlmUser={mcap?.User} ntlmDomain={mcap?.Domain} ntlmBytes={(mcap?.Bytes ?? 0)} ntlmHex={mcap?.Hex} machineType3={attacker.MachineType3Count} type3Total={attacker.Type3Count}");
@@ -540,7 +540,7 @@ public sealed class ClientRunner
                 var body = method.GetMethodBody();
                 var il = body?.GetILAsByteArray() ?? Array.Empty<byte>();
                 var calls = ScanCalls(asm, il);
-                int nulChecks = calls.Count(c => c.Contains("IndexOf", StringComparison.Ordinal) || c.Contains("Contains", StringComparison.Ordinal) || c.Contains("Nul", StringComparison.OrdinalIgnoreCase) || c.Contains("get_Chars", StringComparison.Ordinal));
+                int nulChecks = calls.Count(c => c.Equals("IndexOf", StringComparison.Ordinal) || c.Equals("IndexOfAny", StringComparison.Ordinal) || c.Equals("LastIndexOf", StringComparison.Ordinal) || c.Equals("Contains", StringComparison.Ordinal) || c.Equals("get_Chars", StringComparison.Ordinal));
                 Write($"BITS method={name} ilBytes={il.Length} nulChecks={nulChecks} calls={string.Join(';', calls)}");
             }
             Type? activeds = asm.GetTypes().FirstOrDefault(ty => ty.Name == "Activeds" || ty.FullName == "Interop.Activeds");
