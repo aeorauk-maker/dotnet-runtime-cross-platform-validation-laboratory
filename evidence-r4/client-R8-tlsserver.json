@@ -1,0 +1,195 @@
+{
+  "Tag": "R8",
+  "Mode": "tlsserver",
+  "User": "runnervm8z2it\\eopl425r4u",
+  "Sid": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+  "IsAdmin": false,
+  "IsSystem": false,
+  "Scalar": {},
+  "Counts": {
+    "SERVER_ACCEPT": 20,
+    "SERVER_CANARY_READ": 20
+  },
+  "Items": [
+    {
+      "Key": "",
+      "Index": 0,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:0",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 1,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:1",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 2,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:2",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 3,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:3",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 4,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:4",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 5,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:5",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 6,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:6",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 7,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:7",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 8,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:8",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 9,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:9",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 10,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:10",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 11,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:11",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 12,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:12",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 13,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:13",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 14,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:14",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 15,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:15",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 16,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:16",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 17,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:17",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 18,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:18",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "",
+      "Index": 19,
+      "Fields": {
+        "canary": "EOP425-R4-TLS-CANARY:R8:07e1e1a337e948a5b54c234f9223bdee:19",
+        "tls": "Tls13"
+      },
+      "Blobs": {}
+    }
+  ]
+}

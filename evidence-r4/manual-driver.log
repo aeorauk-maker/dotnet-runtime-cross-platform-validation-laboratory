@@ -1,0 +1,15 @@
+2026-12-28T21:35:14.8237381+00:00 MANUAL_START identity=runnervm8z2it\runneradmin OS=Microsoft Windows NT 10.0.26100.0
+2026-12-28T21:35:16.5911576+00:00 USER_CREATED user=eopl425r4u sid=S-1-5-21-1326781838-1725453237-3268527573-1003 groups=Local Group Memberships      *Users
+2026-12-28T21:35:16.5946091+00:00 MANUAL_TAG tag=M1 guid=d346fe419b34492f8e4ee07b8f0d86bf port=16601
+2026-12-28T21:35:18.8652126+00:00 HEALTH {"identity":"NT AUTHORITY\\SYSTEM","isSystem":true,"guard":"contains","runtime":".NET 11.0.1","pid":8700,"tag":"M1","service":"Eop425R4M1contains"}
+2026-12-28T21:35:37.6450996+00:00 CHECK label=before user=runnervm8z2it\eopl425r4u isAdmin=False isSystem=False open=DENIED:CryptographicException:Keyset does not exist sidInDacl=False sign=DENIED:CryptographicException:Keyset does not exist
+2026-12-28T21:35:38.2041065+00:00 HTTP arm=attack status=200 body={"ok":true,"error":"","guard":"contains","effectivePrefix":"Security Descr","key":"EOP425R4M1Pd346fe419b34492f8e4ee07b8f0d86bf_0"}
+2026-12-28T21:35:38.8598662+00:00 CHECK label=after user=runnervm8z2it\eopl425r4u isAdmin=False isSystem=False open=OK sidInDacl=True sign=SIGNED:64
+2026-12-28T21:35:39.2645063+00:00 HTTP arm=plain status=200 body={"ok":false,"error":"DENIED_NAME","guard":"contains","effectivePrefix":"Security Descr","key":""}
+2026-12-28T21:35:39.8796715+00:00 CHECK label=plain user=runnervm8z2it\eopl425r4u isAdmin=False isSystem=False open=DENIED:CryptographicException:Keyset does not exist sidInDacl=False sign=DENIED:CryptographicException:Keyset does not exist
+2026-12-28T21:35:40.2798153+00:00 HTTP arm=wrong status=200 body={"ok":false,"error":"DENIED_NAME","guard":"contains","effectivePrefix":"Security Descr","key":""}
+2026-12-28T21:35:40.8922352+00:00 CHECK label=wrong user=runnervm8z2it\eopl425r4u isAdmin=False isSystem=False open=DENIED:CryptographicException:Keyset does not exist sidInDacl=False sign=DENIED:CryptographicException:Keyset does not exist
+2026-12-28T21:35:41.3086241+00:00 HTTP arm=safe status=200 body={"ok":true,"error":"","guard":"contains","effectivePrefix":"TenantAllowedMeta","key":"EOP425R4M1Pd346fe419b34492f8e4ee07b8f0d86bf_3"}
+2026-12-28T21:35:41.9282515+00:00 CHECK label=safe user=runnervm8z2it\eopl425r4u isAdmin=False isSystem=False open=DENIED:CryptographicException:Keyset does not exist sidInDacl=False sign=DENIED:CryptographicException:Keyset does not exist
+2026-12-28T21:35:41.9383283+00:00 PART_A PASS | user=runnervm8z2it\eopl425r4u isAdmin=False isSystem=False | before_open=DENIED before_sign=DENIED | attack_http=200 attack_ok=True effectivePrefix='Security Descr' | after_open=OK sidInDacl=True sign=SIGNED | sig_b64_len=88 | plain_http=200 error=DENIED_NAME | plain_open=DENIED | wrong_http=200 error=DENIED_NAME | wrong_open=DENIED | safe_http=200 safe_open=DENIED | errors=0
+2026-12-28T21:35:42.4930191+00:00 MANUAL_CLEANUP services_remaining=0 user=False root=C:\eop425r4

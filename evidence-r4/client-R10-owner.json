@@ -1,0 +1,341 @@
+{
+  "Tag": "R10",
+  "Mode": "owner",
+  "User": "runnervm8z2it\\eopl425r4u",
+  "Sid": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+  "IsAdmin": false,
+  "IsSystem": false,
+  "Scalar": {},
+  "Counts": {
+    "BROKER_OWNER_BEFORE_ERR": 20,
+    "PRE_DENIED": 20,
+    "GRANT_SET": 20,
+    "BROKER_OWNER_AFTER_ERR": 20,
+    "DIRECT_OWNER_SET": 20,
+    "OWNER_READ_USER": 20,
+    "SD_USER_IN_DACL": 20,
+    "SIGNED": 20
+  },
+  "Items": [
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_0",
+      "Index": 0,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "5ZE99YVbkAN03ygs43FpSIyklmpFxjhu3/3y7SYI6nUie2G7EAYq4RsGATg3VtXHqqoiN\u002B/FO\u002B6RMbKegl2\u002B2g=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_1",
+      "Index": 1,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "fq6uAN4qlV1FTCu/44u1xYFEl7nUR4NRUg\u002Bq0jLXtnUbkDPqIP/PsyqFh5x84Znkp8UdHEFBittBrCyCaQcHtg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_2",
+      "Index": 2,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "jZwC1na8\u002BF7FFpXTG6ZUxriOHCnBSpDR\u002BFmOnXUCmcbkIqLyfVQPIArofQMn\u002ByywnheXo4bkphRA5u8sW9zJ0g=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_3",
+      "Index": 3,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "auMRhNZQErwE2ezBY\u002B\u002Bx684bIJHmSrc5kxEImbupClDiYrO2FTcYc\u002BnEvrCjmnqVPjoFOozJBsDuFaFK1hEkBw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_4",
+      "Index": 4,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "JwAo9uUMAffL9uBWjB\u002B1RwopIQK77lmtVRyv0Huazd/ZKKwhnlW8ceja8UjonZIhSWL8rZDu9x01YwrajywOFg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_5",
+      "Index": 5,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "OmWnYtHcrugwtZBbBpEcvR2PJ1GsZ52CxUYRmw4M6pM7btPP3KAsuKufy/68dxN\u002BaFGsoe2o42g7PPwnvrXP5g=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_6",
+      "Index": 6,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "jM2ycdA93ZEpRtNO3ld0uDJvQvlqiB8CC2CzOXO/TfgmO/4hvGdbO9GwjpolVHIcLTLYbSffvd9pIlLWaaEt8Q=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_7",
+      "Index": 7,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "UfeUoDm7YgVPF7yqyiWqP9tMY3N8X3rXiFeA7BnUT32fXdXFGrzcEGOWOdeJSatq3Rpxq/YlsSLba6kKIdc8uQ=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_8",
+      "Index": 8,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "IQGgLI1KXJpucl9axm2lQYcIkU\u002BCudVB3g1yaKAmVIJuwlI/JcVcv/27S7lcVm7MVUVl4en/HyiBle0PMhRZFQ=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_9",
+      "Index": 9,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "H/CS3FB371Qr4sMV8jL7zPH15tA/ZOqR9zdRvAsLlAIUR4OUqcwjlyDtJP2be2P9lcLCs7NhWzoc1Zk1NX802Q=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_10",
+      "Index": 10,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "DpWBqU3DLTqzGYAtrahkEUM07b\u002BtmBhuXsy2p9fJTfcUEDPRoujZQzbbzkW75IK5Hqg9DMOwvZL/8V0VijtPFw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_11",
+      "Index": 11,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "DPTEpdE8zeOr35XkB/ev3/8VkRAlvgH\u002BQp0V94QS8iwh9hKZJ2FIvvyFPlGwDyUuA1ipOhESZ1616z\u002BZxrQfhg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_12",
+      "Index": 12,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "lw7rF/cU0xFgfT\u002BpiN61k5NRzHQh0rNlVzHfjrOWRD59oNGdveX95H/X1u4T8TLbILuEgQ6SVBPMlshlzH4ccw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_13",
+      "Index": 13,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "cSM1WRXQSfq6eH1N5N0BJ6CUSgg3NcOHAVZz4qk8Kbixs4T54ayyLP0p\u002BQAqpAWmhe\u002BrT0D0xm7vqlO0WIZCVQ=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_14",
+      "Index": 14,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "lm5jaLRrG6rQBgAyS5rp3enE1xZP627iYK1QBZfaFboZK5Nd4CvtspeD75MWshtzgyoVGPTZs6Ej\u002BAHUXCJCvw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_15",
+      "Index": 15,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "q7F8nLwqjX1V/dcmDVP/0\u002BtoteT2cZF2hyQp\u002BtSl49C26Yh60gXvNTWLLOJPQiyA0FEhW4SGyncA5THqJn97fw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_16",
+      "Index": 16,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "Gi7Qi/SyJGfa9AYjCf0kTIXOhDXvE6GmWACiCSXcog2le98sf4B7sZCKiXUBjhD75EgarFkYxg2S0KYGN82vGw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_17",
+      "Index": 17,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "9cvJACvo7fYVKEp85NaZp\u002BGT0AZHywfVSA8BN84Pj/Lb555Q8cuWGxbvUDBwqe6TUN0HUihjBGFpXQ5jlMFBiQ=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_18",
+      "Index": 18,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "yNwrKyxQC5ymPaBPgZ\u002BUQLizF\u002Bioi\u002BB2csrLObVVEoGxOeZ6Pfo3JkbtQeLb6gUuHcHhVCDMNcLGYi5skay7tw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R10O07e1e1a337e948a5b54c234f9223bdee_19",
+      "Index": 19,
+      "Fields": {
+        "brokerOwnerBefore": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "grant": "SET",
+        "brokerOwnerAfter": "ERR:CryptographicException:This security ID may not be assigned as the owner of this object.",
+        "directOwner": "SET:ownerinfo",
+        "ownerAfter": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+        "sddlAfter": "O:S-1-5-21-1326781838-1725453237-3268527573-1004G:S-1-5-21-1326781838-1725453237-3268527573-513D:P(A;;0xd01f01ff;;;SY)(A;;0xd01f01ff;;;BA)(A;;0xd01f01ff;;;S-1-5-21-1326781838-1725453237-3268527573-1004)",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "S0gOq79XyPBynf8C5eLXtCjCGVkvvX9TlHGtGWoAwq7mgCnt0MwNAFgx3WGIK1QhDcapyZs4WWO4/lZUg9sqAQ=="
+      }
+    }
+  ]
+}

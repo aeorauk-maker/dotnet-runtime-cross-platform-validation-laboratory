@@ -1,0 +1,8 @@
+{
+  "tag": "M1",
+  "guid": "d346fe419b34492f8e4ee07b8f0d86bf",
+  "service": "Eop425R4M1contains",
+  "port": 16601,
+  "keys": 20,
+  "health": "{\u0022identity\u0022:\u0022NT AUTHORITY\\\\SYSTEM\u0022,\u0022isSystem\u0022:true,\u0022guard\u0022:\u0022contains\u0022,\u0022runtime\u0022:\u0022.NET 11.0.1\u0022,\u0022pid\u0022:8700,\u0022tag\u0022:\u0022M1\u0022,\u0022service\u0022:\u0022Eop425R4M1contains\u0022}"
+}

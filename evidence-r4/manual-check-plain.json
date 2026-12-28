@@ -1,0 +1,23 @@
+{
+  "Tag": "M1",
+  "Mode": "manual-check-plain",
+  "User": "runnervm8z2it\\eopl425r4u",
+  "Sid": "S-1-5-21-1326781838-1725453237-3268527573-1003",
+  "IsAdmin": false,
+  "IsSystem": false,
+  "Scalar": {},
+  "Counts": {},
+  "Items": [
+    {
+      "Key": "EOP425R4M1Pd346fe419b34492f8e4ee07b8f0d86bf_1",
+      "Index": 1,
+      "Fields": {
+        "open": "DENIED:CryptographicException:Keyset does not exist",
+        "sddl": "",
+        "sidInDacl": "False",
+        "sign": "DENIED:CryptographicException:Keyset does not exist"
+      },
+      "Blobs": {}
+    }
+  ]
+}

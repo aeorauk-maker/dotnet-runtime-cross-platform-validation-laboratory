@@ -1,0 +1,2 @@
+SERVICE_INSTALLED Eop425R4M1contains scExit=0
+MANUAL_SETUP_OK keys=20 service=Eop425R4M1contains port=16601 health={"identity":"NT AUTHORITY\\SYSTEM","isSystem":true,"guard":"contains","runtime":".NET 11.0.1","pid":8700,"tag":"M1","service":"Eop425R4M1contains"}

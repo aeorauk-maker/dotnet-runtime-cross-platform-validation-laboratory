@@ -1,0 +1,235 @@
+{
+  "Tag": "R11",
+  "Mode": "fwk",
+  "User": "runnervm8z2it\\eopl425r4u",
+  "Sid": "S-1-5-21-1326781838-1725453237-3268527573-1004",
+  "IsAdmin": false,
+  "IsSystem": false,
+  "Scalar": {},
+  "Counts": {
+    "FWK_ATTACK_SET": 20,
+    "FWK_SIGNED": 20
+  },
+  "Items": [
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_0",
+      "Index": 0,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "UV0nDUTa4kWrS/4ZNef8NFUZJ4jTzkmeN6y8dcLShJ0\u002BztCp0l/OpjExHUoRpkz7jeqL76rEiOG9npW/Dh5JEw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_1",
+      "Index": 1,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "lKNV4VYPrMPf3WxwQTCEOohcWyPhfwhR3PL/yEPup32djh6YRytPH2\u002BR3qmoyKVfqw/OAWoy8HGb3\u002B/lPJGlCw=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_2",
+      "Index": 2,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "lOz211iCOGr5OE2SaTVcwvSC\u002BZLw72\u002BJiGOV2fO7u2jGdbp9gFjRWPKhYuIoNjGVPNQuLf9lZF7N5WRNa8gQtg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_3",
+      "Index": 3,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "B/0iMpzZLeEu5oV9s\u002BGveMvVURh9PBtgiBYO3foUpCBwYnkX\u002BVyMQvYu7bV1onCtSklsa37k8Gcq8knupoxD5g=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_4",
+      "Index": 4,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "F0kb15tESPofRpRnXZMxcx/gsKtnBq1PPl137XiivxWXS9tNUkFwiH993/4u86Pw2L/QK2c\u002BS732HrqSRq1uwQ=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_5",
+      "Index": 5,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "XTpUVUmFp3Xw14iuIMXAFj/uEhlYC2eqc6jfh2ON5jwYVHC2VZvZGFqQHjTliW2rgP4t4M\u002BKqc630xxSm5pOVA=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_6",
+      "Index": 6,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "RpbgbK3VONiRjwKByXhbdrW/l5a1CJs\u002BlqwImIsWA9g\u002B37JPMClqmPw2oLwk6aXceVUDnGUFqJHZZlpm5FR4yA=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_7",
+      "Index": 7,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "bdfKs0idzKFieqH8JDuMjQ1ewKM\u002BwOPdVAijNGEoAv8kL5VPL1c29KFC3Rvg\u002BJRdZ3SWuJSMFWq9\u002BY\u002Bohr4Eog=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_8",
+      "Index": 8,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "8sv/NumWyfR4GS2WnCDUIJKkd7KDVKyMR8V47iMfdohebjM2SWq1gwtpams/4IGAUP2IXyAMPsyPbT7qdF3RTg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_9",
+      "Index": 9,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "c3RMoLc\u002BRkTX6FLqDI4qPouDuPsDz46sWhd0hqI\u002Bcd/WNg2QXdcatSnj5gG\u002BmWwOrQxVyax7pP9ZEqhVzxWuIg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_10",
+      "Index": 10,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "7iRJa4Jbc1s19wDCYpQ1VeaXNuzaYiQ2WMou3rmmeVp9GBM7u3Gaic4/xrIpqlng7S7Uk77AxTHFpACuEm91ew=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_11",
+      "Index": 11,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "bHZiAmvkEim9Ashx9Sw74zLCcICwFl39Lz8APUAq11llrQotByDVYNYKRbVLrOz3aL9KavpQtPD2iJVeWwkzCQ=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_12",
+      "Index": 12,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "yrWNTFyIH3nmazTz9Q3L0rZhZJ\u002Bp3U3dpFBAV6wuvoBPYTYRBRn9Jbp0XXdqkOMHeG0zJSvpStHMUyjHBN/L1w=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_13",
+      "Index": 13,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "tvjGBpG2Cw/zbCMBAxOeNpbzNp\u002BckQ5RnD91agFDiBcPHjv2TzvMo/3EP1BU36SoUbMlph1UpThlEQs9YBLkdQ=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_14",
+      "Index": 14,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "XlZ4PuOSlmmPtb6HHQGuG0BmWwIME\u002BrRaYvqbeYDvO3OK9P8HV3YQQYjI/2khvH\u002BxFob6XgPqSL14RmZa92GVA=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_15",
+      "Index": 15,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "\u002BV4il4v7lsPmb/Whee2eiS/vdVNp9/r6/7T4x7ei8k8Zo2fiyiJxUkGbl1tOy1RGhF5RqIC1Mwd9rIE5nbJcyA=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_16",
+      "Index": 16,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "rww53JyjoCsmAkyAcC1sDfvCZchIG/7PLynNJk3FU2r8aVU07ORT1A7APHTyUcxMcqqfVsdrYNMp2JTQBopxHg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_17",
+      "Index": 17,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "OwYZ42gwww8Krbze5eKAfIYpV5Qu5qr/qv3hDk7C9mMfu1P1QT5nt31DI6CFVg3qiDd0J3dNbKukU7vhWr5dVg=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_18",
+      "Index": 18,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "wH5nLbNMOzXxeL0rPjbQcGNpOqU3xVjdO9jZliVtYqJrXBJqX\u002BVInaIPj9ODAx141YsmPbcMCfJ8mLYpYBt6ug=="
+      }
+    },
+    {
+      "Key": "EOP425R4R11W07e1e1a337e948a5b54c234f9223bdee_19",
+      "Index": 19,
+      "Fields": {
+        "fwk": "OK",
+        "sign": "SIGNED:64"
+      },
+      "Blobs": {
+        "sig": "rYFzoAFSbVkfARe2PQDGKkT5zh0NSPBHQvyPLCOz66ofvzmpT10ts/hTyPmZe39ErgBMIsz0UtSjnpRwvtJ2tQ=="
+      }
+    }
+  ]
+}
