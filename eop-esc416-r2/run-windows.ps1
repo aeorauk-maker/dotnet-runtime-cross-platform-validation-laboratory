@@ -86,13 +86,13 @@ function New-Canaries {
     Set-Content -Path (Join-Path $Root 'share\shared.txt') -Value 'SYNTH-EOP416R2-SHARE' -Encoding ASCII
     & attrib.exe +H (Join-Path $Root 'protected\admin-only\hidden-admin.txt') | Out-Null
 
-    & icacls.exe (Join-Path $Root 'public') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    & icacls.exe (Join-Path $Root 'public') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
     & icacls.exe (Join-Path $Root 'protected') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     & icacls.exe (Join-Path $Root 'protected\admin-only') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     & icacls.exe (Join-Path $Root 'protected\admin-secret.txt') /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
-    & icacls.exe (Join-Path $Root 'protected\system-secret.txt') /inheritance:r /grant:r '*S-1-5-18:F' | Out-Null
+    & icacls.exe (Join-Path $Root 'protected\system-secret.txt') /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
     & icacls.exe (Join-Path $Root 'protected\admin-only\hidden-admin.txt') /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
-    & icacls.exe (Join-Path $Root 'share') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    & icacls.exe (Join-Path $Root 'share') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 
     Remove-Item -Path 'HKLM:\SOFTWARE\EOP416R2' -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -Path 'HKLM:\SOFTWARE\EOP416R2' -Force | Out-Null
