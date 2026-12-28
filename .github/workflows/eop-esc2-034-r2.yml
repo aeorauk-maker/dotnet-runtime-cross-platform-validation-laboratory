@@ -228,18 +228,33 @@ jobs:
         shell: pwsh
         run: |
           $dotnet = (Get-Command dotnet).Source
-          python r2\harness.py --os windows --deploy system --runtime net11.0 --version 11.0.1 --dotnet $dotnet --dll C:\eop034-r2\app\net11.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net11.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net11.0 --out C:\eop034-r2\out\win-system-net11.0.json --port 7411 --provider-port 7412 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-system-net11 --persistence
+          python --version
+          Get-Command python | Select-Object -ExpandProperty Source
+          python -u r2\harness.py --os windows --deploy system --runtime net11.0 --version 11.0.1 --dotnet $dotnet --dll C:\eop034-r2\app\net11.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net11.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net11.0 --out C:\eop034-r2\out\win-system-net11.0.json --port 7411 --provider-port 7412 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-system-net11 --persistence *> C:\eop034-r2\harness-system-net11_0.log
+          $rc = $LASTEXITCODE
+          Write-Host "HARNESS_RC=$rc"
+          Get-Content -Raw C:\eop034-r2\harness-system-net11_0.log
+          exit $rc
       - name: Run net10 SYSTEM arm
         shell: pwsh
         run: |
           $dotnet = (Get-Command dotnet).Source
-          python r2\harness.py --os windows --deploy system --runtime net10.0 --version 10.0.16 --dotnet $dotnet --dll C:\eop034-r2\app\net10.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net10.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net10.0 --out C:\eop034-r2\out\win-system-net10.0.json --port 7421 --provider-port 7422 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-system-net10 --persistence
+          python --version
+          Get-Command python | Select-Object -ExpandProperty Source
+          python -u r2\harness.py --os windows --deploy system --runtime net10.0 --version 10.0.16 --dotnet $dotnet --dll C:\eop034-r2\app\net10.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net10.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net10.0 --out C:\eop034-r2\out\win-system-net10.0.json --port 7421 --provider-port 7422 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-system-net10 --persistence *> C:\eop034-r2\harness-system-net10_0.log
+          $rc = $LASTEXITCODE
+          Write-Host "HARNESS_RC=$rc"
+          Get-Content -Raw C:\eop034-r2\harness-system-net10_0.log
+          exit $rc
       - name: Upload counts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: eop-034-r2-windows-system
-          path: C:\eop034-r2\out\*.json
+          path: |
+            C:\eop034-r2\out\*.json
+            C:\eop034-r2\harness-*.log
+            C:\eop034-r2\work\*\portal-*.log
           if-no-files-found: warn
       - name: Cleanup
         if: always()
@@ -287,18 +302,33 @@ jobs:
         shell: pwsh
         run: |
           $dotnet = (Get-Command dotnet).Source
-          python r2\harness.py --os windows --deploy local --runtime net11.0 --version 11.0.1 --dotnet $dotnet --dll C:\eop034-r2\app\net11.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net11.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net11.0 --out C:\eop034-r2\out\win-svc-net11.0.json --port 7411 --provider-port 7412 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-svc-net11 --persistence
+          python --version
+          Get-Command python | Select-Object -ExpandProperty Source
+          python -u r2\harness.py --os windows --deploy local --runtime net11.0 --version 11.0.1 --dotnet $dotnet --dll C:\eop034-r2\app\net11.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net11.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net11.0 --out C:\eop034-r2\out\win-svc-net11.0.json --port 7411 --provider-port 7412 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-svc-net11 --persistence *> C:\eop034-r2\harness-local-net11_0.log
+          $rc = $LASTEXITCODE
+          Write-Host "HARNESS_RC=$rc"
+          Get-Content -Raw C:\eop034-r2\harness-local-net11_0.log
+          exit $rc
       - name: Run net10 LocalService arm
         shell: pwsh
         run: |
           $dotnet = (Get-Command dotnet).Source
-          python r2\harness.py --os windows --deploy local --runtime net10.0 --version 10.0.16 --dotnet $dotnet --dll C:\eop034-r2\app\net10.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net10.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net10.0 --out C:\eop034-r2\out\win-svc-net10.0.json --port 7421 --provider-port 7422 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-svc-net10 --persistence
+          python --version
+          Get-Command python | Select-Object -ExpandProperty Source
+          python -u r2\harness.py --os windows --deploy local --runtime net10.0 --version 10.0.16 --dotnet $dotnet --dll C:\eop034-r2\app\net10.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net10.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net10.0 --out C:\eop034-r2\out\win-svc-net10.0.json --port 7421 --provider-port 7422 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-svc-net10 --persistence *> C:\eop034-r2\harness-local-net10_0.log
+          $rc = $LASTEXITCODE
+          Write-Host "HARNESS_RC=$rc"
+          Get-Content -Raw C:\eop034-r2\harness-local-net10_0.log
+          exit $rc
       - name: Upload counts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: eop-034-r2-windows-svc
-          path: C:\eop034-r2\out\*.json
+          path: |
+            C:\eop034-r2\out\*.json
+            C:\eop034-r2\harness-*.log
+            C:\eop034-r2\work\*\portal-*.log
           if-no-files-found: warn
       - name: Cleanup
         if: always()

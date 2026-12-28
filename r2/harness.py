@@ -901,4 +901,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    print("HARNESS_BOOT runtime=%s os=%s" % (os.environ.get("RUNNER_OS"), sys.platform), flush=True)
+    try:
+        main()
+    except BaseException as exc:
+        import traceback
+        traceback.print_exc()
+        print("HARNESS_FATAL %r" % (exc,), flush=True)
+        sys.exit(1)
+
