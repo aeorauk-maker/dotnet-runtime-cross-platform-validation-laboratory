@@ -134,15 +134,15 @@ public static class AdldsOps
         catch (Exception ex) { log($"DACL_SET dn={dn} ok=False error={ex.GetType().Name}: {ex.Message}"); }
     }
 
-    public static void AddAce(AdldsSeedConfig cfg, string dn, SecurityIdentifier sid, ActiveDirectoryRights rights, Guid? objectType, Action<string> log, string label)
+    public static void AddAce(AdldsSeedConfig cfg, string dn, SecurityIdentifier sid, ActiveDirectoryRights rights, Guid? objectType, Action<string> log, string label, AccessControlType type = AccessControlType.Allow)
     {
         try
         {
             using var de = new DirectoryEntry($"LDAP://{cfg.Host}:{cfg.Port}/{dn}", null, null, AuthenticationTypes.Secure);
             var sec = de.ObjectSecurity;
             ActiveDirectoryAccessRule rule = objectType.HasValue
-                ? new ActiveDirectoryAccessRule(sid, rights, AccessControlType.Allow, objectType.Value)
-                : new ActiveDirectoryAccessRule(sid, rights, AccessControlType.Allow);
+                ? new ActiveDirectoryAccessRule(sid, rights, type, objectType.Value)
+                : new ActiveDirectoryAccessRule(sid, rights, type);
             sec.AddAccessRule(rule);
             de.ObjectSecurity = sec;
             de.CommitChanges();
@@ -326,8 +326,15 @@ public sealed class AdldsSeedRunner
             LogAcl(_cfg.TenantSecretDn);
             LogAcl(_cfg.AdminSecretDn);
 
-            AdldsOps.SetCustomDacl(_cfg, _cfg.TenantSecretDn, new[] { svcSid, privGroupSid, adminGroupSid }, Log);
-            AdldsOps.SetCustomDacl(_cfg, _cfg.AdminSecretDn, new[] { adminGroupSid, adminUserSid }, Log);
+            var currentUserSid = WindowsIdentity.GetCurrent().User!;
+            AdldsOps.AddAce(_cfg, _cfg.TenantSecretDn, svcSid, ActiveDirectoryRights.GenericRead, null, Log, "tenant_svc_read");
+            AdldsOps.AddAce(_cfg, _cfg.TenantSecretDn, privGroupSid, ActiveDirectoryRights.GenericRead, null, Log, "tenant_privgroup_read");
+            AdldsOps.AddAce(_cfg, _cfg.TenantSecretDn, adminGroupSid, ActiveDirectoryRights.GenericRead, null, Log, "tenant_admingroup_read");
+            AdldsOps.AddAce(_cfg, _cfg.TenantSecretDn, currentUserSid, ActiveDirectoryRights.GenericAll, null, Log, "tenant_labadmin_full");
+            AdldsOps.AddAce(_cfg, _cfg.AdminSecretDn, adminGroupSid, ActiveDirectoryRights.GenericRead, null, Log, "admin_admingroup_read");
+            AdldsOps.AddAce(_cfg, _cfg.AdminSecretDn, adminUserSid, ActiveDirectoryRights.GenericRead, null, Log, "admin_adminuser_read");
+            AdldsOps.AddAce(_cfg, _cfg.AdminSecretDn, currentUserSid, ActiveDirectoryRights.GenericAll, null, Log, "admin_labadmin_full");
+            AdldsOps.AddAce(_cfg, _cfg.AdminSecretDn, svcSid, ActiveDirectoryRights.GenericRead, null, Log, "admin_svc_explicit_deny", AccessControlType.Deny);
             LogAcl(_cfg.TenantSecretDn);
             LogAcl(_cfg.AdminSecretDn);
 
