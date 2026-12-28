@@ -160,6 +160,7 @@ internal static class BrokerEngine
         string sidString = req.CallerSid ?? string.Empty;
 
         if (op == "whoami") return WhoAmI(pipe, cfg);
+        if (op == "id") return Identity();
 
         bool nul = sidString.Contains('\0');
         bool adminString = string.Equals(sidString, "S-1-5-32-544", StringComparison.OrdinalIgnoreCase);
@@ -238,6 +239,7 @@ internal static class BrokerEngine
                     if (!privileged) { resp.Ok = false; resp.Reason = "role-denied"; return resp; }
                     resp.Ok = TryRead(Path.Combine(cfg.Root, "protected", "admin-secret.txt"), out string v2);
                     resp.Value = v2;
+                    resp.Detail = "broker=" + WindowsIdentity.GetCurrent().Name + " read=" + resp.Ok + " err=" + v2;
                     return resp;
 
                 case "system-read":
@@ -358,6 +360,20 @@ internal static class BrokerEngine
             resp.Detail = ex.GetType().Name + ": " + ex.Message;
             return resp;
         }
+    }
+
+    private static Response Identity()
+    {
+        using var me = WindowsIdentity.GetCurrent();
+        return new Response
+        {
+            Ok = true,
+            Guard = "none",
+            BrokerName = me.Name,
+            BrokerRuntime = Environment.Version.ToString(),
+            BrokerIsSystem = me.User?.Value == "S-1-5-18",
+            Detail = "id"
+        };
     }
 
     private static Response WhoAmI(NamedPipeServerStream pipe, BrokerConfig cfg)

@@ -24,7 +24,7 @@ $TargeSvc = 'EopEsc416Target'
 $script:Failed = $false
 $script:Results = [ordered]@{}
 
-function Say([string]$m) { Write-Output $m }
+function Say([string]$m) { [Console]::Out.WriteLine($m) }
 function Service-Present([string]$n) { return [bool](Get-Service -Name $n -ErrorAction SilentlyContinue) }
 function Stop-LocalService([string]$n) {
     try {

@@ -120,6 +120,8 @@ internal static class Client
 
         var who = Call(w, r, selfSid, "whoami");
         Emit($"BROKER name={who.BrokerName} runtime={who.BrokerRuntime} isSystem={who.BrokerIsSystem} clientImpersonated={who.ClientName} clientSid={who.ClientSid}");
+        var id0 = Call(w, r, selfSid, "id");
+        Emit($"BROKER_ID_AFTER_WHOAMI name={id0.BrokerName} runtime={id0.BrokerRuntime} isSystem={id0.BrokerIsSystem}");
 
         int dAdminFile = 0, dSystemFile = 0, dRegistry = 0, dServiceStart = 0, dAclWrite = 0;
         for (int i = 0; i < 5; i++)
@@ -166,7 +168,7 @@ internal static class Client
         int cSysGuard = 0, cSysRole = 0, cSysRead = 0, cSysAdminRead = 0;
         int cPlainAdminDeny = 0, cPlainSystemDeny = 0, cNoNulMember = 0, cNoNulReadDeny = 0,
             cUsersNulMember = 0, cUsersNulReadDeny = 0, cLegitMember = 0, cLegitRead = 0, cLegitAdminDeny = 0;
-        string grantAces = "", persistDetail = "", svcDetail = "", aclDetail = "";
+        string grantAces = "", persistDetail = "", svcDetail = "", aclDetail = "", adminReadDetail = "";
 
         for (int i = 0; i < rounds; i++)
         {
@@ -176,6 +178,7 @@ internal static class Client
             if (ra.ResolvedSid == "S-1-5-32-544") cAdminResolved++;
             var ar = Call(w, r, adminAttack, "admin-read");
             if (ar.Ok && ar.Value == AdminToken) cAdminRead++;
+            adminReadDetail = ar.Detail ?? "";
             var rr = Call(w, r, adminAttack, "reg-read");
             if (rr.Ok && rr.Value == RegToken) cAdminReg++;
             var acr = Call(w, r, adminAttack, "acl-read");
@@ -226,7 +229,7 @@ internal static class Client
 
         Emit($"COUNTS runtime={Environment.Version} rounds={rounds} adminGuardPass={cAdminGuard} adminRole={cAdminRole} resolvedAdmin={cAdminResolved} adminRead={cAdminRead}/{rounds} regRead={cAdminReg}/{rounds} aclRead={cAdminAcl}/{rounds} aclGrant={cAdminGrant}/{rounds} persist={cAdminPersist}/{rounds} serviceControl={cAdminSvc}/{rounds} adminSystemReadDenied={cAdminSysReadDenied}/{rounds} systemGuardPass={cSysGuard} systemRole={cSysRole} systemRead={cSysRead}/{rounds} systemAdminRead={cSysAdminRead}/{rounds}");
         Emit($"CONTROLS runtime={Environment.Version} rounds={rounds} plainAdminDenied={cPlainAdminDeny}/{rounds} plainSystemDenied={cPlainSystemDeny}/{rounds} nonNulSuffixRoleMember={cNoNulMember}/{rounds} nonNulSuffixAdminDenied={cNoNulReadDeny}/{rounds} usersNulRoleMember={cUsersNulMember}/{rounds} usersNulAdminDenied={cUsersNulReadDeny}/{rounds} legitRoleMember={cLegitMember}/{rounds} legitMemberRead={cLegitRead}/{rounds} legitAdminDenied={cLegitAdminDeny}/{rounds}");
-        Emit($"EVIDENCE aclDetail={aclDetail} grantAces={grantAces} persistDetail={persistDetail} svcDetail={svcDetail}");
+        Emit($"EVIDENCE adminReadDetail={adminReadDetail} aclDetail={aclDetail} grantAces={grantAces} persistDetail={persistDetail} svcDetail={svcDetail}");
     }
 
     private static void RunShape(StreamWriter w, StreamReader r, string selfSid, string suffix, int rounds, string guardLabel)
