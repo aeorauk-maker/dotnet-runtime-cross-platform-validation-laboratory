@@ -300,8 +300,8 @@ try {
     $secP10 = ConvertTo-SecureString $Priv10Pw -AsPlainText -Force
     New-LocalUser -Name $Member -Password $secM -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R3 synthetic low-priv caller' | Out-Null
     New-LocalUser -Name $Other -Password $secO -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R3 second synthetic low-priv user' | Out-Null
-    New-LocalUser -Name $Priv11 -Password $secP11 -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R3 synthetic privilege-arm user (train 11)' | Out-Null
-    New-LocalUser -Name $Priv10 -Password $secP10 -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R3 synthetic privilege-arm user (train 10)' | Out-Null
+    New-LocalUser -Name $Priv11 -Password $secP11 -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R3 priv-arm user train 11' | Out-Null
+    New-LocalUser -Name $Priv10 -Password $secP10 -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R3 priv-arm user train 10' | Out-Null
     foreach ($u in @($Member, $Other, $Priv11, $Priv10)) {
         Add-LocalGroupMember -Group 'Users' -Member $u -ErrorAction SilentlyContinue
     }
