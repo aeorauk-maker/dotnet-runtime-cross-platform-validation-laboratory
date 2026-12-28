@@ -115,7 +115,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "REMOTE_WINDOW_START $(date -u +%FT%TZ)"
-          sleep 360
+          sleep 480
           echo "REMOTE_WINDOW_END $(date -u +%FT%TZ)"
       - name: Verify host state and clean up runner artifacts
         if: always()
