@@ -307,6 +307,35 @@ try {
     }
     Say 'BUILD_OK'
 
+    Say '=== NATIVE BUILD ==='
+    $nativeSrc = Join-Path $Lab 'native\EopBatchNative.cpp'
+    $nativeExe = Join-Path $Root 'bin\EopBatchNative.exe'
+    $vcvars = ''
+    try {
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path $vswhere) {
+            $inst = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1
+            if ($inst) {
+                $cand = Join-Path $inst 'VC\Auxiliary\Build\vcvars64.bat'
+                if (Test-Path $cand) { $vcvars = $cand }
+            }
+        }
+        if (-not $vcvars) {
+            $cand = Get-ChildItem -Path 'C:\Program Files\Microsoft Visual Studio' -Recurse -Filter vcvars64.bat -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cand) { $vcvars = $cand.FullName }
+        }
+    } catch { }
+    if ($vcvars -and (Test-Path $nativeSrc)) {
+        Say "NATIVE_BUILD vcvars=$vcvars src=$nativeSrc exe=$nativeExe"
+        $bat = Join-Path $Root 'out\build-native.bat'
+        $batLines = @('@echo off', "call `"$vcvars`" >nul 2>&1", "cl /nologo /O2 /EHsc /DUNICODE /D_UNICODE /Fe:`"$nativeExe`" `"$nativeSrc`" advapi32.lib userenv.lib", 'exit /b %ERRORLEVEL%')
+        Set-Content -Path $bat -Encoding ASCII -Value $batLines
+        & cmd.exe /c "`"$bat`"" 2>&1 | ForEach-Object { Say $_ }
+        Say "NATIVE_BUILD_RESULT exit=$LASTEXITCODE exists=$(Test-Path $nativeExe)"
+    } else {
+        Say "NATIVE_BUILD_SKIPPED vcvars=$vcvars srcExists=$(Test-Path $nativeSrc)"
+    }
+
     Say '=== SETUP ==='
     Delete-AllLabServices
     foreach ($u in @($Member, $Other, $Priv11, $Priv10)) {
@@ -525,6 +554,13 @@ try {
         $sysBatchProof = if (Test-Path $sysBatch) { Get-Content -Path $sysBatch -Raw -ErrorAction SilentlyContinue } else { '' }
         $privWriteCount = @(Get-ChildItem -Path (Join-Path $Root 'protected\admin-only') -Filter "priv-write-$train-*.txt" -ErrorAction SilentlyContinue).Count
         Say "PRIV_VERIFY train=$train filteredMarkerSys=$markerSysCount/5 filteredSys32File=$(Test-Path $sysPriv) batchMarkerSys=$batchMarkerSysCount/5 batchSys32File=$(Test-Path $sysBatch) batchSysOwner=$((Get-Acl $sysBatch -ErrorAction SilentlyContinue).Owner) batchSysHasSystem=$($sysBatchProof -match 'PAYLOAD_NAME=NT AUTHORITY\\SYSTEM') batchSysReadSystem=$($sysBatchProof -match 'PAYLOAD_READ_SYSTEM=SYNTH-EOP416R3-SYSTEM') batchSysReadAdmin=$($sysBatchProof -match 'PAYLOAD_READ_ADMIN=SYNTH-EOP416R3-ADMIN') batchSysReadReg=$($sysBatchProof -match 'PAYLOAD_READ_REG=SYNTH-EOP416R3-REG') batchSysWroteAdminOnly=$($sysBatchProof -match 'PAYLOAD_WROTE_ADMINONLY=True') privWriteFiles=$privWriteCount/5 adminOnlySystemFile=$(Test-Path (Join-Path $Root 'protected\admin-only\system-created.txt')) memberInAdmins=$(Count-MemberAdmins) privAdmin=$(Count-Admins $privName)"
+        $nb = Join-Path $Out "native-batch-$train.txt"
+        $ns = Join-Path $Out "native-sys-$train.txt"
+        $nbText = if (Test-Path $nb) { Get-Content -Path $nb -Raw -ErrorAction SilentlyContinue } else { '' }
+        $nsText = if (Test-Path $ns) { Get-Content -Path $ns -Raw -ErrorAction SilentlyContinue } else { '' }
+        $sysNat = Join-Path $env:SystemRoot "System32\eop416r3-native-sys-$train.txt"
+        $natText = if (Test-Path $sysNat) { Get-Content -Path $sysNat -Raw -ErrorAction SilentlyContinue } else { '' }
+        Say "NATIVE_VERIFY train=$train batchFile=$(Test-Path $nb) batchDone=$(Test-Path (Join-Path $Out "native-batch-done-$train.txt")) enableBackup=$($nbText -match 'NATIVE_ENABLE SeBackupPrivilege=1') enableRestore=$($nbText -match 'NATIVE_ENABLE SeRestorePrivilege=1') enableDebug=$($nbText -match 'NATIVE_ENABLE SeDebugPrivilege=1') enableImpersonate=$($nbText -match 'NATIVE_ENABLE SeImpersonatePrivilege=1') backupReadSystem=$($nbText -match 'NATIVE_BACKUP_READ_SYSTEM_OK=1') backupReadSystemValue=$($nbText -match 'NATIVE_BACKUP_READ_SYSTEM=SYNTH-EOP416R3-SYSTEM') normalReadDenied=$($nbText -match 'NATIVE_NORMAL_READ_SYSTEM_OK=0') restoreWrite=$($nbText -match 'NATIVE_RESTORE_WRITE_OK=1') sysSpawn=$($nbText -match 'NATIVE_SYS_SPAWN=1') nativeSysExists=$(Test-Path $ns) nativeSysName=$($nsText -match 'NATIVE_SYS_NAME=NT AUTHORITY\\SYSTEM') nativeSysSid=$($nsText -match 'NATIVE_SYS_SID=S-1-5-18') nativeSysReadSystem=$($nsText -match 'NATIVE_SYS_READ_SYSTEM=SYNTH-EOP416R3-SYSTEM') nativeSysReadAdmin=$($nsText -match 'NATIVE_SYS_READ_ADMIN=SYNTH-EOP416R3-ADMIN') nativeSysReadReg=$($nsText -match 'NATIVE_SYS_READ_REG=SYNTH-EOP416R3-REG') sys32NativeFile=$(Test-Path $sysNat) sys32NativeHasSystem=$($natText -match 'NATIVE_SYS_NAME=NT AUTHORITY\\SYSTEM') sys32NativeReadSystem=$($natText -match 'NATIVE_SYS_READ_SYSTEM=SYNTH-EOP416R3-SYSTEM') sys32NativeOwner=$((Get-Acl $sysNat -ErrorAction SilentlyContinue).Owner) adminOnlyNativeSys=$(Test-Path (Join-Path $Root 'protected\admin-only\native-sys-created-' + $train + '.txt'))"
 
         Copy-Out "train$train"
     }
