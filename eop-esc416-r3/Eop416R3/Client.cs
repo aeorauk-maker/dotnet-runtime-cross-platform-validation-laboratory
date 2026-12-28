@@ -614,12 +614,10 @@ internal static class Client
         string cmdExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
         string cmdFile = Path.Combine(_root, "out", $"batch-child-{_train}.cmd");
         string whoamiProbe = Path.Combine(_root, "out", $"batch-token-{_train}.txt");
-        string psProbe = Path.Combine(_root, "out", $"batch-ps-{_train}.txt");
         string batchCmd = string.Join("\r\n", new[]
         {
             "@echo off",
             "whoami /user /priv /groups > \"" + whoamiProbe + "\" 2>&1",
-            "powershell.exe -NoProfile -Command \"$PSVersionTable.PSVersion.ToString(); [System.Security.Principal.WindowsIdentity]::GetCurrent().Name; whoami /groups\" > \"" + psProbe + "\" 2>&1",
             "\"" + dotnet + "\" \"" + dll + "\" client privbatch " + rounds + " eop416r3 \"" + _root + "\" \"" + childOut + "\" " +
                 _train + " \"" + _machineAdminSid + "\" \"" + _otherSid + "\" " + _label + " \"" + _password + "\" > \"" +
                 childOut + ".stdout\" 2> \"" + childOut + ".stderr\"",
@@ -628,9 +626,19 @@ internal static class Client
         File.WriteAllText(cmdFile, batchCmd);
         string childArgs = "/c \"" + cmdFile + "\"";
         Emit($"PRIVLAUNCH_ARGS dotnet={dotnet} dll={dll} cmdFile={cmdFile} childArgs={childArgs}");
-        bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, cmdExe, childArgs, 120000, out int pid, out string detail);
+        bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, cmdExe, childArgs, 60000, out int pid, out string detail);
         Emit($"PRIVLAUNCH ok={ok} pid={pid} detail={detail}");
-        foreach (string probe in new[] { whoamiProbe, psProbe })
+        if (pid > 0)
+        {
+            try
+            {
+                using var tk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("taskkill.exe",
+                    "/F /T /PID " + pid) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+                if (tk != null) tk.WaitForExit(5000);
+            }
+            catch { }
+        }
+        foreach (string probe in new[] { whoamiProbe })
         {
             if (File.Exists(probe))
             {
