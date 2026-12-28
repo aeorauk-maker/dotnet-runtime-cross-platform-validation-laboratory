@@ -1,0 +1,54 @@
+name: EOP-416 R1 SecurityIdentifier NUL authorization escalation (inert)
+run-name: "EOP-416 R1 - SID-string NUL: low-priv caller -> LocalSystem SID-authorization service, ACL/registry/service, admin authority, persistence"
+
+# Inert synthetic laboratory only. Loopback/named-pipe local traffic, synthetic
+# canary values, an ephemeral synthetic local account and synthetic local
+# services on a GitHub-hosted runner. No real service, credential, customer
+# data or production system. Nothing is filed, disclosed or merged.
+on:
+  push:
+    branches:
+      - eop-esc416-r1-20261228
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  windows-x64:
+    name: Windows Server 2025 LocalSystem broker + low-priv caller (.NET 11.0.1 / 10.0.16)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the two official SDKs (11.0.101 -> 11.0.1, 10.0.405 -> 10.0.16)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+
+      - name: Run inert Windows lab
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'eop-esc416-r1\out' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'eop-esc416-r1\run-windows.ps1' 2>&1 | Tee-Object -FilePath 'eop-esc416-r1\out\windows.log'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload inert evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc416-r1-windows
+          path: eop-esc416-r1/out/
+          if-no-files-found: warn
+          retention-days: 2
