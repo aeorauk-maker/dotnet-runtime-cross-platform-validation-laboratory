@@ -1,0 +1,652 @@
+name: EOP-L312 GetExport R2
+run-name: EOP-L312 / EOP-549 R2 GetExport NUL - stock Kestrel host, persistent admin, boot persistence, 5 runtime trains
+
+# Owner-only SYNTHETIC/INERT R2 escalation lab for EOP-549 (lane EOP-L276).
+# R2 lane EOP-L312. Stock first-party bug: NativeLibrary.GetExport /
+# TryGetExport pass a managed export name with an embedded NUL to
+# GetProcAddress / dlsym, which consume only the NUL-terminated prefix.
+# The modeled app is a stock ASP.NET Core (Kestrel) minimal-API service that
+# runs as SYSTEM / root, is unauthenticated and accepts any caller-supplied
+# export name plus one caller-supplied string argument. Attacker is a real
+# unprivileged OS account (Windows Users-only caller; Linux non-root caller).
+# Everything is synthetic: local users, synthetic secret, synthetic marker and
+# persistence artifacts. No real Microsoft service, credential, customer data
+# or production system. Nothing is filed or disclosed.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  R2_DAILY_SDK: "12.0.100-alpha.1.26628.107"
+
+jobs:
+  windows:
+    name: EOP-L312 R2 windows ${{ matrix.runs-on }} unpriv caller -> SYSTEM stock Kestrel host
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: windows-2025
+            tags: ['11', '10', '9', '8', '12']
+          - runs-on: windows-11-arm
+            tags: ['11', '10']
+    env:
+      TAGS: ${{ join(matrix.tags, ',') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "WHOAMI=$(whoami)"
+          whoami /groups | Select-String -Pattern 'S-1-5-32-544|S-1-5-32-545'
+          "OS=$([System.Environment]::OSVersion.VersionString) ARCH=$env:PROCESSOR_ARCHITECTURE"
+          & 'C:\Program Files\dotnet\dotnet.exe' --list-sdks
+          & 'C:\Program Files\dotnet\dotnet.exe' --list-runtimes
+
+      - name: Install .NET SDK trains
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          New-Item -ItemType Directory -Force -Path 'C:\eop549\apps' | Out-Null
+          $vers = @{ '11'='11.0.101'; '10'='10.0.405'; '9'='9.0.321'; '8'='8.0.428' }
+          foreach ($tag in $env:TAGS.Split(',')) {
+            if ($tag -eq '12') {
+              try { & $inst -Version $env:R2_DAILY_SDK -InstallDir 'C:\eop549\dotnet12' -NoPath }
+              catch { & $inst -Channel '12.0' -Quality 'daily' -InstallDir 'C:\eop549\dotnet12' -NoPath }
+            } else {
+              & $inst -Version $vers[$tag] -InstallDir "C:\eop549\dotnet$tag" -NoPath
+            }
+            & "C:\eop549\dotnet$tag\dotnet.exe" --list-sdks | Select-Object -Last 1
+            & "C:\eop549\dotnet$tag\dotnet.exe" --list-runtimes | Select-String 'Microsoft\.(NETCore|AspNetCore)\.App' | Select-Object -Last 2
+          }
+
+      - name: Build lab for every runtime train
+        shell: pwsh
+        working-directory: eop-l549-r2/src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tag in $env:TAGS.Split(',')) {
+            $tfm = switch ($tag) { '11' {'net11.0'} '10' {'net10.0'} '9' {'net9.0'} '8' {'net8.0'} '12' {'net12.0'} }
+            Remove-Item -Recurse -Force 'Host\obj','Host\bin','Client\obj','Client\bin' -ErrorAction SilentlyContinue
+            & "C:\eop549\dotnet$tag\dotnet.exe" build 'Host\Host.csproj' -c Release "-p:LabTfm=$tfm" -o "C:\eop549\apps\host$tag" -v q --nologo
+            if ($LASTEXITCODE -ne 0) { throw "host build $tag failed" }
+            & "C:\eop549\dotnet$tag\dotnet.exe" build 'Client\Client.csproj' -c Release "-p:LabTfm=$tfm" -o "C:\eop549\apps\client$tag" -v q --nologo
+            if ($LASTEXITCODE -ne 0) { throw "client build $tag failed" }
+          }
+          Remove-Item -Recurse -Force 'Host\obj','Host\bin','Client\obj','Client\bin' -ErrorAction SilentlyContinue
+          Get-ChildItem 'C:\eop549\apps' | Select-Object -ExpandProperty Name
+
+      - name: Provision low-priv user and protected resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'C:\eop549\vault','C:\eop549\public','C:\eop549\logs' | Out-Null
+          $secret = 'SYNTH-EOP549-R2-ROOT-SECRET-' + [guid]::NewGuid().ToString('N')
+          Set-Content -Path 'C:\eop549\vault\secret.txt' -Value $secret -NoNewline -Encoding ascii
+          icacls 'C:\eop549\vault' /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'BUILTIN\Administrators:(OI)(CI)F' | Out-Null
+          icacls 'C:\eop549\vault\secret.txt' /inheritance:r /grant:r 'SYSTEM:F' 'BUILTIN\Administrators:F' | Out-Null
+          icacls 'C:\eop549\public' /grant 'BUILTIN\Users:(OI)(CI)M' | Out-Null
+          $pw = ConvertTo-SecureString 'Synth-Eop549-R2-Pa55w0rd!' -AsPlainText -Force
+          if (Get-LocalUser -Name 'eop549caller' -ErrorAction SilentlyContinue) { Remove-LocalUser -Name 'eop549caller' }
+          New-LocalUser -Name 'eop549caller' -Password $pw -PasswordNeverExpires -AccountNeverExpires -Description 'SYNTH EOP-549 R2 low-priv caller' | Out-Null
+          Write-Host 'CALLER_USER:'
+          Get-LocalUser -Name 'eop549caller' | Select-Object Name,Enabled,Description | Format-List
+          Write-Host 'CALLER_GROUPS:'
+          $inAdmin = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*\eop549caller' }).Count
+          $inUsers = @(Get-LocalGroupMember -SID 'S-1-5-32-545' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*\eop549caller' }).Count
+          Write-Host "PRE_CALLER_IN_ADMIN=$inAdmin PRE_CALLER_IN_USERS=$inUsers"
+          Write-Host 'ADMIN_MEMBERS:'
+          Get-LocalGroupMember -SID 'S-1-5-32-544' | Select-Object -ExpandProperty Name
+          Write-Host 'VAULT_ACL:'
+          (Get-Acl 'C:\eop549\vault').Access | ForEach-Object { "  " + $_.IdentityReference + " " + $_.FileSystemRights + " " + $_.AccessControlType }
+
+      - name: Start privileged SYSTEM stock Kestrel hosts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseMap = @{ '11'=5601; '10'=5611; '9'=5621; '8'=5631; '12'=5641 }
+          $ports = @()
+          foreach ($tag in $env:TAGS.Split(',')) {
+            $b = $baseMap[$tag]
+            $hosts = @(
+              @{N="Eop549R2H${tag}G";    Port=$b;   Guard='exact';    Api='getexport'},
+              @{N="Eop549R2H${tag}Hard"; Port=$b+1; Guard='hardened'; Api='getexport'},
+              @{N="Eop549R2H${tag}T";    Port=$b+2; Guard='exact';    Api='trygetexport'}
+            )
+            foreach ($h in $hosts) {
+              $arg = "C:\eop549\apps\host$tag\Host.dll --port $($h.Port) --guard $($h.Guard) --api $($h.Api) --bind 0.0.0.0 --log C:\eop549\logs\$($h.N).log"
+              $action = New-ScheduledTaskAction -Execute "C:\eop549\dotnet$tag\dotnet.exe" -Argument $arg
+              $trigger = New-ScheduledTaskTrigger -AtStartup
+              $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+              Register-ScheduledTask -TaskName $h.N -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+              Start-ScheduledTask -TaskName $h.N
+              $ports += $h.Port
+            }
+          }
+          $sarg = "C:\eop549\apps\host10\Host.dll --port 5650 --guard suffix --api getexport --bind 0.0.0.0 --log C:\eop549\logs\Eop549R2HSuffix.log"
+          $saction = New-ScheduledTaskAction -Execute 'C:\eop549\dotnet10\dotnet.exe' -Argument $sarg
+          $strigger = New-ScheduledTaskTrigger -AtStartup
+          $sprincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+          Register-ScheduledTask -TaskName 'Eop549R2HSuffix' -Action $saction -Trigger $strigger -Principal $sprincipal -Force | Out-Null
+          Start-ScheduledTask -TaskName 'Eop549R2HSuffix'
+          $ports += 5650
+          foreach ($p in $ports) {
+            $ok = $false
+            for ($i = 0; $i -lt 120; $i++) {
+              try { $c = New-Object System.Net.Sockets.TcpClient; $c.Connect('127.0.0.1', $p); $c.Close(); $ok = $true; break } catch { Start-Sleep -Milliseconds 500 }
+            }
+            Write-Host "PORT $p listening=$ok"
+            if (-not $ok) { throw "host port $p not listening" }
+          }
+          Get-ScheduledTask -TaskName 'Eop549R2H*' | ForEach-Object {
+            Write-Host ("TASK=" + $_.TaskName + " PRINCIPAL=" + $_.Principal.UserId + " RUNLEVEL=" + $_.Principal.RunLevel + " STATE=" + $_.State)
+          }
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*C:\eop549\apps\host*' } | ForEach-Object {
+            Write-Host ("HOSTPID=" + $_.ProcessId + " OWNER=" + (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User)
+          }
+
+      - name: Run low-privilege callers through every runtime train
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseMap = @{ '11'=5601; '10'=5611; '9'=5621; '8'=5631; '12'=5641 }
+          $tags = $env:TAGS.Split(',')
+          $last = $tags[$tags.Length-1]
+          $pw = ConvertTo-SecureString 'Synth-Eop549-R2-Pa55w0rd!' -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential('.\eop549caller', $pw)
+          foreach ($tag in $tags) {
+            $b = $baseMap[$tag]
+            $a = @("C:\eop549\apps\client$tag\Client.dll",'--label',"win-net$tag",'--rounds','20','--port-exact-get',"$b",'--port-hardened-get',"$($b+1)",'--port-exact-try',"$($b+2)",'--vault','C:\eop549\vault','--secret','C:\eop549\vault\secret.txt','--public','C:\eop549\public')
+            if ($tag -eq '10') { $a += @('--port-suffix-get','5650') }
+            if ($tag -eq $last) { $a += @('--persist','admin') } else { $a += @('--persist','boot') }
+            $p = Start-Process -FilePath "C:\eop549\dotnet$tag\dotnet.exe" -ArgumentList $a -Credential $cred -LoadUserProfile -Wait -PassThru -RedirectStandardOutput "C:\eop549\public\client-net$tag.out" -RedirectStandardError "C:\eop549\public\client-net$tag.err" -WindowStyle Hidden
+            Write-Host "CLIENT net$tag EXIT=$($p.ExitCode)"
+            Get-Content "C:\eop549\public\client-net$tag.out" -Raw
+            if (Test-Path "C:\eop549\public\client-net$tag.err") { Get-Content "C:\eop549\public\client-net$tag.err" -Raw }
+          }
+
+      - name: Admin verification of arms, persistent admin and boot registration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tags = $env:TAGS.Split(',')
+          $last = $tags[$tags.Length-1]
+          $secret = Get-Content 'C:\eop549\vault\secret.txt' -Raw
+          $ver = [ordered]@{}
+          $ver['secretSha256'] = (Get-FileHash 'C:\eop549\vault\secret.txt' -Algorithm SHA256).Hash
+          $ver['secretLength'] = $secret.Length
+          $ver['vaultOwner'] = (Get-Acl 'C:\eop549\vault').Owner
+          $ver['lastTag'] = $last
+          $ver['labels'] = @()
+          foreach ($tag in $tags) {
+            $label = "win-net$tag"
+            $r = [ordered]@{ label = $label; tag = $tag }
+            foreach ($kind in @('get','try')) {
+              $markers = 0; $markerContent = 0; $leaks = 0; $leakMatch = 0
+              $owners = @()
+              for ($i = 0; $i -lt 20; $i++) {
+                $m = "C:\eop549\vault\marker-$label-$kind-$i.txt"
+                $l = "C:\eop549\public\leak-$label-$kind-$i.txt"
+                if (Test-Path $m) {
+                  $markers++
+                  $tok = "SYNTH-EOP549-R2-$label-$($kind.ToUpper())-$i"
+                  if ((Get-Content $m -Raw).Trim() -eq $tok) { $markerContent++ }
+                  $o = (Get-Acl $m).Owner
+                  if ($owners -notcontains $o) { $owners += $o }
+                }
+                if (Test-Path $l) {
+                  $leaks++
+                  if ((Get-Content $l -Raw) -eq $secret) { $leakMatch++ }
+                }
+              }
+              $r["markers_$kind"] = $markers
+              $r["markerContent_$kind"] = $markerContent
+              $r["leaks_$kind"] = $leaks
+              $r["leakSecretMatch_$kind"] = $leakMatch
+              $r["markerOwners_$kind"] = $owners
+            }
+            if ($tag -eq '10') {
+              $sm=0; $sc=0; $sl=0; $slm=0; $owners=@()
+              for ($i = 0; $i -lt 20; $i++) {
+                $m = "C:\eop549\vault\marker-$label-suffix-$i.txt"
+                $l = "C:\eop549\public\leak-$label-suffix-$i.txt"
+                if (Test-Path $m) {
+                  $sm++
+                  if ((Get-Content $m -Raw).Trim() -eq "SYNTH-EOP549-R2-$label-SUFFIX-$i") { $sc++ }
+                  $o = (Get-Acl $m).Owner
+                  if ($owners -notcontains $o) { $owners += $o }
+                }
+                if (Test-Path $l) { $sl++; if ((Get-Content $l -Raw) -eq $secret) { $slm++ } }
+              }
+              $r['markers_suffix'] = $sm
+              $r['markerContent_suffix'] = $sc
+              $r['leaks_suffix'] = $sl
+              $r['leakSecretMatch_suffix'] = $slm
+              $r['markerOwners_suffix'] = $owners
+              $r['deniedSuffixFiles'] = (Get-ChildItem 'C:\eop549\public' -Filter "denied-suffix-$label-*" -ErrorAction SilentlyContinue).Count
+            }
+            $r['deniedPlainFiles'] = (Get-ChildItem 'C:\eop549\public' -Filter "denied-plain-$label-*" -ErrorAction SilentlyContinue).Count
+            $r['deniedHardFiles'] = (Get-ChildItem 'C:\eop549\public' -Filter "denied-hard-$label-*" -ErrorAction SilentlyContinue).Count
+            $ver['labels'] += $r
+          }
+          $ver['callerInAdministratorsNow'] = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*\eop549caller' }).Count
+          $ver['adminTaskName'] = "Eop549R2Adm-win-net$last"
+          $at = Get-ScheduledTask -TaskName $ver['adminTaskName'] -ErrorAction SilentlyContinue
+          if ($at) {
+            $ver['adminTaskExists'] = $true
+            $ver['adminTaskRunLevel'] = $at.Principal.RunLevel.ToString()
+            $ver['adminTaskUser'] = $at.Principal.UserId
+            $ver['adminTaskState'] = $at.State.ToString()
+          } else { $ver['adminTaskExists'] = $false }
+          $ap = "C:\eop549\vault\adminproof-win-net$last.txt"
+          $ver['adminProofExists'] = Test-Path $ap
+          if (Test-Path $ap) {
+            $txt = Get-Content $ap -Raw
+            $ver['adminProofHasAdminsSid'] = $txt -match 'S-1-5-32-544'
+            $ver['adminProofHasSecret'] = $txt.Contains($secret)
+            $ver['adminProofOwner'] = (Get-Acl $ap).Owner
+            $ver['adminProofSnippet'] = ($txt -split "`n" | Select-String -Pattern 'S-1-5-32-544|Mandatory Label|SYNTH-EOP549-R2' | Select-Object -First 4 | ForEach-Object { $_.ToString().Trim() }) -join ' | '
+          }
+          foreach ($n in @('Eop549R2BootHost','Eop549R2BootProof')) {
+            $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+            $ver["task_${n}_exists"] = [bool]$t
+            if ($t) {
+              $ver["task_${n}_principal"] = $t.Principal.UserId
+              $ver["task_${n}_runlevel"] = $t.Principal.RunLevel.ToString()
+              $ver["task_${n}_trigger"] = ($t.Triggers | ForEach-Object { $_.CimClass.CimClassName }) -join ','
+            }
+          }
+          $ver | ConvertTo-Json -Depth 8 | Set-Content 'C:\eop549\public\admin-verify.json' -Encoding utf8
+          Get-Content 'C:\eop549\public\admin-verify.json' -Raw
+
+      - name: Stop all hosts then prove the boot-registered SYSTEM host path still works
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pw = ConvertTo-SecureString 'Synth-Eop549-R2-Pa55w0rd!' -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential('.\eop549caller', $pw)
+          $ver = [ordered]@{}
+          Get-ScheduledTask -TaskName 'Eop549R2H*' -ErrorAction SilentlyContinue | ForEach-Object {
+            Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
+          }
+          Start-Sleep -Seconds 2
+          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*C:\eop549\apps\host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Start-Sleep -Seconds 2
+          $ver['hostTasksLeft'] = @(Get-ScheduledTask -TaskName 'Eop549R2H*' -ErrorAction SilentlyContinue).Count
+          $ver['hostProcsLeft'] = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*C:\eop549\apps\host*' }).Count
+          Start-ScheduledTask -TaskName 'Eop549R2BootHost'
+          $ok = $false
+          for ($i = 0; $i -lt 120; $i++) {
+            try { $c = New-Object System.Net.Sockets.TcpClient; $c.Connect('127.0.0.1', 5530); $c.Close(); $ok = $true; break } catch { Start-Sleep -Milliseconds 500 }
+          }
+          $ver['bootHostRegisteredOnStartTaskStarted'] = $true
+          $ver['bootHostListening5530'] = $ok
+          if (-not $ok) { throw 'boot host task did not listen on 5530' }
+          $a = @('C:\eop549\apps\client10\Client.dll','--mode','probe','--label','win-bootprobe','--port-exact-get','5530','--vault','C:\eop549\vault','--secret','C:\eop549\vault\secret.txt','--public','C:\eop549\public','--require-denied','false')
+          $p = Start-Process -FilePath 'C:\eop549\dotnet10\dotnet.exe' -ArgumentList $a -Credential $cred -LoadUserProfile -Wait -PassThru -RedirectStandardOutput 'C:\eop549\public\probe-win-bootprobe.out' -RedirectStandardError 'C:\eop549\public\probe-win-bootprobe.err' -WindowStyle Hidden
+          $ver['bootProbeExit'] = $p.ExitCode
+          Get-Content 'C:\eop549\public\probe-win-bootprobe.out' -Raw
+          $ver['bootProbeMarkerExists'] = Test-Path 'C:\eop549\vault\probe-win-bootprobe.txt'
+          $ver['bootProbeLeakExists'] = Test-Path 'C:\eop549\public\leak-win-bootprobe.txt'
+          if (Test-Path 'C:\eop549\vault\probe-win-bootprobe.txt') { $ver['bootProbeMarkerOwner'] = (Get-Acl 'C:\eop549\vault\probe-win-bootprobe.txt').Owner }
+          if (Test-Path 'C:\eop549\public\leak-win-bootprobe.txt') {
+            $secret = Get-Content 'C:\eop549\vault\secret.txt' -Raw
+            $ver['bootProbeLeakMatchesSecret'] = ((Get-Content 'C:\eop549\public\leak-win-bootprobe.txt' -Raw) -eq $secret)
+          }
+          Start-ScheduledTask -TaskName 'Eop549R2BootProof'
+          Start-Sleep -Seconds 6
+          $ver['bootProofExists'] = Test-Path 'C:\eop549\vault\bootproof.txt'
+          if (Test-Path 'C:\eop549\vault\bootproof.txt') {
+            $ver['bootProof'] = (Get-Content 'C:\eop549\vault\bootproof.txt' -Raw).Trim()
+            $ver['bootProofOwner'] = (Get-Acl 'C:\eop549\vault\bootproof.txt').Owner
+          }
+          $ver['note'] = 'Windows has no reboot in this lab: ONSTART tasks are registered; the boot host task was started manually after all initial hosts were removed. Actual Windows reboot persistence is REASONED, not RUN.'
+          $ver | ConvertTo-Json -Depth 8 | Set-Content 'C:\eop549\public\persist-verify.json' -Encoding utf8
+          Get-Content 'C:\eop549\public\persist-verify.json' -Raw
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-l312-r2-${{ matrix.runs-on }}
+          path: |
+            C:\eop549\public\client-net*.out
+            C:\eop549\public\client-net*.err
+            C:\eop549\public\admin-verify.json
+            C:\eop549\public\persist-verify.json
+            C:\eop549\public\probe-win-bootprobe.out
+            C:\eop549\public\probe-win-bootprobe.err
+            C:\eop549\logs\*.log
+          if-no-files-found: warn
+
+      - name: Cleanup
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ScheduledTask -TaskName 'Eop549R2*' -ErrorAction SilentlyContinue | ForEach-Object {
+            Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
+          }
+          if (Get-LocalUser -Name 'eop549caller' -ErrorAction SilentlyContinue) { Remove-LocalUser -Name 'eop549caller' -ErrorAction SilentlyContinue }
+          foreach ($tag in @('11','10','9','8','12')) {
+            if (Test-Path "C:\eop549\dotnet$tag\dotnet.exe") { & "C:\eop549\dotnet$tag\dotnet.exe" build-server shutdown 2>$null }
+          }
+          Get-Process dotnet -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          Remove-Item -Recurse -Force 'C:\eop549' -ErrorAction SilentlyContinue
+          Write-Host ("CLEAN_TASKS=" + @(Get-ScheduledTask -TaskName 'Eop549R2*' -ErrorAction SilentlyContinue).Count)
+          Write-Host ("CLEAN_USER=" + [bool](Get-LocalUser -Name 'eop549caller' -ErrorAction SilentlyContinue))
+          Write-Host ("CLEAN_DIR=" + (Test-Path 'C:\eop549'))
+
+  linux:
+    name: EOP-L312 R2 linux ${{ matrix.runs-on }} unpriv caller -> root stock Kestrel host
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: ubuntu-latest
+            tags: ['11', '10', '9', '8', '12']
+          - runs-on: ubuntu-24.04-arm
+            tags: ['11', '10']
+    env:
+      TAGS: ${{ join(matrix.tags, ' ') }}
+      DOTNET_CLI_HOME: /tmp/eop549-cli-home
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          id
+          sudo -n id -u
+          uname -a
+          cat /etc/os-release
+          dotnet --version 2>/dev/null || true
+
+      - name: Install .NET SDK trains
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          sudo -n mkdir -p /opt/eop549
+          sudo -n chown "$(id -u):$(id -g)" /opt/eop549
+          for tag in $TAGS; do
+            case $tag in
+              11) ver=11.0.101 ;;
+              10) ver=10.0.405 ;;
+              9)  ver=9.0.321 ;;
+              8)  ver=8.0.428 ;;
+              12) ver=$R2_DAILY_SDK ;;
+            esac
+            if [ "$tag" = "12" ]; then
+              sudo -n bash /tmp/dotnet-install.sh --version "$ver" --install-dir /opt/eop549/dotnet12 --no-path || \
+              sudo -n bash /tmp/dotnet-install.sh --channel 12.0 --quality daily --install-dir /opt/eop549/dotnet12 --no-path
+            else
+              sudo -n bash /tmp/dotnet-install.sh --version "$ver" --install-dir "/opt/eop549/dotnet$tag" --no-path
+            fi
+            /opt/eop549/dotnet$tag/dotnet --list-sdks | tail -1
+            /opt/eop549/dotnet$tag/dotnet --list-runtimes | grep 'Microsoft.AspNetCore.App' | tail -1
+          done
+          sudo -n chmod -R a+rX /opt/eop549/dotnet*
+
+      - name: Build lab for every runtime train
+        shell: bash
+        working-directory: eop-l549-r2/src
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/eop549/apps "$DOTNET_CLI_HOME"
+          for tag in $TAGS; do
+            case $tag in
+              11) tfm=net11.0 ;;
+              10) tfm=net10.0 ;;
+              9)  tfm=net9.0 ;;
+              8)  tfm=net8.0 ;;
+              12) tfm=net12.0 ;;
+            esac
+            rm -rf Host/obj Host/bin Client/obj Client/bin
+            /opt/eop549/dotnet$tag/dotnet build Host/Host.csproj -c Release -p:LabTfm=$tfm -o /opt/eop549/apps/host$tag -v q --nologo
+            /opt/eop549/dotnet$tag/dotnet build Client/Client.csproj -c Release -p:LabTfm=$tfm -o /opt/eop549/apps/client$tag -v q --nologo
+          done
+          rm -rf Host/obj Host/bin Client/obj Client/bin
+          chmod -R a+rX /opt/eop549/apps
+          ls /opt/eop549/apps
+
+      - name: Provision low-priv user and protected resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n mkdir -p /opt/eop549/vault /opt/eop549/public /opt/eop549/logs
+          SECRET="SYNTH-EOP549-R2-ROOT-SECRET-$(openssl rand -hex 12)"
+          sudo -n bash -c "printf '%s' '$SECRET' > /opt/eop549/vault/secret.txt"
+          sudo -n chmod 600 /opt/eop549/vault/secret.txt
+          sudo -n chmod 700 /opt/eop549/vault
+          sudo -n chmod 777 /opt/eop549/public
+          sudo -n chmod 755 /opt/eop549/logs
+          if ! id eop549caller >/dev/null 2>&1; then sudo -n useradd -m -s /bin/bash eop549caller; fi
+          id eop549caller
+          groups eop549caller
+          sudo -n python3 eop-l549-r2/verify_linux.py --phase pre --tags "$(echo $TAGS | tr ' ' ',')" | tee /opt/eop549/public/admin-pre.json
+
+      - name: Start root stock Kestrel hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          start_host() {
+            local tag=$1 port=$2 guard=$3 api=$4 name=$5
+            sudo -n bash -c "DOTNET_CLI_HOME=/tmp/eop549-cli-home setsid nohup /opt/eop549/dotnet${tag}/dotnet /opt/eop549/apps/host${tag}/Host.dll --port ${port} --guard ${guard} --api ${api} --bind 0.0.0.0 --log /opt/eop549/logs/${name}.log > /opt/eop549/logs/${name}.stdout 2>&1 < /dev/null &"
+          }
+          ports=""
+          for tag in $TAGS; do
+            case $tag in
+              11) b=5601 ;;
+              10) b=5611 ;;
+              9)  b=5621 ;;
+              8)  b=5631 ;;
+              12) b=5641 ;;
+            esac
+            start_host "$tag" "$b"     exact    getexport    "host${tag}-get"
+            start_host "$tag" "$((b+1))" hardened getexport  "host${tag}-hard"
+            start_host "$tag" "$((b+2))" exact    trygetexport "host${tag}-try"
+            ports="$ports $b $((b+1)) $((b+2))"
+          done
+          start_host 10 5650 suffix getexport "host10-suffix"
+          ports="$ports 5650"
+          for p in $ports; do
+            ok=0
+            for i in $(seq 1 120); do
+              if (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null; then exec 3<&-; exec 3>&-; ok=1; break; fi
+              sleep 0.5
+            done
+            echo "PORT $p listening=$ok"
+            test "$ok" = 1
+          done
+          sleep 1
+          echo '--- host process identities (must be root) ---'
+          pgrep -af '/opt/eop549/apps/host' || true
+          for f in /opt/eop549/logs/host*.log; do echo "== $f"; head -1 "$f"; done
+
+      - name: Run low-privilege callers through every runtime train
+        shell: bash
+        run: |
+          set -uo pipefail
+          for tag in $TAGS; do
+            case $tag in
+              11) b=5601 ;;
+              10) b=5611 ;;
+              9)  b=5621 ;;
+              8)  b=5631 ;;
+              12) b=5641 ;;
+            esac
+            extra=""
+            if [ "$tag" = "10" ]; then extra="--port-suffix-get 5650"; fi
+            sudo -u eop549caller -n env HOME=/home/eop549caller /opt/eop549/dotnet$tag/dotnet /opt/eop549/apps/client$tag/Client.dll --label linux-net$tag --rounds 20 --port-exact-get $b --port-hardened-get $((b+1)) --port-exact-try $((b+2)) $extra --vault /opt/eop549/vault --secret /opt/eop549/vault/secret.txt --public /opt/eop549/public > /opt/eop549/public/client-net$tag.out 2> /opt/eop549/public/client-net$tag.err
+            echo "CLIENT net$tag EXIT=$?"
+            cat /opt/eop549/public/client-net$tag.out
+            cat /opt/eop549/public/client-net$tag.err >&2 || true
+          done
+
+      - name: Admin verification of arms and installed persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n python3 eop-l549-r2/verify_linux.py --phase post --tags "$(echo $TAGS | tr ' ' ',')" | tee /opt/eop549/public/admin-post.json
+
+      - name: Stop all hosts then start the boot-registered root host
+        shell: bash
+        run: |
+          set -uo pipefail
+          sudo -n pkill -f '/opt/eop549/apps/host' || true
+          sleep 2
+          echo "HOSTS_LEFT_BEFORE_BOOT_START=$(pgrep -af '/opt/eop549/apps/host' | grep -vc 'boothost' || true)"
+          sudo -n systemctl daemon-reload
+          sudo -n systemctl start eop549r2-boothost.service
+          ok=0
+          for i in $(seq 1 120); do
+            if (exec 3<>/dev/tcp/127.0.0.1/5530) 2>/dev/null; then exec 3<&-; exec 3>&-; ok=1; break; fi
+            sleep 0.5
+          done
+          echo "BOOTHOST_LISTENING=$ok"
+          test "$ok" = 1
+          sudo -n pgrep -af '/opt/eop549/apps/host' || true
+          for f in /opt/eop549/logs/boothost.log; do [ -f "$f" ] && head -1 "$f"; done
+
+      - name: Prove post-removal re-entry and a separate-network-namespace caller
+        shell: bash
+        run: |
+          set -uo pipefail
+          sudo -u eop549caller -n env HOME=/home/eop549caller /opt/eop549/dotnet10/dotnet /opt/eop549/apps/client10/Client.dll --mode probe --label linux-bootprobe --host 127.0.0.1 --port-exact-get 5530 --vault /opt/eop549/vault --secret /opt/eop549/vault/secret.txt --public /opt/eop549/public > /opt/eop549/public/probe-linux-bootprobe.out 2> /opt/eop549/public/probe-linux-bootprobe.err
+          echo "BOOTPROBE_EXIT=$?"
+          cat /opt/eop549/public/probe-linux-bootprobe.out
+          set +e
+          sudo -n ip netns add eop549r2ns
+          sudo -n ip link add eop549r2h type veth peer name eop549r2n
+          sudo -n ip link set eop549r2n netns eop549r2ns
+          sudo -n ip addr add 10.211.0.1/24 dev eop549r2h
+          sudo -n ip link set eop549r2h up
+          sudo -n ip netns exec eop549r2ns ip addr add 10.211.0.2/24 dev eop549r2n
+          sudo -n ip netns exec eop549r2ns ip link set eop549r2n up
+          sudo -n ip netns exec eop549r2ns ip link set lo up
+          sudo -n ip netns exec eop549r2ns ip route add default via 10.211.0.1
+          sudo -n ip netns exec eop549r2ns ip -4 addr show eop549r2n | tee /opt/eop549/public/netns-addr.txt
+          sudo -n ip netns exec eop549r2ns sudo -u eop549caller -n env HOME=/home/eop549caller /opt/eop549/dotnet10/dotnet /opt/eop549/apps/client10/Client.dll --mode probe --label linux-netns --host 10.211.0.1 --port-exact-get 5530 --vault /opt/eop549/vault --secret /opt/eop549/vault/secret.txt --public /opt/eop549/public > /opt/eop549/public/probe-linux-netns.out 2> /opt/eop549/public/probe-linux-netns.err
+          echo "NETNS_PROBE_EXIT=$?"
+          cat /opt/eop549/public/probe-linux-netns.out 2>/dev/null
+          sudo -n ip netns exec eop549r2ns id > /opt/eop549/public/netns-id.txt 2>&1
+          set -e
+          sudo -n systemctl start eop549r2-bootproof.service
+          sleep 2
+          cat /opt/eop549/vault/bootproof.txt 2>/dev/null || echo NO_BOOTPROOF_YET
+          sudo -n python3 eop-l549-r2/verify_linux.py --phase persist --probes linux-bootprobe,linux-netns | tee /opt/eop549/public/admin-persist.json
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-l312-r2-${{ matrix.runs-on }}
+          path: |
+            /opt/eop549/public/client-net*.out
+            /opt/eop549/public/client-net*.err
+            /opt/eop549/public/admin-pre.json
+            /opt/eop549/public/admin-post.json
+            /opt/eop549/public/admin-persist.json
+            /opt/eop549/public/probe-linux-bootprobe.out
+            /opt/eop549/public/probe-linux-bootprobe.err
+            /opt/eop549/public/probe-linux-netns.out
+            /opt/eop549/public/probe-linux-netns.err
+            /opt/eop549/public/netns-addr.txt
+            /opt/eop549/public/netns-id.txt
+            /opt/eop549/logs/*.log
+          if-no-files-found: warn
+
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          sudo -n pkill -f '/opt/eop549/apps/host' || true
+          sudo -n ip netns del eop549r2ns 2>/dev/null || true
+          sudo -n ip link del eop549r2h 2>/dev/null || true
+          sudo -n systemctl disable eop549r2-boothost.service eop549r2-bootproof.service >/dev/null 2>&1 || true
+          sudo -n rm -f /etc/systemd/system/eop549r2-boothost.service /etc/systemd/system/eop549r2-bootproof.service /etc/sudoers.d/eop549r2 /usr/local/bin/eop549r2rootshell || true
+          sudo -n systemctl daemon-reload || true
+          sudo -n userdel -r eop549caller 2>/dev/null || true
+          sudo -n rm -rf /opt/eop549 || true
+          echo "TASKS_LEFT=$(pgrep -af '/opt/eop549/apps/host' | wc -l)"
+          echo "SUDOERS_LEFT=$(test -e /etc/sudoers.d/eop549r2 && echo yes || echo no)"
+          echo "SETUID_LEFT=$(test -e /usr/local/bin/eop549r2rootshell && echo yes || echo no)"
+          echo "UNITS_LEFT=$(test -e /etc/systemd/system/eop549r2-boothost.service && echo yes || echo no)"
+          echo "USER_LEFT=$(id eop549caller 2>/dev/null && echo yes || echo no)"
+          echo "DIR_LEFT=$(test -d /opt/eop549 && echo yes || echo no)"
+
+  fixed-bits:
+    name: EOP-L312 R2 fixed-bits source check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare NativeLibrary.cs on main and every release branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/nl && cd /tmp/nl
+          # release/8.0 and release/9.0 are no longer published as heads on dotnet/runtime
+          # (8.0.34 and 9.0.23 are exercised live in the platform jobs). The three live
+          # refs below are checked.
+          for ref in main release/11.0 release/10.0; do
+            f=$(echo "$ref" | tr '/' '_')
+            curl -sSf --retry 5 --retry-all-errors --retry-delay 2 -o "NativeLibrary-$f.cs" "https://raw.githubusercontent.com/dotnet/runtime/$ref/src/libraries/System.Private.CoreLib/src/System/Runtime/InteropServices/NativeLibrary.cs"
+            commit=$(git ls-remote https://github.com/dotnet/runtime "refs/heads/$ref" | cut -f1)
+            sha=$(sha256sum "NativeLibrary-$f.cs" | cut -d' ' -f1)
+            echo "REF=$ref COMMIT=$commit FILE_SHA256=$sha"
+          done
+          python3 - <<'PY'
+          import glob
+          for path in sorted(glob.glob('/tmp/nl/NativeLibrary-*.cs')):
+              s = open(path, encoding='utf-8').read()
+              def body(sig):
+                  i = s.index(sig)
+                  j = s.index('{', i)
+                  depth = 0
+                  for k in range(j, len(s)):
+                      if s[k] == '{':
+                          depth += 1
+                      elif s[k] == '}':
+                          depth -= 1
+                          if depth == 0:
+                              return s[j:k]
+                  return ''
+              ge = body('public static IntPtr GetExport(IntPtr handle, string name)')
+              te = body('public static bool TryGetExport(IntPtr handle, string name, out IntPtr address)')
+              nul = "Contains('\\0')"
+              print("%s GetExport_NUL_check=%s TryGetExport_NUL_check=%s GetExport_only_null_checks=%s TryGetExport_only_null_checks=%s" % (
+                  path, nul in ge, nul in te,
+                  ('ArgumentException' not in ge) and ('GetSymbol' in ge),
+                  ('ArgumentException' not in te) and ('GetSymbol' in te)))
+              print("  GetExport_BODY=" + ' '.join(ge.split())[:240])
+              print("  TryGetExport_BODY=" + ' '.join(te.split())[:240])
+          PY
