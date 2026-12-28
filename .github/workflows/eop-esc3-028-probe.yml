@@ -1,0 +1,30 @@
+name: EOP-ESC3-028 inert runner probe
+run-name: EOP-ESC3-028 inert runner probe - systemd and cron availability
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe systemd, cron and sudo
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "UID=$(id -u) USER=$(id -un)"
+          uname -a
+          head -3 /etc/os-release
+          command -v systemctl || true
+          systemctl is-system-running 2>&1 || true
+          ps -p 1 -o pid,comm,args || true
+          pgrep -a cron || true
+          pgrep -a systemd || true
+          command -v crontab || true
+          command -v at || true
+          command -v atd || true
+          sudo -n true && echo SUDO_OK
+          sudo -n systemctl is-system-running 2>&1 || true
+          sudo -n systemctl list-timers --all --no-pager 2>&1 | head -5 || true
+          echo PROBE_DONE
