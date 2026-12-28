@@ -55,13 +55,14 @@ function Reset-State {
     Remove-Task 'Eop416R1Elevated'
     try { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Eop416R1' -ErrorAction SilentlyContinue } catch { }
     if (Test-Path (Join-Path $Root 'share')) {
+        & icacls.exe (Join-Path $Root 'share') /remove '*S-1-5-32-544' | Out-Null
         & icacls.exe (Join-Path $Root 'share') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
     }
     foreach ($f in @('persist.txt', 'target-started.txt', 'elevated-groups.txt')) {
         $p = Join-Path $Root $f
         if (Test-Path $p) { Remove-Item -Force $p -ErrorAction SilentlyContinue }
     }
-    Get-ChildItem -Path $Out -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -Path $Out -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'identity.json' } | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 function Set-Guard([string]$train, [string]$guard) {
     $cfg = [ordered]@{ guard = $guard; pipe = 'eop416'; root = $Root; allowedSuffix = $script:AllowedSuffix }
