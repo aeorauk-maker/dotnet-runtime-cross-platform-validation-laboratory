@@ -75,7 +75,7 @@ jobs:
         run: |
           set -uo pipefail
           export EOP_EXPECT_USER="$(id -un)"
-          ${{ matrix.py }} r3/eop-esc3-022/driver.py --platform ${{ matrix.platform }} --tfm "${{ matrix.tfm }}" --rounds 10 --evidence "r3/eop-esc3-022/evidence/eop022-r3-${{ matrix.platform }}-${{ matrix.tfm }}.json" 2>&1 | tee "r3/eop-esc3-022/evidence/log-${{ matrix.platform }}-${{ matrix.tfm }}.txt"
+          ${{ matrix.py }} r3/eop-esc3-022/driver.py --platform ${{ matrix.platform }} --tfm "${{ matrix.tfm }}" --rounds 20 --evidence "r3/eop-esc3-022/evidence/eop022-r3-${{ matrix.platform }}-${{ matrix.tfm }}.json" 2>&1 | tee "r3/eop-esc3-022/evidence/log-${{ matrix.platform }}-${{ matrix.tfm }}.txt"
           exit ${PIPESTATUS[0]}
       - name: Upload evidence
         if: always()

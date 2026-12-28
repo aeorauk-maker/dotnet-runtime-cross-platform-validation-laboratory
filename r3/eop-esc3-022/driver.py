@@ -964,6 +964,31 @@ def main():
             if downstream:
                 downstream.stop()
                 downstream = None
+
+            if not args.skip_controls:
+                # Same app without ResponseCompression: exact Vary: * is enforced.
+                expc = make_expected()
+                expc["probe_user"] = runner_user
+                appc = App(f"{run_id}-ctl", args.tfm, 6126, "none", WORK / f"data-{run_id}-ctl", expc, root=False).start()
+                try:
+                    c = Client(6126)
+                    rec = Rec("no_compression_control", args.rounds)
+                    control_rounds(c, expc["EOP_LOGIN_KEY"], expected_view(expc), args.rounds, "ctl", rec)
+                    results["phases"]["no_compression_control"] = rec.to_dict()
+                finally:
+                    appc.stop()
+
+                # Stock CORS with two origins appends Vary: Origin at OnStarting after the cache decision.
+                expk = make_expected()
+                expk["probe_user"] = runner_user
+                appk = App(f"{run_id}-cors", args.tfm, 6124, "cors", WORK / f"data-{run_id}-cors", expk, root=False).start()
+                try:
+                    c = Client(6124)
+                    rec = Rec("stock_cors_control", args.rounds)
+                    cors_control(c, expk["EOP_LOGIN_KEY"], args.rounds, "cors", rec)
+                    results["phases"]["stock_cors_control"] = rec.to_dict()
+                finally:
+                    appk.stop()
         else:
             exp = make_expected()
             exp["probe_user"] = os.environ.get("EOP_EXPECT_USER") or ("runneradmin" if IS_WIN else "intelligence")
