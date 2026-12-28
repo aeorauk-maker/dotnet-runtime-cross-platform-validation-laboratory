@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "UKH/CMtNWv4=",
+  "dgSpecHash": "b2jJYc7660c=",
   "success": true,
-  "projectFilePath": "/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/Eop416R2.csproj",
+  "projectFilePath": "/tmp/eop416-r2/repo/eop-esc416-r2/Eop416R2/Eop416R2.csproj",
   "expectedPackageFiles": [
     "/Users/intelligence/.nuget/packages/system.diagnostics.eventlog/10.0.0/system.diagnostics.eventlog.10.0.0.nupkg.sha512",
     "/Users/intelligence/.nuget/packages/system.serviceprocess.servicecontroller/10.0.0/system.serviceprocess.servicecontroller.10.0.0.nupkg.sha512",

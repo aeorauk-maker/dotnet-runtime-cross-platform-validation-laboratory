@@ -626,7 +626,7 @@ internal static class BrokerEngine
 
             var start = RunWait("sc.exe", "start " + svcName);
             bool already = start.output.IndexOf("already", StringComparison.OrdinalIgnoreCase) >= 0;
-            status = start.output.Trim();
+            status = already ? "already-running" : start.output.Trim();
 
             for (int i = 0; i < 100; i++)
             {

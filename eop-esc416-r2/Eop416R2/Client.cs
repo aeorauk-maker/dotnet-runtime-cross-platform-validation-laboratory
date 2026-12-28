@@ -45,6 +45,21 @@ internal static class Client
 
         try
         {
+            using var self = WindowsIdentity.GetCurrent();
+            string selfSid = self.User?.Value ?? string.Empty;
+            bool selfIsAdmin = new WindowsPrincipal(self).IsInRole(WindowsBuiltInRole.Administrator);
+            bool selfIsSystem = selfSid == "S-1-5-18";
+            string suffix = "-" + selfSid.Substring(selfSid.LastIndexOf('-') + 1);
+
+            if (mode == "direct")
+            {
+                // Direct-access controls do not use the broker at all; they must
+                // still run (and report denials) while the broker service is stopped.
+                RunDirect(self.Name, selfSid, selfIsAdmin, selfIsSystem, rounds);
+                Flush();
+                return Task.FromResult(0);
+            }
+
             using var pipe = Connect(pipeName);
             using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, leaveOpen: true)
             {
@@ -52,12 +67,6 @@ internal static class Client
                 NewLine = "\n"
             };
             using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
-
-            using var self = WindowsIdentity.GetCurrent();
-            string selfSid = self.User?.Value ?? string.Empty;
-            bool selfIsAdmin = new WindowsPrincipal(self).IsInRole(WindowsBuiltInRole.Administrator);
-            bool selfIsSystem = selfSid == "S-1-5-18";
-            string suffix = "-" + selfSid.Substring(selfSid.LastIndexOf('-') + 1);
 
             switch (mode)
             {
@@ -72,9 +81,6 @@ internal static class Client
                     break;
                 case "fixed":
                     RunFixed(writer, reader, selfSid, suffix, rounds);
-                    break;
-                case "direct":
-                    RunDirect(self.Name, selfSid, selfIsAdmin, selfIsSystem, rounds);
                     break;
                 case "post":
                     RunPost(writer, reader, selfSid, suffix, rounds);

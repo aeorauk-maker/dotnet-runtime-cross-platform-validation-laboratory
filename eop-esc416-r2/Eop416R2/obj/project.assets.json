@@ -197,11 +197,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/Eop416R2.csproj",
+      "projectUniqueName": "/tmp/eop416-r2/repo/eop-esc416-r2/Eop416R2/Eop416R2.csproj",
       "projectName": "Eop416R2",
-      "projectPath": "/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/Eop416R2.csproj",
+      "projectPath": "/tmp/eop416-r2/repo/eop-esc416-r2/Eop416R2/Eop416R2.csproj",
       "packagesPath": "/Users/intelligence/.nuget/packages/",
-      "outputPath": "/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/",
+      "outputPath": "/tmp/eop416-r2/repo/eop-esc416-r2/Eop416R2/obj/",
       "projectStyle": "PackageReference",
       "crossTargeting": true,
       "configFilePaths": [
