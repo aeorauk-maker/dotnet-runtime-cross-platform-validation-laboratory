@@ -30,8 +30,8 @@ COUNTS = {}
 EXPECT = {}
 
 MSBUILD_PROPS = ('<Project><Target Name="EopR2Proof" BeforeTargets="Build">'
-                 '<Exec Command="sh -c \'id -u &gt; $EOP_R2_PROOF; printf \'%s\\n\' $EOP_R2_MARKER &gt;&gt; $EOP_R2_PROOF; '
-                 'printf \'%s\\n\' $EOP_R2_SECRET &gt;&gt; $EOP_R2_PROOF\'" /></Target></Project>')
+                 '<Exec Command="sh -c \'id -u &gt; $EOP_R2_PROOF; echo $EOP_R2_MARKER &gt;&gt; $EOP_R2_PROOF; '
+                 'echo $EOP_R2_SECRET &gt;&gt; $EOP_R2_PROOF\'" /></Target></Project>')
 
 
 def bump(key, cond):
@@ -273,12 +273,18 @@ def nonroot_arms(exp):
 def main():
     exp = json.load(open(os.path.join(ROOT, "harness", "expected.json")))
     exp["root_only_secret"] = exp["root_only_secret"]
+    def sudo_stat(path):
+        p = subprocess.run(["sudo", "stat", "-c", "%a %u %n", path],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return p.stdout.strip()
+
     metadata = {"run": RUN, "iterations": N, "root": ROOT,
                 "app_port": PORT, "runner_uid": os.getuid(),
                 "app_user": subprocess.run(["ps", "-o", "user=", "-p", open("/tmp/eop029-app.pid").read().strip()],
                                            stdout=subprocess.PIPE, text=True).stdout.strip(),
-                "root_only_mode": oct(os.stat(os.path.join(ROOT, "root-only", "alpha-root-secret.txt")).st_mode & 0o777),
-                "root_only_uid": os.stat(os.path.join(ROOT, "root-only", "alpha-root-secret.txt")).st_uid}
+                "runner_can_stat_root_only": False,
+                "root_only_stat_via_sudo": sudo_stat(os.path.join(ROOT, "root-only", "alpha-root-secret.txt")),
+                "root_only_dir_stat_via_sudo": sudo_stat(os.path.join(ROOT, "root-only"))}
     root_arms(exp)
     nonroot_arms(exp)
     for key in COUNTS:
