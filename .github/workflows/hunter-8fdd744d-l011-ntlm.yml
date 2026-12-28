@@ -54,9 +54,9 @@ jobs:
           if (Test-Path $dir) { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           Set-Content -Path $env:EOP_FILE -Value 'EOP019_ADMIN_CANARY' -Encoding ascii
-          icacls $dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)(RX)" "${env:COMPUTERNAME}\$user:(OI)(CI)(RX)" "*S-1-5-18:(OI)(CI)(F)" | Out-Null
+          icacls $dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)(RX)" "${env:COMPUTERNAME}\${user}:(OI)(CI)(RX)" "*S-1-5-18:(OI)(CI)(F)" | Out-Null
           icacls $env:EOP_FILE /inheritance:r | Out-Null
-          icacls $env:EOP_FILE /grant:r "${env:COMPUTERNAME}\$user:(R)" | Out-Null
+          icacls $env:EOP_FILE /grant:r "${env:COMPUTERNAME}\${user}:(R)" | Out-Null
           icacls $env:EOP_FILE /deny "${env:USERNAME}:(R)" | Out-Null
           Write-Output "LOCAL_USER=$user DOMAIN=$env:COMPUTERNAME FILE=$env:EOP_FILE"
           try {
