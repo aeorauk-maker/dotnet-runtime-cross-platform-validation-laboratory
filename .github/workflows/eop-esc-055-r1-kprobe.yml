@@ -1,0 +1,39 @@
+name: EOP-055 R1 Kestrel HTTP3 mTLS AIA probe (inert)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kprobe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: esc-055-r1-kprobe
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Install libmsquic if needed
+        shell: bash
+        run: |
+          set -eux
+          if ! ldconfig -p | grep -q libmsquic; then
+            . /etc/os-release
+            wget -qO /tmp/packages-microsoft-prod.deb "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb"
+            sudo dpkg -i /tmp/packages-microsoft-prod.deb
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libmsquic
+          fi
+          ldconfig -p | grep msquic
+      - name: Build kprobe
+        run: dotnet build poc/eop-l055-r1/kprobe/kprobe.csproj -c Release -v minimal
+      - name: Run kprobe
+        run: set -o pipefail; dotnet poc/eop-l055-r1/kprobe/bin/Release/net11.0/kprobe.dll 2>&1 | tee kprobe.log
+      - name: Summary
+        if: always()
+        run: |
+          echo '### EOP-055 R1 Kestrel HTTP3 mTLS AIA probe (inert)' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Synthetic certificates and loopback HTTP only; no real service, credential, or customer data.' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f kprobe.log ]; then tail -40 kprobe.log >> "$GITHUB_STEP_SUMMARY"; fi
