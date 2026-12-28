@@ -510,6 +510,96 @@ internal static class Native
     [DllImport("userenv.dll", SetLastError = true)]
     private static extern bool DestroyEnvironmentBlock(IntPtr lpEnvironment);
 
+    // ------------------------------------------ batch token introspection
+
+    public static string GetTokenPrivilegeNames(IntPtr token)
+    {
+        IntPtr info = IntPtr.Zero;
+        try
+        {
+            GetTokenInformation(token, TokenPrivilegesClass, IntPtr.Zero, 0, out uint len);
+            if (len == 0) return "(none)";
+            info = Marshal.AllocHGlobal((int)len);
+            if (!GetTokenInformation(token, TokenPrivilegesClass, info, len, out _)) return "(error)";
+            int count = Marshal.ReadInt32(info);
+            var names = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < count; i++)
+            {
+                int off = 4 + i * 12;
+                var luid = new LUID
+                {
+                    LowPart = (uint)Marshal.ReadInt32(info, off),
+                    HighPart = Marshal.ReadInt32(info, off + 4)
+                };
+                uint attrs = (uint)Marshal.ReadInt32(info, off + 8);
+                var sb = new StringBuilder(256);
+                int cch = sb.Capacity;
+                if (LookupPrivilegeName(null, ref luid, sb, ref cch))
+                {
+                    names.Add(sb.ToString() + (((attrs & SE_PRIVILEGE_ENABLED) != 0) ? "(enabled)" : "(disabled)"));
+                }
+            }
+            return names.Count == 0 ? "(none)" : string.Join(",", names);
+        }
+        catch
+        {
+            return "(error)";
+        }
+        finally
+        {
+            if (info != IntPtr.Zero) Marshal.FreeHGlobal(info);
+        }
+    }
+
+    public static string GetTokenIntegrity(IntPtr token)
+    {
+        IntPtr info = IntPtr.Zero;
+        try
+        {
+            const int TokenIntegrityLevelClass = 25;
+            GetTokenInformation(token, TokenIntegrityLevelClass, IntPtr.Zero, 0, out uint len);
+            if (len == 0) return "(none)";
+            info = Marshal.AllocHGlobal((int)len);
+            if (!GetTokenInformation(token, TokenIntegrityLevelClass, info, len, out _)) return "(error)";
+            IntPtr sidPtr = Marshal.ReadIntPtr(info, 0);
+            if (sidPtr == IntPtr.Zero) return "(null)";
+            return new SecurityIdentifier(sidPtr).Value;
+        }
+        catch
+        {
+            return "(error)";
+        }
+        finally
+        {
+            if (info != IntPtr.Zero) Marshal.FreeHGlobal(info);
+        }
+    }
+
+    /// <summary>
+    /// Create the attacker's own non-interactive batch token and report the
+    /// privileges it actually contains (UAC filters only interactive logons).
+    /// </summary>
+    public static string ProbeBatchToken(string username, string password)
+    {
+        IntPtr token = IntPtr.Zero;
+        try
+        {
+            if (!LogonUserW(username, null, password, 4, 0, out token))
+            {
+                return $"LogonUser(LOGON32_LOGON_BATCH) failed err={Marshal.GetLastWin32Error()}";
+            }
+            return $"LogonUser(LOGON32_LOGON_BATCH) ok session={GetTokenSessionId(token)} integrity={GetTokenIntegrity(token)} privileges={GetTokenPrivilegeNames(token)}";
+        }
+        catch (Exception ex)
+        {
+            return ex.GetType().Name + ": " + ex.Message;
+        }
+        finally
+        {
+            if (token != IntPtr.Zero) CloseHandle(token);
+        }
+    }
+
     /// <summary>
     /// Attacker-side: create an unfiltered LOGON32_LOGON_BATCH token for the
     /// attacker's own account (UAC only filters interactive logon types), then

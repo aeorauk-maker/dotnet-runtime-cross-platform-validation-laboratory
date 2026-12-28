@@ -607,45 +607,8 @@ internal static class Client
     {
         Emit($"RUNTIME={Environment.Version} RID={RuntimeInformation.RuntimeIdentifier}");
         Emit($"PRIVLAUNCH_BEGIN user={Environment.UserName} sid={selfSid} rounds={rounds} session={System.Diagnostics.Process.GetCurrentProcess().SessionId}");
-        string cmdExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
-        string whoamiProbe = Path.Combine(_root, "out", $"batch-token-{_train}.txt");
-        string startProbe = Path.Combine(_root, "out", $"batch-start-{_train}.txt");
-        string cmdFile = Path.Combine(_root, "out", $"batch-child-{_train}.cmd");
-        string batchCmd = string.Join("\r\n", new[]
-        {
-            "@echo off",
-            "echo BATCH_START > \"" + startProbe + "\"",
-            "whoami /user /priv /groups > \"" + whoamiProbe + "\" 2>&1",
-            "echo BATCH_END >> \"" + startProbe + "\"",
-            "exit /b 0",
-            ""
-        });
-        File.WriteAllText(cmdFile, batchCmd);
-        string childArgs = "/c \"" + cmdFile + "\"";
-        Emit($"PRIVLAUNCH_ARGS cmdExe={cmdExe} cmdFile={cmdFile} childArgs={childArgs}");
-        bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, cmdExe, childArgs, 30000, out int pid, out string detail);
-        Emit($"PRIVLAUNCH ok={ok} pid={pid} detail={detail}");
-        if (pid > 0)
-        {
-            try
-            {
-                using var tk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("taskkill.exe",
-                    "/F /T /PID " + pid) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
-                if (tk != null) tk.WaitForExit(5000);
-            }
-            catch { }
-        }
-        foreach (string probe in new[] { startProbe, whoamiProbe })
-        {
-            if (File.Exists(probe))
-            {
-                foreach (string line in File.ReadAllLines(probe)) Emit("BATCH_PROBE " + line);
-            }
-            else
-            {
-                Emit("BATCH_PROBE_MISSING " + probe);
-            }
-        }
+        string detail = Native.ProbeBatchToken(Environment.UserName, _password);
+        Emit($"PRIVLAUNCH_BATCHTOKEN {detail}");
     }
 
     private static string AdminPath() => Path.Combine(_root, "protected", "admin-secret.txt");
