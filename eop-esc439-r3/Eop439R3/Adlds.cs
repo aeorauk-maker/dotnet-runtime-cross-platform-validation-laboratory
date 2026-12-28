@@ -58,7 +58,7 @@ public static class AdldsOps
         }
         catch (Exception ex)
         {
-            log($"PW_SET target={targetDn} ok=False error={ex.GetType().Name}: {ex.Message}");
+            log($"PW_SET target={targetDn} ok=False error={ex.GetType().Name}: {ex.Message} inner={(ex.InnerException == null ? "none" : ex.InnerException.GetType().Name + ": " + ex.InnerException.Message)}");
             return false;
         }
     }

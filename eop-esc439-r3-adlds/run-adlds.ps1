@@ -253,9 +253,6 @@ ServiceAccount=$comp\$AdldsSvcUser
 ServicePassword=$AdldsSvcPw
 AddPermissionsToServiceAccount=Yes
 Administrator=$comp\$env:USERNAME
-SourceUserName=$comp\$AdldsSvcUser
-SourcePassword=$AdldsSvcPw
-ImportLDIFFiles="MS-User.LDF"
 "@
     $answerPath = Join-Path $Root 'answer.txt'
     Set-Content -Path $answerPath -Value $answer -Encoding ASCII
@@ -266,8 +263,24 @@ ImportLDIFFiles="MS-User.LDF"
     if (Test-Path $reg) { Get-ItemProperty $reg -ErrorAction SilentlyContinue | ForEach-Object { $_.PSObject.Properties | Where-Object { $_.Name -like 'ADAM*' } | ForEach-Object { Say "ADAMINSTALL_REG $($_.Name)=$($_.Value)" } } }
     if (-not (Service-Present $AdldsService)) { throw "AD LDS instance service $AdldsService missing" }
     $svc = Get-Service -Name $AdldsService
-    Say "ADLDS_INSTANCE_SERVICE=$AdldsService status=$($svc.Status) shell=$env:USERNAME"
+    $adldsCim = Get-CimInstance Win32_Service -Filter "Name='$AdldsService'"
+    Say "ADLDS_INSTANCE_SERVICE=$AdldsService status=$($svc.Status) shell=$env:USERNAME startName=$($adldsCim.StartName) path=$($adldsCim.PathName)"
     if (-not (Restart-Adlds)) { Say 'ADLDS_LDAP_OR_SSL_NOT_OPEN' }
+    try {
+        $tcp = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $SecurePort)
+        $ssl = New-Object System.Net.Security.SslStream($tcp.GetStream(), $false, [System.Net.Security.RemoteCertificateValidationCallback]{ param($sender,$cert,$chain,$errors) return $true })
+        $ssl.AuthenticateAsClient('127.0.0.1')
+        Say "ADLDS_TLS_TEST ok protocol=$($ssl.SslProtocol) remoteSubject=$($ssl.RemoteCertificate.Subject)"
+        $ssl.Dispose(); $tcp.Close()
+    } catch { Say "ADLDS_TLS_TEST error=$($_.Exception.GetType().Name): $($_.Exception.Message)" }
+
+    Say 'ADLDS_LDIF_IMPORT_BEGIN'
+    $ldifde = 'C:\Windows\ADAM\ldifde.exe'
+    if (-not (Test-Path $ldifde)) { $cmd = Get-Command ldifde.exe -ErrorAction SilentlyContinue; if ($cmd) { $ldifde = $cmd.Source } }
+    $ldif = 'C:\Windows\ADAM\MS-User.LDF'
+    Say "LDIFDE=$ldifde exists=$(Test-Path $ldifde) ldif=$ldif exists=$(Test-Path $ldif)"
+    & $ldifde -i -f $ldif -s "127.0.0.1:$LdapPort" -k -j $Root -c 'CN=Schema,CN=Configuration,DC=X' '#schemaNamingContext' 2>&1 | ForEach-Object { Say "LDIFDE $_" }
+    Say "LDIFDE_EXIT=$LASTEXITCODE"
 
     Say '=== SETUP CALLER/BROKER ==='
     Delete-AllLabServices
