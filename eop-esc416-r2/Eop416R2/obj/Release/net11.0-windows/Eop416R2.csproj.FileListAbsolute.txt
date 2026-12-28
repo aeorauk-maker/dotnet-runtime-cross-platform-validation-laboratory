@@ -1,0 +1,11 @@
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/Eop416R2.csproj.AssemblyReference.cache
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/Eop416R2.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/Eop416R2.AssemblyInfoInputs.cache
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/Eop416R2.AssemblyInfo.cs
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/Eop416R2.csproj.CoreCompileInputs.cache
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/bin/Release/net11.0-windows/Eop416R2
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/bin/Release/net11.0-windows/Eop416R2.dll
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/bin/Release/net11.0-windows/Eop416R2.pdb
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/Eop416R2.dll
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/refint/Eop416R2.dll
+/private/tmp/eop416-r2/lab/eop-esc416-r2/Eop416R2/obj/Release/net11.0-windows/Eop416R2.pdb
