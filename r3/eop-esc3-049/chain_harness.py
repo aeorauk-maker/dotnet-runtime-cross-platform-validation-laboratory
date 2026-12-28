@@ -131,6 +131,7 @@ def main():
             sudo(["sh", "-c", "rm -f /etc/sudoers.d/eop-r3-* /etc/cron.d/eop-r3-cron /tmp/eop-r3-cron-proof"])
 
         last = {}
+        win_diag = {}
         forged_cookie = None; forged_name = None; forged_alice = None
         for i in range(a.iters):
             member = f"member-{i:02d}@example.test"
@@ -391,7 +392,8 @@ def main():
             s, b = anon.req("POST", "/admin/syswrite", {"path": batch, "content": content}); wb = jbody(b)
             counts["win_system_syswrite_status_401"] += s == 401
             counts["win_system_syswrite_wrote"] += s == 401 and wb.get("wrote") is True
-            s, b = anon.req("POST", "/admin/jobs", {"cmd": '"' + batch + '"'}); jb2 = jbody(b)
+            s, b = anon.req("POST", "/admin/jobs", {"cmd": batch}); jb2 = jbody(b)
+            win_diag = {"exit": jb2.get("exit"), "stdout": (jb2.get("stdout") or "")[:1000], "stderr": (jb2.get("stderr") or "")[:1000], "batch": batch}
             counts["win_system_job_status_401"] += s == 401
             counts["win_system_job_ran"] += s == 401 and jb2.get("ran") is True
             counts["win_system_task_created"] += s == 401 and ("SUCCESS" in (jb2.get("stdout") or "")) and ("EopR3System" in (jb2.get("stdout") or "") or "EopR3System" in (jb2.get("stderr") or ""))
@@ -493,7 +495,7 @@ def main():
             "user": meta1.get("user"), "generatedTypeCount": meta1.get("generatedTypeCount"),
             "pid_before": pid_before, "pid_after": meta2.get("processId"),
             "cookieName": meta1.get("cookieName"), "appName": meta1.get("appName"), "dpKeys": meta1.get("dpKeys"),
-            "counts": dict(counts), "last": {k: v for k, v in last.items() if k not in ("forged_cookie", "forged_alice")},
+            "counts": dict(counts), "win_system_diag": win_diag, "last": {k: v for k, v in last.items() if k not in ("forged_cookie", "forged_alice")},
             "sample": {"meta_before": meta1, "meta_after": meta2, "note": "R3 synthetic chain; aggregate booleans in counts"},
         }
         json.dump(summary, open(a.out, "w"), indent=1)
