@@ -38,6 +38,8 @@ jobs:
             "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" struct 2>&1 | grep -E 'STRUCT|DIAG'
             echo "===== $tf vary ====="
             "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" vary 2>&1 | grep -E 'VARY|DIAG'
+            echo "===== $tf warm ====="
+            "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" warm 2>&1 | grep -E 'WARM|DIAG'
             echo "===== $tf guard ====="
             set +e
             "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" guard
