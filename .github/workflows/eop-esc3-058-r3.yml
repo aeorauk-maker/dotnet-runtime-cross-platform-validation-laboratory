@@ -1,0 +1,299 @@
+name: eop-esc3-058-r3
+run-name: eop-esc3-058 R3 inert encrypted runtime lab
+
+# Owner-only synthetic/inert escalation lab. The source bundle is encrypted with
+# a repository secret and is never committed in plaintext. All traffic is
+# loopback. No real Microsoft service, credential, customer data or production
+# system is contacted. Results are encrypted before upload and the run/branch/
+# secret are deleted after evidence collection.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: encrypted source branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  EOP_ESC3_058_KEY: ${{ secrets.EOP_ESC3_058_KEY }}
+
+jobs:
+  windows-net462:
+    name: win net462 synthetic matrix
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Decrypt, build and prepare
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p /c/eop-esc3-058/lab /c/eop-esc3-058/client /c/eop-esc3-058/attacker /c/eop-esc3-058/driver
+          openssl enc -d -aes-256-cbc -pbkdf2 -in .eop-esc3-058-lab.enc -out /c/eop-esc3-058/lab.tar.gz -pass env:EOP_ESC3_058_KEY
+          tar xzf /c/eop-esc3-058/lab.tar.gz -C /c/eop-esc3-058/lab
+          cd /c/eop-esc3-058/lab
+          dotnet build EopEsc3.Client/EopEsc3.Client.csproj -c Release -f net462 > /c/eop-esc3-058/build-client.log 2>&1
+          dotnet build EopEsc3.Shadow/EopEsc3.Shadow.csproj -c Release -f net462 > /c/eop-esc3-058/build-shadow.log 2>&1
+          dotnet build EopEsc3.Attacker/EopEsc3.Attacker.csproj -c Release -f net462 > /c/eop-esc3-058/build-attacker.log 2>&1
+          dotnet build EopEsc3.Driver/EopEsc3.Driver.csproj -c Release > /c/eop-esc3-058/build-driver.log 2>&1
+          cp -r EopEsc3.Client/bin/Release/net462/. /c/eop-esc3-058/client/
+          cp EopEsc3.Shadow/bin/Release/net462/EopEsc3.Shadow.dll /c/eop-esc3-058/client/
+          cp EopEsc3.Attacker/bin/Release/net462/EopEsc3.Attacker.dll /c/eop-esc3-058/attacker/
+          cp -r EopEsc3.Driver/bin/Release/net10.0/. /c/eop-esc3-058/driver/
+      - name: Run net462 matrix
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          dotnet 'C:\eop-esc3-058\driver\EopEsc3.Driver.dll' --profile net462 --client 'C:\eop-esc3-058\client\EopEsc3.Client.exe' --client-kind exe --out 'C:\eop-esc3-058\out-net462' --attacker-dll 'C:\eop-esc3-058\attacker\EopEsc3.Attacker.dll' --run-label 'EOP-L119-R3-net462' > /c/eop-esc3-058/run-net462.log 2>&1
+          echo "RUN_EXIT=$?"
+      - name: Package encrypted net462 evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $root='C:\eop-esc3-058'
+          $parts=@()
+          foreach($p in @('out-net462','build-client.log','build-shadow.log','build-attacker.log','build-driver.log','run-net462.log')) { $x=Join-Path $root $p; if(Test-Path $x){ $parts += $x } }
+          if($parts.Count -gt 0){ Compress-Archive -Path $parts -DestinationPath (Join-Path $root 'results-net462.zip') -Force }
+          $sum=Join-Path $root 'out-net462\summary.json'
+          if(Test-Path $sum){
+            $s=Get-Content $sum -Raw | ConvertFrom-Json
+            $m=[ordered]@{profile='net462';totalTrials=$s.totalTrials;totalOk=$s.totalOk;totalProblems=$s.totalProblems;probeLoadedCount=$s.probeLoadedCount;trialsSha256=$s.trialsSha256;frameworks=$s.frameworks;users=$s.users}
+            $m | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $root 'mini-net462.json')
+            Get-Content (Join-Path $root 'mini-net462.json')
+          } else { Write-Output 'NO-SUMMARY' }
+          & 'C:\Program Files\Git\usr\bin\openssl.exe' enc -aes-256-cbc -pbkdf2 -salt -in (Join-Path $root 'results-net462.zip') -out (Join-Path $root 'results-net462.enc') -pass env:EOP_ESC3_058_KEY
+      - name: Upload encrypted net462 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-058-r3-net462
+          path: |
+            C:/eop-esc3-058/mini-net462.json
+            C:/eop-esc3-058/results-net462.enc
+          if-no-files-found: warn
+      - name: Cleanup net462
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ScheduledTask -TaskName 'EopEsc3_058*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+          Get-Service -Name 'EopEsc3_058*' -ErrorAction SilentlyContinue | ForEach-Object { sc.exe stop $_.Name | Out-Null; sc.exe delete $_.Name | Out-Null }
+          Remove-Item -Recurse -Force 'C:\eop-esc3-058' -ErrorAction SilentlyContinue
+
+  windows-service:
+    name: win SYSTEM service synthetic arms
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Decrypt, build and prepare
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p /c/eop-esc3-058/lab /c/eop-esc3-058/client /c/eop-esc3-058/attacker /c/eop-esc3-058/driver
+          openssl enc -d -aes-256-cbc -pbkdf2 -in .eop-esc3-058-lab.enc -out /c/eop-esc3-058/lab.tar.gz -pass env:EOP_ESC3_058_KEY
+          tar xzf /c/eop-esc3-058/lab.tar.gz -C /c/eop-esc3-058/lab
+          cd /c/eop-esc3-058/lab
+          dotnet build EopEsc3.Client/EopEsc3.Client.csproj -c Release -f net462 > /c/eop-esc3-058/build-client.log 2>&1
+          dotnet build EopEsc3.Driver/EopEsc3.Driver.csproj -c Release > /c/eop-esc3-058/build-driver.log 2>&1
+          cp -r EopEsc3.Client/bin/Release/net462/. /c/eop-esc3-058/client/
+          cp -r EopEsc3.Driver/bin/Release/net10.0/. /c/eop-esc3-058/driver/
+      - name: Run service matrix
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          dotnet 'C:\eop-esc3-058\driver\EopEsc3.Driver.dll' --profile service --client 'C:\eop-esc3-058\client\EopEsc3.Client.exe' --client-kind service --out 'C:\eop-esc3-058\out-service' --run-label 'EOP-L119-R3-service' > /c/eop-esc3-058/run-service.log 2>&1
+          echo "RUN_EXIT=$?"
+      - name: Package encrypted service evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $root='C:\eop-esc3-058'
+          $parts=@()
+          foreach($p in @('out-service','build-client.log','build-driver.log','run-service.log')) { $x=Join-Path $root $p; if(Test-Path $x){ $parts += $x } }
+          if($parts.Count -gt 0){ Compress-Archive -Path $parts -DestinationPath (Join-Path $root 'results-service.zip') -Force }
+          $sum=Join-Path $root 'out-service\summary.json'
+          if(Test-Path $sum){
+            $s=Get-Content $sum -Raw | ConvertFrom-Json
+            $m=[ordered]@{profile='service';totalTrials=$s.totalTrials;totalOk=$s.totalOk;totalProblems=$s.totalProblems;probeLoadedCount=$s.probeLoadedCount;trialsSha256=$s.trialsSha256;frameworks=$s.frameworks;users=$s.users}
+            $m | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $root 'mini-service.json')
+            Get-Content (Join-Path $root 'mini-service.json')
+          } else { Write-Output 'NO-SUMMARY' }
+          & 'C:\Program Files\Git\usr\bin\openssl.exe' enc -aes-256-cbc -pbkdf2 -salt -in (Join-Path $root 'results-service.zip') -out (Join-Path $root 'results-service.enc') -pass env:EOP_ESC3_058_KEY
+      - name: Upload encrypted service evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-058-r3-service
+          path: |
+            C:/eop-esc3-058/mini-service.json
+            C:/eop-esc3-058/results-service.enc
+          if-no-files-found: warn
+      - name: Cleanup service
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ScheduledTask -TaskName 'EopEsc3_058*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+          Get-Service -Name 'EopEsc3_058*' -ErrorAction SilentlyContinue | ForEach-Object { sc.exe stop $_.Name | Out-Null; sc.exe delete $_.Name | Out-Null }
+          Remove-Item -Recurse -Force 'C:\eop-esc3-058' -ErrorAction SilentlyContinue
+
+  linux-root:
+    name: linux root-deployed synthetic arms
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Decrypt, build and prepare
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/eop-esc3-058/lab /tmp/eop-esc3-058/client /tmp/eop-esc3-058/driver
+          openssl enc -d -aes-256-cbc -pbkdf2 -in .eop-esc3-058-lab.enc -out /tmp/eop-esc3-058/lab.tar.gz -pass env:EOP_ESC3_058_KEY
+          tar xzf /tmp/eop-esc3-058/lab.tar.gz -C /tmp/eop-esc3-058/lab
+          cd /tmp/eop-esc3-058/lab
+          dotnet build EopEsc3.Client/EopEsc3.Client.csproj -c Release -f net10.0 > /tmp/eop-esc3-058/build-client.log 2>&1
+          dotnet build EopEsc3.Driver/EopEsc3.Driver.csproj -c Release > /tmp/eop-esc3-058/build-driver.log 2>&1
+          cp -r EopEsc3.Client/bin/Release/net10.0/. /tmp/eop-esc3-058/client/
+          cp -r EopEsc3.Driver/bin/Release/net10.0/. /tmp/eop-esc3-058/driver/
+      - name: Run root matrix
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          sudo -n true || echo "SUDO_PASSWORD_REQUIRED"
+          sudo -n "$(command -v dotnet)" /tmp/eop-esc3-058/driver/EopEsc3.Driver.dll --profile root --client /tmp/eop-esc3-058/client/EopEsc3.Client.dll --client-kind root --dotnet-path "$(command -v dotnet)" --out /tmp/eop-esc3-058/out-root --run-label 'EOP-L119-R3-root' > /tmp/eop-esc3-058/run-root.log 2>&1
+          echo "RUN_EXIT=$?"
+      - name: Package encrypted root evidence
+        if: always()
+        shell: bash
+        run: |
+          cd /tmp/eop-esc3-058
+          tar czf results-root.tar.gz out-root build-client.log build-driver.log run-root.log 2>/dev/null || true
+          if [ -f out-root/summary.json ]; then
+            python3 - <<'PY'
+          import json
+          s=json.load(open('/tmp/eop-esc3-058/out-root/summary.json'))
+          m={k:s.get(k) for k in ['totalTrials','totalOk','totalProblems','probeLoadedCount','trialsSha256','frameworks','users']}
+          m['profile']='root'
+          json.dump(m,open('/tmp/eop-esc3-058/mini-root.json','w'),indent=1)
+          print(json.dumps(m))
+          PY
+          else echo NO-SUMMARY; fi
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in results-root.tar.gz -out results-root.enc -pass env:EOP_ESC3_058_KEY
+      - name: Upload encrypted root evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-058-r3-root
+          path: |
+            /tmp/eop-esc3-058/mini-root.json
+            /tmp/eop-esc3-058/results-root.enc
+          if-no-files-found: warn
+      - name: Cleanup root
+        if: always()
+        shell: bash
+        run: |
+          sudo -n rm -rf /tmp/eop-esc3-058 || true
+          rm -rf /tmp/eop-esc3-058 || true
+
+  windows-census:
+    name: win stock assembly census
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Decrypt, build and run census
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p /c/eop-esc3-058/lab /c/eop-esc3-058/census
+          openssl enc -d -aes-256-cbc -pbkdf2 -in .eop-esc3-058-lab.enc -out /c/eop-esc3-058/lab.tar.gz -pass env:EOP_ESC3_058_KEY
+          tar xzf /c/eop-esc3-058/lab.tar.gz -C /c/eop-esc3-058/lab
+          cd /c/eop-esc3-058/lab
+          dotnet build EopEsc3.Census/EopEsc3.Census.csproj -c Release > /c/eop-esc3-058/build-census.log 2>&1
+          cp -r EopEsc3.Census/bin/Release/net10.0/. /c/eop-esc3-058/census/
+          dotnet 'C:\eop-esc3-058\census\EopEsc3.Census.dll' --out 'C:\eop-esc3-058\out-census' \
+            --root 'C:\Windows\Microsoft.NET\assembly' \
+            --root 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319' \
+            --root 'C:\Windows\Microsoft.NET\Framework\v4.0.30319' \
+            --root 'C:\Program Files\PowerShell' \
+            --root 'C:\Windows\System32\WindowsPowerShell\v1.0' \
+            --root 'C:\Program Files\dotnet' \
+            --root 'C:\Users\runneradmin\.nuget\packages' \
+            --root 'C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework' \
+            --root 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\PublicAssemblies' \
+            --root 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\PrivateAssemblies' \
+            --root 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin' \
+            --root 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\PublicAssemblies' \
+            --root 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\PrivateAssemblies' \
+            --root 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin' \
+            --root 'C:\Program Files\Windows Kits\10' \
+            --root 'C:\Program Files (x86)\Windows Kits\10' \
+            --root 'C:\Program Files\Common Files\Microsoft Shared' > /c/eop-esc3-058/run-census.log 2>&1 || true
+          tail -3 /c/eop-esc3-058/run-census.log
+      - name: Package encrypted census evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $root='C:\eop-esc3-058'
+          $parts=@()
+          foreach($p in @('out-census','build-census.log','run-census.log')) { $x=Join-Path $root $p; if(Test-Path $x){ $parts += $x } }
+          if($parts.Count -gt 0){ Compress-Archive -Path $parts -DestinationPath (Join-Path $root 'results-census.zip') -Force }
+          $sum=Join-Path $root 'out-census\census-summary.json'
+          if(Test-Path $sum){
+            $s=Get-Content $sum -Raw | ConvertFrom-Json
+            $m=[ordered]@{profile='census';dllFiles=$s.dllFiles;readFiles=$s.readFiles;readFailures=$s.readFailures;assemblies=$s.assemblies;uniqueAssemblyNames=$s.uniqueAssemblyNames;types=$s.types;publicStaticNullPropertyDeclarations=$s.publicStaticNullPropertyDeclarations;uniqueAssemblyTypeDeclarations=$s.uniqueAssemblyTypeDeclarations;inheritedSameAssemblyNullCandidates=$s.inheritedSameAssemblyNullCandidates;dangerousCandidates=$s.dangerousCandidates;broadDangerousCandidates=$s.broadDangerousCandidates;candidatesJsonlSha256=$s.candidatesJsonlSha256}
+            $m | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $root 'mini-census.json')
+            Get-Content (Join-Path $root 'mini-census.json')
+          } else { Write-Output 'NO-SUMMARY' }
+          & 'C:\Program Files\Git\usr\bin\openssl.exe' enc -aes-256-cbc -pbkdf2 -salt -in (Join-Path $root 'results-census.zip') -out (Join-Path $root 'results-census.enc') -pass env:EOP_ESC3_058_KEY
+      - name: Upload encrypted census evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-058-r3-census
+          path: |
+            C:/eop-esc3-058/mini-census.json
+            C:/eop-esc3-058/results-census.enc
+          if-no-files-found: warn
+      - name: Cleanup census
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force 'C:\eop-esc3-058' -ErrorAction SilentlyContinue
