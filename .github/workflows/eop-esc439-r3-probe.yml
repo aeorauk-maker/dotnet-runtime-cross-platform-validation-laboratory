@@ -20,7 +20,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $t = Get-Date
-          function Say($m) { [Console]::Out.WriteLine($m) }
+          $resultDir = 'C:\eop439probe-result'
+          New-Item -ItemType Directory -Force -Path $resultDir | Out-Null
+          $script:probeLog = Join-Path $resultDir 'probe.log'
+          function Say($m) { [Console]::Out.WriteLine($m); Add-Content -Path $script:probeLog -Value $m }
           Say "PROBE_START identity=$([Security.Principal.WindowsIdentity]::GetCurrent().Name) os=$([Environment]::OSVersion.VersionString) host=$env:COMPUTERNAME"
           Say "FEATURE_BEFORE=$((Get-WindowsFeature -Name ADLDS -ErrorAction SilentlyContinue).InstallState)"
           try {
@@ -54,6 +57,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $root, (Join-Path $root 'data'), (Join-Path $root 'logs') | Out-Null
           $answer = @"
           [ADAMInstall]
+          ShowOrHideProgressGUI=Hide
           InstallType=Unique
           InstanceName=EOP439LDS
           LocalLDAPPortToListenOn=11389
@@ -74,8 +78,8 @@ jobs:
           Say "ANSWER_WRITTEN bytes=$((Get-Item $answerPath).Length)"
           try {
             Say 'ADAMINSTALL_BEGIN'
-            $p = Start-Process -FilePath 'C:\Windows\ADAM\ADAMInstall.exe' -ArgumentList @("/answer:$answerPath") -PassThru -Wait -WindowStyle Hidden
-            Say "ADAMINSTALL_EXIT=$($p.ExitCode)"
+            $p = Start-Process -FilePath 'C:\Windows\ADAM\ADAMInstall.exe' -ArgumentList @("/answer:$answerPath") -PassThru -WindowStyle Hidden
+            if (-not $p.WaitForExit(240000)) { Say 'ADAMINSTALL_TIMEOUT'; try { $p.Kill() } catch { } } else { Say "ADAMINSTALL_EXIT=$($p.ExitCode)" }
           } catch { Say "ADAMINSTALL_ERROR=$($_.Exception.Message)" }
           Start-Sleep -Seconds 2
           Say "SERVICES_MATCHING=$(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*EOP439*' -or $_.DisplayName -like '*EOP439*' } | ForEach-Object { $_.Name + ':' + $_.Status } | Out-String)"
@@ -108,13 +112,21 @@ jobs:
           Get-ChildItem (Join-Path $root 'data') -ErrorAction SilentlyContinue | ForEach-Object { Say "DATAFILE $($_.Name) bytes=$($_.Length)" }
           Say 'PROBE_DONE'
           Say "elapsedSeconds=$(((Get-Date)-$t).TotalSeconds)"
+      - name: Upload probe log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc439-r3-adlds-probe
+          path: C:/eop439probe-result/
+          if-no-files-found: warn
+          retention-days: 2
+
       - name: Cleanup probe (best effort)
         if: always()
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue'
           Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*EOP439LDS*' -or $_.DisplayName -like '*EOP439LDS*' } | ForEach-Object { Stop-Service -Name $_.Name -Force -ErrorAction SilentlyContinue }
-          if (Test-Path 'C:\Windows\ADAM\ADAMInstall.exe') { & 'C:\Windows\ADAM\ADAMInstall.exe' /uninstall /q 2>&1 | Out-String | Write-Output }
           if (Get-LocalUser -Name 'eop439adlds' -ErrorAction SilentlyContinue) { Remove-LocalUser -Name 'eop439adlds' -ErrorAction SilentlyContinue }
           Remove-Item -Recurse -Force 'C:\eop439adldsprobe' -ErrorAction SilentlyContinue
           Write-Output 'PROBE_CLEANUP_DONE'
