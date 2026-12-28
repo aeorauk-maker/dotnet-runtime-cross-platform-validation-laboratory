@@ -1,0 +1,158 @@
+name: EOP-035 R3 remote cross-host synthetic lab (inert)
+run-name: EOP-035 R3 remote root and scheduler persistence (inert)
+
+# Owner-only synthetic/inert lab for parent EOP-035 (R2 report EOP-150).
+# No real Microsoft service, credential, customer data or production system.
+# A root-deployed stock SignalR backend and the modeled first-occurrence
+# gateway run on this GitHub-hosted runner (a separate host from the owner's
+# macOS attacker host). All data is synthetic. The remote attacker sends
+# duplicate-top-level-property frames through a temporary quick tunnel.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  remote-root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes | grep -E 'AspNetCore|NETCore' | tail -6
+          python3 --version
+          id
+          hostname
+          uname -a
+      - name: Build stock SignalR backend and modeled gateway
+        shell: bash
+        working-directory: r3/eop-esc3-035
+        run: |
+          set -euo pipefail
+          dotnet publish Server -c Release -f net11.0 -o publish-net11 -v q --nologo
+          dotnet publish Gateway -c Release -f net11.0 -o publish-net11-gw -v q --nologo
+          ls -la publish-net11/Eop035Server.dll publish-net11-gw/Eop035Gateway.dll
+      - name: Ensure cron is installed
+        shell: bash
+        run: |
+          set -uo pipefail
+          if ! command -v cron >/dev/null 2>&1; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq cron >/dev/null 2>&1 || true
+          fi
+          echo "cron=$(command -v cron || true)"
+          systemctl is-active cron 2>&1 || true
+      - name: Deploy backend and gateway as root (intentionally privileged)
+        shell: bash
+        run: |
+          set -euo pipefail
+          R=/tmp/eop-esc3-035-runner
+          PUB="$PWD/r3/eop-esc3-035/publish-net11"
+          PUBGW="$PWD/r3/eop-esc3-035/publish-net11-gw"
+          sudo rm -rf "$R"
+          sudo mkdir -p "$R/data"
+          sudo chown -R "$(id -u):$(id -g)" "$R"
+          echo -n "RUNNER_ROOT_CANARY_ESC3_035_8B4E9251" | sudo tee /root/eop-esc3-035-canary.txt >/dev/null
+          sudo chmod 600 /root/eop-esc3-035-canary.txt
+          sudo env EOP_DATA=$R/data EOP_PORT=6501 EOP_BIND=127.0.0.1 EOP_ADMIN_SECRET=ADMIN_SECRET_ESC3_035_8B4E9251 dotnet "$PUB/Eop035Server.dll" >$R/server.log 2>&1 &
+          sleep 2
+          sudo env EOP_BACKEND=ws://127.0.0.1:6501/hub EOP_PORT=6502 EOP_BIND=0.0.0.0 EOP_GATEWAY_LOG=$R/gateway.jsonl dotnet "$PUBGW/Eop035Gateway.dll" >$R/gateway.log 2>&1 &
+          for i in $(seq 1 60); do
+            if (echo > /dev/tcp/127.0.0.1/6501) 2>/dev/null && (echo > /dev/tcp/127.0.0.1/6502) 2>/dev/null; then
+              echo "BACKEND_UP"
+              break
+            fi
+            sleep 1
+          done
+          echo "--- server log ---"
+          tail -5 $R/server.log || true
+          echo "--- gateway log ---"
+          tail -5 $R/gateway.log || true
+      - name: Start quick tunnel and publish URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          R=/tmp/eop-esc3-035-runner
+          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x /tmp/cloudflared
+          nohup /tmp/cloudflared tunnel --url http://127.0.0.1:6502 --no-autoupdate > $R/cloudflared.log 2>&1 &
+          URL=""
+          for i in $(seq 1 75); do
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' $R/cloudflared.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            echo "TUNNEL_FAILED"
+            tail -60 $R/cloudflared.log || true
+            exit 1
+          fi
+          echo "TUNNEL_URL=$URL"
+          git config user.name "eop-esc3-035"
+          git config user.email "eop-esc3-035@users.noreply.github.com"
+          printf '%s\n' "$URL" > r3/eop-esc3-035/tunnel-url.txt
+          git add r3/eop-esc3-035/tunnel-url.txt
+          git commit -m "EOP-035 R3 inert runner tunnel url" || true
+          git push origin HEAD:eop-esc3-035-r3
+      - name: Remote attack window
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "REMOTE_WINDOW_START $(date -u +%FT%TZ)"
+          sleep 360
+          echo "REMOTE_WINDOW_END $(date -u +%FT%TZ)"
+      - name: Verify host state and clean up runner artifacts
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          R=/tmp/eop-esc3-035-runner
+          echo '=== HOST ==='
+          id
+          hostname
+          uname -a
+          echo '=== ROOT CANARY (0600) ==='
+          sudo stat -c '%U %G %a %n' /root/eop-esc3-035-canary.txt 2>&1 || true
+          sudo cat /root/eop-esc3-035-canary.txt 2>&1 || true
+          echo
+          echo '=== CRON FILE ==='
+          sudo cat /etc/cron.d/eop-esc3-035-r3 2>&1 || true
+          echo '=== CRON MARKER ==='
+          sudo cat /root/eop-esc3-035-cron-ran.txt 2>&1 || echo CRON_MARKER_ABSENT
+          echo '=== SYSTEMD UNIT ==='
+          sudo cat /etc/systemd/system/eop-esc3-035.service 2>&1 || true
+          echo '=== SYSTEMD MARKER ==='
+          sudo cat /root/eop-esc3-035-systemd-ran.txt 2>&1 || echo SYSTEMD_MARKER_ABSENT
+          echo '=== REMOTE WRITTEN ==='
+          sudo cat /root/eop-esc3-035-remote-written.txt 2>&1 || true
+          echo
+          echo '=== GATEWAY LOG TAIL ==='
+          sudo tail -5 $R/gateway.jsonl 2>&1 || true
+          echo '=== SERVER AUDIT TAIL ==='
+          sudo tail -3 $R/data/server-audit.jsonl 2>&1 || true
+          echo '=== SERVER RUNTIME ==='
+          sudo cat $R/data/runtime.json 2>&1 || true
+          echo '=== CLEANUP ==='
+          sudo rm -f /etc/cron.d/eop-esc3-035-r3 /etc/systemd/system/eop-esc3-035.service /root/eop-esc3-035-cron-ran.txt /root/eop-esc3-035-systemd-ran.txt /root/eop-esc3-035-remote-written.txt /root/eop-esc3-035-canary.txt
+          sudo systemctl disable eop-esc3-035.service 2>/dev/null || true
+          sudo systemctl daemon-reload 2>/dev/null || true
+          sudo pkill -f '[E]op035Gateway.dll' 2>/dev/null || true
+          sudo pkill -f '[E]op035Server.dll' 2>/dev/null || true
+          pkill -f '[c]loudflared tunnel' 2>/dev/null || true
+          echo 'CLEANED'
