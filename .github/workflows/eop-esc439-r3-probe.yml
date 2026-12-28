@@ -1,7 +1,11 @@
 name: EOP-439 R3 AD LDS feasibility probe (inert, ephemeral)
 run-name: "EOP-439 R3 probe - AD LDS install and instance feasibility"
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - eop-esc439-r3-20261228
+    paths:
+      - '.probe-439'
 
 permissions:
   contents: read
