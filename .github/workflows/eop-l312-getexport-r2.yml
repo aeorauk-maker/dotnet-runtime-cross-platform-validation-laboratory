@@ -101,6 +101,21 @@ jobs:
           icacls 'C:\eop549\vault' /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'BUILTIN\Administrators:(OI)(CI)F' | Out-Null
           icacls 'C:\eop549\vault\secret.txt' /inheritance:r /grant:r 'SYSTEM:F' 'BUILTIN\Administrators:F' | Out-Null
           icacls 'C:\eop549\public' /grant 'BUILTIN\Users:(OI)(CI)M' | Out-Null
+          function Set-StrictAcl([string]$path) {
+            $acl = Get-Acl -Path $path
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($rule in @($acl.Access)) {
+              if (@('NT AUTHORITY\SYSTEM','BUILTIN\Administrators') -notcontains $rule.IdentityReference.Value) {
+                [void]$acl.RemoveAccessRule($rule)
+              }
+            }
+            Set-Acl -Path $path -AclObject $acl
+          }
+          Set-StrictAcl 'C:\eop549\vault'
+          Set-StrictAcl 'C:\eop549\vault\secret.txt'
+          $extra = @((Get-Acl 'C:\eop549\vault').Access | Where-Object { @('NT AUTHORITY\SYSTEM','BUILTIN\Administrators') -notcontains $_.IdentityReference.Value })
+          Write-Host "VAULT_EXTRA_ACES=$($extra.Count)"
+          if ($extra.Count -gt 0) { throw 'vault ACL is not strict' }
           $pw = ConvertTo-SecureString 'Synth-Eop549-R2-Pa55w0rd!' -AsPlainText -Force
           if (Get-LocalUser -Name 'eop549caller' -ErrorAction SilentlyContinue) { Remove-LocalUser -Name 'eop549caller' }
           New-LocalUser -Name 'eop549caller' -Password $pw -PasswordNeverExpires -AccountNeverExpires -Description 'SYNTH EOP-549 R2 low-priv caller' | Out-Null
