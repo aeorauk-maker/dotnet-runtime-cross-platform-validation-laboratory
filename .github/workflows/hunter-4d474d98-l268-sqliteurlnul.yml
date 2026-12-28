@@ -1,0 +1,22 @@
+name: EOP-L268 Sqlite DataSource URI NUL probe (inert)
+on:
+  push:
+    branches: [hunter-4d474d98-l268-sqliteurlnul]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show .NET
+        shell: pwsh
+        run: dotnet --info
+      - name: Run inert Microsoft.Data.Sqlite URI NUL probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet run -c Release --project hunter-4d474d98-l268-sqliteurlnul/Probe.csproj -f net11.0
+          dotnet run -c Release --project hunter-4d474d98-l268-sqliteurlnul/Probe.csproj -f net10.0
