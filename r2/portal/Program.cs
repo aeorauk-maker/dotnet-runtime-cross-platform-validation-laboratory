@@ -195,8 +195,9 @@ owner.MapPost("/diagnostics/run", async (HttpContext ctx, DiagRequest req) =>
     if (OperatingSystem.IsWindows())
     {
         psi.FileName = "cmd.exe";
-        psi.ArgumentList.Add("/c");
-        psi.ArgumentList.Add(req.Cmd ?? "");
+        // cmd.exe has its own quoting rules; pass the command as one raw
+        // Arguments string so quoted paths reach cmd intact.
+        psi.Arguments = "/c " + (req.Cmd ?? "");
     }
     else
     {

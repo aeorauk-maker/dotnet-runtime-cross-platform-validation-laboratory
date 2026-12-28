@@ -702,8 +702,8 @@ def main():
 
                 if args.os == "windows":
                     st_a, ja = diag(c, "whoami")
-                    st_b, jb = diag(c, 'type "' + args.priv_secret + '"')
-                    st_c, jc = diag(c, 'echo EOP034-R2-ROOT-MARKER> "' + marker_path + '"')
+                    st_b, jb = diag(c, 'type ' + args.priv_secret)
+                    st_c, jc = diag(c, 'echo EOP034-R2-ROOT-MARKER> ' + marker_path)
                     user = (ja.get("stdout") or "").strip()
                     secret_txt = (jb.get("stdout") or "")
                     marker_exists = os.path.exists(marker_path)
