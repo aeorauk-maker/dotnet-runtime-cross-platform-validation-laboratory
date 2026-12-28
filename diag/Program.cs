@@ -47,7 +47,57 @@ static unsafe class Program
             if (buf[i] != 0xAA) { changed++; if (firstChanged < 0) firstChanged = i - (start + destLen); maxOff = i - (start + destLen); }
         }
         string shape = (srcLen % 4 == 0 ? "r0" : "r" + (srcLen % 4));
-        Console.WriteLine($"SHAPE|{(chars?"char":"utf8")}|src={srcLen}({shape})|decoded={decoded}|dest={destLen}|status={st}|consumed={c}|written={w}|ex={ex}|oobChanged={changed}|firstOob={firstChanged}|lastOob={maxOff}");
+        string obv = destLen >= 0 && start + destLen < buf.Length ? $"oobByte=0x{buf[start + destLen]:X2}" : "oobByte=n/a";
+        Console.WriteLine($"SHAPE|{(chars?"char":"utf8")}|src={srcLen}({shape})|decoded={decoded}|dest={destLen}|status={st}|consumed={c}|written={w}|ex={ex}|oobChanged={changed}|firstOob={firstChanged}|lastOob={maxOff}|{obv}");
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    unsafe struct S
+    {
+        [FieldOffset(0)] public fixed byte Token[47];
+        [FieldOffset(47)] public byte Length;
+    }
+
+    static void StructTest()
+    {
+        S h = default;
+        fixed (byte* p = h.Token)
+        {
+            new Span<byte>(p, 64).Fill(0xAA);
+            var src = new byte[45]; for (int i=0;i<45;i++) src[i]=(byte)'A';
+            byte* dest = p + 16;
+            var st = Base64Url.DecodeFromUtf8(src, new Span<byte>(dest, 31), out int c, out int w);
+            byte* lenp = p + 47;
+            Console.WriteLine($"STRUCT|status={st}|c={c}|w={w}|volatileLen=0x{*(volatile byte*)lenp:X2}|normalLen=0x{h.Length:X2}|raw47=0x{*(byte*)lenp:X2}|raw46=0x{*(byte*)(p+46):X2}|raw48=0x{*(byte*)(p+48):X2}");
+        }
+        S h2 = default;
+        fixed (byte* p = h2.Token)
+        {
+            new Span<byte>(p, 64).Fill(0xAA);
+            *(byte*)(p+47) = 1;
+            var src = new byte[45]; for (int i=0;i<45;i++) src[i]=(byte)'A';
+            var st = Base64Url.DecodeFromUtf8(src, new Span<byte>(p + 16, 31), out int c, out int w);
+            Console.WriteLine($"STRUCT2|status={st}|c={c}|w={w}|volatileLen=0x{*(volatile byte*)(p+47):X2}|normalLen=0x{h2.Length:X2}");
+        }
+    }
+
+    static void Vary()
+    {
+        // x64 AVX2 decodes 32 chars -> 24 data bytes + 8 zero pad bytes. Vary the last input group
+        // of the 32-char SIMD block and inspect the byte one past a 31-byte destination.
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        var seen = new System.Collections.Generic.HashSet<byte>();
+        for (int v = 0; v < 256; v++)
+        {
+            var src = new byte[45]; for (int i=0;i<src.Length;i++) src[i]=(byte)'A';
+            src[28]=(byte)'A'; src[29]=(byte)'A';
+            src[30]=(byte)alphabet[(v>>6)&3]; src[31]=(byte)alphabet[v&63];
+            for (int i=32;i<45;i++) src[i]=(byte)'A';
+            var buf=new byte[128]; Array.Fill(buf,(byte)0xAA);
+            try { Base64Url.DecodeFromUtf8(src, buf.AsSpan(16,31), out _, out _); } catch { }
+            seen.Add(buf[47]);
+        }
+        Console.WriteLine($"VARY|x64_lastgroup_256|distinct_oob_bytes={seen.Count}|values=[{string.Join(",", seen)}]");
     }
 
     static void Guard()
@@ -84,6 +134,8 @@ static unsafe class Program
             foreach (int d in new[]{-3,-2,-1,0}) BufferShape(45, d, false);
         }
         else if (mode == "guard") Guard();
+        else if (mode == "struct") StructTest();
+        else if (mode == "vary") Vary();
         else if (mode == "guard2")
         {
             // 45-char source into 31-byte dest at guard page, chars variant
