@@ -21,6 +21,7 @@ public sealed class NtlmListener : IDisposable
     private int _machineType3;
     private int _relayAuth;
     private int _relayRead;
+    private int _roundCompleted;
     private readonly ConcurrentQueue<NtlmCapture> _captures = new();
     private readonly ConcurrentQueue<string> _relaySecrets = new();
 
@@ -35,6 +36,8 @@ public sealed class NtlmListener : IDisposable
     public int MachineType3Count => Volatile.Read(ref _machineType3);
     public int RelayAuthCount => Volatile.Read(ref _relayAuth);
     public int RelayReadCount => Volatile.Read(ref _relayRead);
+
+    public void BeginRound() => Interlocked.Exchange(ref _roundCompleted, 0);
 
     public void Start()
     {
@@ -57,6 +60,11 @@ public sealed class NtlmListener : IDisposable
 
     private void Handle(TcpClient client)
     {
+        if (Volatile.Read(ref _roundCompleted) != 0)
+        {
+            try { client.Close(); } catch { }
+            return;
+        }
         TcpClient? target = null;
         Stream? ts = null;
         int targetMsgId = 1;
@@ -151,6 +159,7 @@ public sealed class NtlmListener : IDisposable
                                         Interlocked.Increment(ref _relayRead);
                                     }
                                     Send(stream, Ber.ResponseOp(0x61, 0));
+                                    Interlocked.Exchange(ref _roundCompleted, 1);
                                     break;
                                 }
                                 else
@@ -162,6 +171,7 @@ public sealed class NtlmListener : IDisposable
                             else
                             {
                                 Send(stream, Ber.ResponseOp(0x61, 0));
+                                Interlocked.Exchange(ref _roundCompleted, 1);
                                 break;
                             }
                         }
