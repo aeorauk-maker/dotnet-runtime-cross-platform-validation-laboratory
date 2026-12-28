@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <AssemblyName>Eop458Unix</AssemblyName>
+    <RootNamespace>Eop458</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DefineConstants>$(DefineConstants);UNIX</DefineConstants>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\shared\Common.cs" Link="Common.cs" />
+    <Compile Include="..\shared\ClientCases.cs" Link="ClientCases.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,113 @@
+name: EOP-458 R1 environment variable-name NUL escalation (inert)
+run-name: "EOP-458 R1 - Environment.SetEnvironmentVariable name NUL: low-priv caller -> LocalSystem/root broker worker startup-hook execution"
+
+# Inert synthetic laboratory only. Local named-pipe / Unix-socket traffic, synthetic
+# canary values, one ephemeral synthetic local account, synthetic local services on a
+# GitHub-hosted runner. No real service, credential, customer data or production system.
+# Nothing is filed, disclosed or merged.
+on:
+  push:
+    branches:
+      - eop-esc458-r1-20261228
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  windows-x64:
+    name: Windows Server 2025 LocalSystem broker + low-priv caller (.NET 11.0.1 / 10.0.16)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the two official SDKs (11.0.101 -> 11.0.1, 10.0.405 -> 10.0.16)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+
+      - name: Run inert Windows lab
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'eop-esc458-r1\out' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'eop-esc458-r1\run-windows.ps1' 2>&1 | Tee-Object -FilePath 'eop-esc458-r1\out\windows.log'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload inert evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc458-r1-windows
+          path: eop-esc458-r1/out/
+          if-no-files-found: warn
+          retention-days: 2
+
+  linux-x64:
+    name: Ubuntu root broker + non-root caller (.NET 11.0.1 / 10.0.16)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the two official SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+
+      - name: Run inert Linux parity lab
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p eop-esc458-r1/out
+          bash eop-esc458-r1/run-linux.sh 2>&1 | tee eop-esc458-r1/out/linux.log
+
+      - name: Upload inert evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc458-r1-linux
+          path: eop-esc458-r1/out/
+          if-no-files-found: warn
+          retention-days: 2
+
+  fixedbits:
+    name: Fixed-bits source check (main / released tags / installed toolchain)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Source and toolchain check
+        shell: bash
+        run: |
+          set -o pipefail
+          bash eop-esc458-r1/fixedbits.sh eop-esc458-r1/fixedbits-out 2>&1 | tee eop-esc458-r1/fixedbits-out/fixedbits.log
+
+      - name: Upload fixed-bits evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc458-r1-fixedbits
+          path: eop-esc458-r1/fixedbits-out/
+          if-no-files-found: warn
+          retention-days: 2
