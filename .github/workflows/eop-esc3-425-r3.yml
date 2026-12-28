@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  EOP_R3_ONLY: "R11"
+  EOP_R3_ONLY: ""
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
