@@ -1,0 +1,10 @@
+/private/tmp/eop-esc2-034-lab/r2/persist/bin/Release/net11.0/EOP034R2.PersistProof
+/private/tmp/eop-esc2-034-lab/r2/persist/bin/Release/net11.0/EOP034R2.PersistProof.dll
+/private/tmp/eop-esc2-034-lab/r2/persist/bin/Release/net11.0/EOP034R2.PersistProof.pdb
+/private/tmp/eop-esc2-034-lab/r2/persist/obj/Release/net11.0/Persist.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/eop-esc2-034-lab/r2/persist/obj/Release/net11.0/Persist.AssemblyInfoInputs.cache
+/private/tmp/eop-esc2-034-lab/r2/persist/obj/Release/net11.0/Persist.AssemblyInfo.cs
+/private/tmp/eop-esc2-034-lab/r2/persist/obj/Release/net11.0/Persist.csproj.CoreCompileInputs.cache
+/private/tmp/eop-esc2-034-lab/r2/persist/obj/Release/net11.0/EOP034R2.PersistProof.dll
+/private/tmp/eop-esc2-034-lab/r2/persist/obj/Release/net11.0/refint/EOP034R2.PersistProof.dll
+/private/tmp/eop-esc2-034-lab/r2/persist/obj/Release/net11.0/EOP034R2.PersistProof.pdb

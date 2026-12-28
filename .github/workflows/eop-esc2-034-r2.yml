@@ -222,6 +222,7 @@ jobs:
           dotnet publish r2\portal\Portal.csproj -c Release -f net10.0 -o C:\eop034-r2\app\net10.0 -v q --nologo
           dotnet publish r2\provider\Provider.csproj -c Release -f net11.0 -o C:\eop034-r2\app\provider-net11.0 -v q --nologo
           dotnet publish r2\provider\Provider.csproj -c Release -f net10.0 -o C:\eop034-r2\app\provider-net10.0 -v q --nologo
+          dotnet publish r2\persist\Persist.csproj -c Release -o C:\eop034-r2\app\persist -v q --nologo
           dotnet --list-sdks
           dotnet --list-runtimes
       - name: Run net11 SYSTEM arm
@@ -266,6 +267,7 @@ jobs:
           Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'dotnet.exe' -and ($_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
           echo "windows-system cleanup done"
+          exit 0
 
   windows-svc:
     name: Windows LocalService-deployed portal (non-privileged control)
@@ -298,6 +300,7 @@ jobs:
           dotnet publish r2\portal\Portal.csproj -c Release -f net10.0 -o C:\eop034-r2\app\net10.0 -v q --nologo
           dotnet publish r2\provider\Provider.csproj -c Release -f net11.0 -o C:\eop034-r2\app\provider-net11.0 -v q --nologo
           dotnet publish r2\provider\Provider.csproj -c Release -f net10.0 -o C:\eop034-r2\app\provider-net10.0 -v q --nologo
+          dotnet publish r2\persist\Persist.csproj -c Release -o C:\eop034-r2\app\persist -v q --nologo
       - name: Run net11 LocalService arm
         shell: pwsh
         run: |
@@ -340,6 +343,7 @@ jobs:
           Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'dotnet.exe' -and ($_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
           echo "windows-svc cleanup done"
+          exit 0
 
   macos-root:
     name: macOS root-deployed portal (uid 0, LaunchDaemon)
