@@ -1,0 +1,58 @@
+name: EOP-439 R3 AD LDS real-directory stage (inert)
+run-name: "EOP-439 R3 - AD LDS real directory: captured credential, delegated reset, nested group, persistence"
+
+# Inert synthetic laboratory only. Ephemeral GitHub-hosted Windows runner with a
+# local AD LDS instance, synthetic credentials, synthetic data, a synthetic local
+# standard user, a synthetic SCM LocalSystem broker and a lab self-signed cert.
+# No real Microsoft service, credential, customer data or production system is
+# used. Nothing is filed or disclosed.
+on:
+  push:
+    branches:
+      - eop-esc439-r3-20261228
+    paths:
+      - 'eop-esc439-r3-adlds/**'
+      - '.github/workflows/eop-esc439-r3-adlds.yml'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  windows-x64-adlds:
+    name: Windows Server 2025 AD LDS real directory + low-priv caller + LocalSystem broker
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the two official SDKs (11.0.101 -> 11.0.1, 10.0.405 -> 10.0.16)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+
+      - name: Run inert AD LDS lab
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'eop-esc439-r3-adlds\out' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'eop-esc439-r3-adlds\run-adlds.ps1' 2>&1 | Tee-Object -FilePath 'eop-esc439-r3-adlds\out\windows.log'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload inert evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc439-r3-adlds-windows
+          path: eop-esc439-r3-adlds/out/
+          if-no-files-found: warn
+          retention-days: 2

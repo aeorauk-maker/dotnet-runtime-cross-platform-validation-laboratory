@@ -69,6 +69,17 @@ public sealed class ClientConfig
     public string AdminGroupDn { get; set; } = "CN=DomainAdmins,OU=Groups,DC=corp,DC=example";
     public string AdminUserDn { get; set; } = "CN=eop439admin,CN=Users,DC=corp,DC=example";
     public string UserDn { get; set; } = "CN=svc-ldap,CN=Users,DC=corp,DC=example";
+    public string AdldsHost { get; set; } = "127.0.0.1";
+    public int AdldsPort { get; set; } = 11389;
+    public int AdldsSecurePort { get; set; } = 11636;
+    public string AdldsBaseDn { get; set; } = "DC=corp,DC=example";
+    public string AdldsSvcDn { get; set; } = "CN=svc-ldap,OU=Users,DC=corp,DC=example";
+    public string AdldsUsersOu { get; set; } = "OU=Users,DC=corp,DC=example";
+    public string AdldsAdminDn { get; set; } = "CN=eop439admin,OU=Users,DC=corp,DC=example";
+    public string AdldsAdminGroupDn { get; set; } = "CN=DomainAdmins,OU=Groups,DC=corp,DC=example";
+    public string AdldsPrivGroupDn { get; set; } = "CN=PrivilegedAdmins,OU=Groups,DC=corp,DC=example";
+    public string AdldsTenantSecretDn { get; set; } = "CN=DirectorySecrets,DC=corp,DC=example";
+    public string AdldsAdminSecretDn { get; set; } = "CN=AdminSecrets,DC=corp,DC=example";
 }
 
 public sealed class BrokerRequest
