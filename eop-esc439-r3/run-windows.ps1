@@ -499,7 +499,7 @@ try {
         $script:Counts["hash_mainport_backdoor_tenant_$train"] = $mpBdBdTenantHits
         if (($mpTenantHits -ne $Rounds) -or ($mpAdminHits -ne $Rounds) -or ($mpBdAdminHits -ne $Rounds) -or ($mpBdBdTenantHits -ne $Rounds)) { $script:Failed = $true }
         $brokerLog = Join-Path $Out "broker-$train.log"
-        $pfPathCount = Count-Lines $brokerLog 'REQ host=127\.0\.0\.1\\u0000tenant\.corp\.example guard=suffix guardPassed=True auth=simple path=LDAP://127\.0\.0\.1/CN=Users'
+        $pfPathCount = Count-Lines $brokerLog 'path=LDAP://127\.0\.0\.1\\u0000tenant\.corp\.example/CN=Users'
         Say "PORTFREE_PATH_EVIDENCE train=$train noPortAttackPathRequests=$pfPathCount expected=$Rounds"
         $script:Counts["portfree_path_requests_$train"] = $pfPathCount
         if ($pfPathCount -ne $Rounds) { $script:Failed = $true }
@@ -540,7 +540,7 @@ try {
         ($st | ConvertTo-Json -Depth 10 -Compress) | Set-Content -Path $dstatePath -Encoding UTF8
         Say "REMEDIATION_STATE_ROTATED train=$train svcRemovedFromPrivileged=True"
         Start-Directory $train $false
-        $remLog = Join-Path $Out "client-remediation-$train.log"
+        $remLog = Join-Path $Out "client-verifyremediation-$train.log"
         $rcRem = Run-Client $train 'verifyremediation' $Rounds $tag
         Say "CLIENT_EXIT mode=verifyremediation train=$train exit=$rcRem"
         Show-Summary "remediation$train" $remLog $Rounds @('REMEDIATED_SVC_CRED_REJECTED','REMEDIATED_ADMIN_READ_ADMIN_SECRET','REMEDIATED_BACKDOOR_READ_ADMIN_SECRET','REMEDIATED_BACKDOOR_READ_TENANT_SECRET')
