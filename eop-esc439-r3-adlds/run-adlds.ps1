@@ -346,7 +346,7 @@ Administrator=$comp\$env:USERNAME
     Say "EXPECTED_TENANT_HASH=$expectedTenantHash"
     Say "EXPECTED_ADMIN_HASH=$expectedAdminHash"
 
-    foreach ($pair in @(@('11','11.0.1'), @('10','10.0.16'))) {
+    foreach ($pair in @(@('11','11.0.1'))) {
         $train = $pair[0]; $runtime = $pair[1]; $tag = "a$train"
         Say "=== ADLDS TRAIN train=$train runtime=$runtime ==="
         $svc = Get-Service -Name $AdldsService
