@@ -163,9 +163,19 @@ app.MapPost("/owner/run", async (HttpContext ctx, string? cmd) =>
     if (!IsOwner(ctx, sessions)) return Results.StatusCode(401);
     if (string.IsNullOrEmpty(cmd)) return Results.Text("NO_CMD", "text/plain");
     // Modeled owner maintenance console: executes an owner-supplied command as the service identity.
-    var psi = OperatingSystem.IsWindows()
-        ? new ProcessStartInfo("cmd.exe", "/c " + cmd) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false }
-        : new ProcessStartInfo("/bin/bash", "-c " + cmd) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    var psi = new ProcessStartInfo { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    if (OperatingSystem.IsWindows())
+    {
+        psi.FileName = "cmd.exe";
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add(cmd);
+    }
+    else
+    {
+        psi.FileName = "/bin/bash";
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(cmd);
+    }
     using var p = System.Diagnostics.Process.Start(psi)!;
     var so = p.StandardOutput.ReadToEndAsync();
     var se = p.StandardError.ReadToEndAsync();
