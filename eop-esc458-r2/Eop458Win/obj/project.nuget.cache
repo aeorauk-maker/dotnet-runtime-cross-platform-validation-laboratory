@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "vjNgoCTWG0c=",
+  "success": true,
+  "projectFilePath": "/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Win/Eop458Win.csproj",
+  "expectedPackageFiles": [
+    "/Users/intelligence/.nuget/packages/system.diagnostics.eventlog/10.0.0/system.diagnostics.eventlog.10.0.0.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.serviceprocess.servicecontroller/10.0.0/system.serviceprocess.servicecontroller.10.0.0.nupkg.sha512"
+  ],
+  "logs": []
+}

@@ -1,0 +1,128 @@
+name: EOP-458 R2 environment variable-name NUL escalation (inert)
+run-name: "EOP-458 R2 - SetEnvironmentVariable name NUL: stock Kestrel LocalSystem broker, exact-denylist guard, stronger SYSTEM; main daily 12 bits"
+
+# Inert synthetic laboratory only. Local loopback HTTP / Unix socket, synthetic canary
+# values, one ephemeral synthetic local account, synthetic services on GitHub-hosted
+# runners and one disposable local VM. No real service, credential, customer data or
+# production system. Nothing is filed, disclosed or merged.
+on:
+  push:
+    branches:
+      - eop-esc458-r2-20261228
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  windows-x64:
+    name: Windows Server 2025 stock Kestrel LocalSystem services + low-priv caller (.NET 11.0.1 / 10.0.16)
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the two official SDKs (11.0.101 -> 11.0.1, 10.0.405 -> 10.0.16)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+
+      - name: Run inert Windows R2 lab
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'eop-esc458-r2\out' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'eop-esc458-r2\run-windows.ps1' 2>&1 | Tee-Object -FilePath 'eop-esc458-r2\out\windows.log'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload inert evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc458-r2-windows
+          path: eop-esc458-r2/out/
+          if-no-files-found: warn
+          retention-days: 2
+
+  linux:
+    name: Ubuntu root broker + non-root caller - main daily 12.0.100-alpha.1.26628.103 and shipped 11.0.1
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the official 11.0.101 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+
+      - name: Install the current main daily SDK (12.0.100-alpha.1.26628.103)
+        shell: bash
+        run: |
+          mkdir -p /tmp/dotnet-daily
+          curl -fsSL https://aka.ms/dotnet/12.0/daily/dotnet-sdk-linux-x64.tar.gz -o /tmp/dotnet-daily-sdk.tar.gz
+          tar -xzf /tmp/dotnet-daily-sdk.tar.gz -C /tmp/dotnet-daily
+          /tmp/dotnet-daily/dotnet --version
+          /tmp/dotnet-daily/dotnet --list-runtimes | grep Microsoft.NETCore.App
+
+      - name: Run inert Linux main-daily R2 lab
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p eop-esc458-r2/out
+          bash eop-esc458-r2/run-linux.sh maindaily /tmp/dotnet-daily/dotnet 2>&1 | tee eop-esc458-r2/out/linux-maindaily.log
+
+      - name: Run inert Linux shipped-11 R2 lab
+        shell: bash
+        run: |
+          set -o pipefail
+          bash eop-esc458-r2/run-linux.sh ship "$(command -v dotnet)" 2>&1 | tee eop-esc458-r2/out/linux-ship.log
+
+      - name: Upload inert evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc458-r2-linux
+          path: eop-esc458-r2/out/
+          if-no-files-found: warn
+          retention-days: 2
+
+  fixedbits:
+    name: Fixed-bits source check (main / released tags / installed toolchain)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Source and toolchain check
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p eop-esc458-r2/fixedbits-out
+          bash eop-esc458-r2/fixedbits.sh eop-esc458-r2/fixedbits-out 2>&1 | tee eop-esc458-r2/fixedbits-out/fixedbits.log
+
+      - name: Upload fixed-bits evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc458-r2-fixedbits
+          path: eop-esc458-r2/fixedbits-out/
+          if-no-files-found: warn
+          retention-days: 2

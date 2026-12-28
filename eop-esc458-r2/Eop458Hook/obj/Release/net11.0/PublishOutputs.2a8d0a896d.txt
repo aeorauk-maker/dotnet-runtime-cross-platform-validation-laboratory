@@ -1,0 +1,3 @@
+/tmp/eop458r2-daily/hook/Eop458Hook.dll
+/tmp/eop458r2-daily/hook/Eop458Hook.deps.json
+/tmp/eop458r2-daily/hook/Eop458Hook.pdb

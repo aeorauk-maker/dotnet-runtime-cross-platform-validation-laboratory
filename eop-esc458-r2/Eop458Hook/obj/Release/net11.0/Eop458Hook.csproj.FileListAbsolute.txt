@@ -1,0 +1,13 @@
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/bin/Release/net11.0/Eop458Hook.deps.json
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/bin/Release/net11.0/Eop458Hook.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/bin/Release/net11.0/Eop458Hook.pdb
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.AssemblyInfoInputs.cache
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.AssemblyInfo.cs
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.csproj.CoreCompileInputs.cache
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.sourcelink.json
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/refint/Eop458Hook.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.pdb
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/ref/Eop458Hook.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Hook/obj/Release/net11.0/Eop458Hook.csproj.Up2Date

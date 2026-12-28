@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "dgSpecHash": "HKzmf4BfQtM=",
+  "success": true,
+  "projectFilePath": "/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458R2Web/Eop458R2Web.csproj",
+  "expectedPackageFiles": [
+    "/Users/intelligence/.nuget/packages/microsoft.extensions.hosting.windowsservices/10.0.16/microsoft.extensions.hosting.windowsservices.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/microsoft.extensions.hosting.windowsservices/11.0.1/microsoft.extensions.hosting.windowsservices.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.serviceprocess.servicecontroller/10.0.16/system.serviceprocess.servicecontroller.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.serviceprocess.servicecontroller/11.0.1/system.serviceprocess.servicecontroller.11.0.1.nupkg.sha512"
+  ],
+  "logs": []
+}

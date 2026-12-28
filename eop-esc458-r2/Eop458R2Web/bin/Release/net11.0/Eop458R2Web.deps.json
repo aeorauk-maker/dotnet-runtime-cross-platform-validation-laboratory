@@ -1,0 +1,70 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "Eop458R2Web/1.0.0": {
+        "dependencies": {
+          "Microsoft.Extensions.Hosting.WindowsServices": "11.0.1"
+        },
+        "runtime": {
+          "Eop458R2Web.dll": {}
+        }
+      },
+      "Microsoft.Extensions.Hosting.WindowsServices/11.0.1": {
+        "dependencies": {
+          "System.ServiceProcess.ServiceController": "11.0.1"
+        },
+        "runtime": {
+          "lib/net11.0/Microsoft.Extensions.Hosting.WindowsServices.dll": {
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "Microsoft.Extensions.Hosting.WindowsServices.dll"
+          }
+        }
+      },
+      "System.ServiceProcess.ServiceController/11.0.1": {
+        "runtime": {
+          "lib/net11.0/System.ServiceProcess.ServiceController.dll": {
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "System.ServiceProcess.ServiceController.dll"
+          }
+        },
+        "runtimeTargets": {
+          "runtimes/win/lib/net11.0/System.ServiceProcess.ServiceController.dll": {
+            "rid": "win",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/win/lib/net11.0/System.ServiceProcess.ServiceController.dll"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Eop458R2Web/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "Microsoft.Extensions.Hosting.WindowsServices/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-jSo51P6aT+Ad10MaFiVU+YF3cUlclIJnO7PIRMomWY9l5h0xcsbGkrDk7l3Ux2ext6gE7+ZMMlXESYAjTYSWdQ==",
+      "path": "microsoft.extensions.hosting.windowsservices/11.0.1",
+      "hashPath": "microsoft.extensions.hosting.windowsservices.11.0.1.nupkg.sha512"
+    },
+    "System.ServiceProcess.ServiceController/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-LMxuRPm8je4An5iV1A6VsLNVOF6XgJ0JeC8kehFilh+q9IC0IdyAut3XxQPgHRXhR1xiIdmbxw0XznIG3y+mBg==",
+      "path": "system.serviceprocess.servicecontroller/11.0.1",
+      "hashPath": "system.serviceprocess.servicecontroller.11.0.1.nupkg.sha512"
+    }
+  }
+}

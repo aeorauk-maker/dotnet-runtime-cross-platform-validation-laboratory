@@ -1,0 +1,5 @@
+/private/tmp/eop458r2-test/bin/Eop458Unix
+/private/tmp/eop458r2-test/bin/Eop458Unix.dll
+/private/tmp/eop458r2-test/bin/Eop458Unix.deps.json
+/private/tmp/eop458r2-test/bin/Eop458Unix.runtimeconfig.json
+/private/tmp/eop458r2-test/bin/Eop458Unix.pdb

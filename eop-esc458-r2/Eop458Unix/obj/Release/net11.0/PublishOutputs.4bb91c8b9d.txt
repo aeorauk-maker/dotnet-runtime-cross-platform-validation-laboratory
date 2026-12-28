@@ -1,0 +1,5 @@
+/tmp/eop458r2-local/bin/Eop458Unix
+/tmp/eop458r2-local/bin/Eop458Unix.dll
+/tmp/eop458r2-local/bin/Eop458Unix.deps.json
+/tmp/eop458r2-local/bin/Eop458Unix.runtimeconfig.json
+/tmp/eop458r2-local/bin/Eop458Unix.pdb

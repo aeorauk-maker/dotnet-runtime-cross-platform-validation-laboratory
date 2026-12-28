@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "Eop458Unix/1.0.0": {
+        "runtime": {
+          "Eop458Unix.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Eop458Unix/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

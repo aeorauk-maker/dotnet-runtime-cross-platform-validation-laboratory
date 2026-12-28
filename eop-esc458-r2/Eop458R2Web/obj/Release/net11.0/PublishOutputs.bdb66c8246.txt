@@ -1,0 +1,8 @@
+/tmp/eop458r2-local/web/Eop458R2Web
+/tmp/eop458r2-local/web/Eop458R2Web.dll
+/tmp/eop458r2-local/web/Eop458R2Web.deps.json
+/tmp/eop458r2-local/web/Eop458R2Web.runtimeconfig.json
+/tmp/eop458r2-local/web/Eop458R2Web.pdb
+/tmp/eop458r2-local/web/Microsoft.Extensions.Hosting.WindowsServices.dll
+/tmp/eop458r2-local/web/System.ServiceProcess.ServiceController.dll
+/tmp/eop458r2-local/web/runtimes/win/lib/net11.0/System.ServiceProcess.ServiceController.dll

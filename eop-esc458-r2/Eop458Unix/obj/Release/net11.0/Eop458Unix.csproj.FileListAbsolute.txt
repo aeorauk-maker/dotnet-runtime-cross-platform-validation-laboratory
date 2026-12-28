@@ -1,0 +1,16 @@
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/bin/Release/net11.0/Eop458Unix
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/bin/Release/net11.0/Eop458Unix.deps.json
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/bin/Release/net11.0/Eop458Unix.runtimeconfig.json
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/bin/Release/net11.0/Eop458Unix.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/bin/Release/net11.0/Eop458Unix.pdb
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.AssemblyInfoInputs.cache
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.AssemblyInfo.cs
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.csproj.CoreCompileInputs.cache
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.sourcelink.json
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/refint/Eop458Unix.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.pdb
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.genruntimeconfig.cache
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/ref/Eop458Unix.dll
+/private/tmp/esc2-458-r2/eop-esc458-r2/Eop458Unix/obj/Release/net11.0/Eop458Unix.csproj.Up2Date
