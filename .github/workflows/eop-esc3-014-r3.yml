@@ -1,0 +1,199 @@
+name: EOP-014 R3 loop-hoisting full chain (inert)
+run-name: EOP-014 R3 synthetic lab - ROP, mprotect shellcode, root cron
+
+# Owner-only synthetic/inert lab for parent EOP-014 (R2 report EOP-132).
+# No real Microsoft service, real credential, customer data, production system,
+# external target, or MSRC contact. All identities, tokens, files and roots are synthetic.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "STEP_UID=$(id -u) STEP_USER=$(id -un)"
+          uname -a
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          ldd --version | head -1
+          ps -o user=,pid=,args= -p 1
+          python3 --version
+          command -v cron || true
+          (service cron status 2>&1 | head -3) || true
+      - name: Build synthetic lab
+        shell: bash
+        working-directory: r3/eop-esc3-014
+        run: |
+          set -euo pipefail
+          dotnet publish src -c Release -f net11.0 -o /tmp/eop-esc3-014/app-net11 --nologo -v q
+      - name: Root-only synthetic fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo sh -c 'echo ROOT-ONLY-SYNTHETIC-SECRET-ESC3-014 > /root/eop-esc3-014-root-only-secret; chmod 600 /root/eop-esc3-014-root-only-secret'
+          (cat /root/eop-esc3-014-root-only-secret && echo UNEXPECTED-READABLE) || echo "runner-uid cannot read root-only fixture (expected)"
+      - name: Run root lab
+        shell: bash
+        working-directory: r3/eop-esc3-014
+        run: |
+          set -euo pipefail
+          python3 harness.py --mode linux-root \
+            --app-dir /tmp/eop-esc3-014/app-net11 --runtime net11.0 --port-base 6200 \
+            --shellcode "$PWD/shellcode-x64.bin" \
+            --out "$PWD/counts-root-net11.json"
+      - name: Show evidence
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          echo "=== OS ==="
+          . /etc/os-release; echo "$PRETTY_NAME"
+          echo "=== counts ==="
+          python3 - <<'PY'
+          import json, os
+          p='r3/eop-esc3-014/counts-root-net11.json'
+          if not os.path.exists(p):
+              print('NO-COUNT-FILE'); raise SystemExit(0)
+          d=json.load(open(p)); a=d['arms']
+          print('mode',d['mode'],'runtime',d['runtime'],'platform',d['platform'][:100])
+          c=a.get('core',{})
+          for k in ['app_uid','self_pointer_base','base_page_aligned','canary','leaked_credential']:
+              print('core',k,'=',c.get(k))
+          for k,v in c.items():
+              if isinstance(v,dict) and 'ok' in v:
+                  print('core',k,'=',f"{v['ok']}/{v['n']}")
+          w=a.get('write_controls',{})
+          print('controls table_unchanged',w.get('table_unchanged'),'canary_unchanged',w.get('canary_unchanged'),'call_after_noloop',w.get('call_after_noloop'),'call_after_byref',w.get('call_after_byref'))
+          for arm in ['rop_system','rop_mprotect']:
+              for rec in a.get(arm,[]):
+                  print('---',arm,'trial',rec.get('trial'),'app_uid',rec.get('app_uid'))
+                  for k in ['arena_base','system_ptr','mprotect_ptr','libc_base','pop_rdi','pop_rsi','ret','setcontext','_exit','rop_id','rop_root_secret','rop_cron_installed','shellcode_marker','cron_file_exists','shellcode_file_uid','rop_id_expected','rop_root_secret_expected']:
+                      print('   ',k,'=',repr(rec.get(k))[:200])
+          cr=a.get('cron',{})
+          print('cron ran',cr.get('ran'),'waited_s',cr.get('waited_s'),'output',repr(cr.get('output'))[:200],'secret',repr(cr.get('secret_output'))[:200])
+          print('cron_file',repr(cr.get('file'))[:300])
+          print('direct_runner_root_secret_rc',a.get('root_only_secret_direct_runner_read'))
+          print('root_only_secret_content',repr(a.get('root_only_secret_content')))
+          print('cron_secret_content',repr(a.get('cron_secret_content')))
+          PY
+          echo "=== markers ==="
+          for f in /tmp/eop-esc3-014/rop-id.txt /tmp/eop-esc3-014/rop-root-secret.txt /tmp/eop-esc3-014/cron-root.txt /tmp/eop-esc3-014/cron-root-secret.txt /tmp/eop-esc3-014/shellcode-arm.txt /tmp/eop-esc3-014/rop-cron-installed.txt; do
+            echo "--- $f"; sudo cat "$f" 2>/dev/null || echo "(absent)"
+          done
+          echo "=== cron file ==="
+          sudo cat /etc/cron.d/eop-esc3-014 2>/dev/null || echo "(absent)"
+          echo "=== process identity ==="
+          ps -eo pid=,user=,args= | grep -E 'EopEsc3014' | grep -v grep || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eop-esc3-014-root-counts
+          path: r3/eop-esc3-014/counts-root-net11.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo pkill -f EopEsc3014.dll
+          sudo rm -f /etc/cron.d/eop-esc3-014 /root/eop-esc3-014-root-only-secret
+          sudo rm -rf /tmp/eop-esc3-014
+          echo cleanup-done
+
+  linux-user:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "STEP_UID=$(id -u) STEP_USER=$(id -un)"
+          dotnet --list-runtimes
+          ldd --version | head -1
+      - name: Build synthetic lab
+        shell: bash
+        working-directory: r3/eop-esc3-014
+        run: |
+          set -euo pipefail
+          dotnet publish src -c Release -f net11.0 -o /tmp/eop-esc3-014/app-net11 --nologo -v q
+      - name: Run non-root lab
+        shell: bash
+        working-directory: r3/eop-esc3-014
+        run: |
+          set -euo pipefail
+          python3 harness.py --mode linux-user \
+            --app-dir /tmp/eop-esc3-014/app-net11 --runtime net11.0 --port-base 6300 \
+            --shellcode "$PWD/shellcode-x64.bin" \
+            --out "$PWD/counts-user-net11.json"
+      - name: Show evidence
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          python3 - <<'PY'
+          import json, os
+          p='r3/eop-esc3-014/counts-user-net11.json'
+          if not os.path.exists(p):
+              print('NO-COUNT-FILE'); raise SystemExit(0)
+          d=json.load(open(p)); a=d['arms']; c=a.get('core',{})
+          print('mode',d['mode'],'runtime',d['runtime'])
+          print('core app_uid',c.get('app_uid'),'base',c.get('self_pointer_base'))
+          for k,v in c.items():
+              if isinstance(v,dict) and 'ok' in v: print('core',k,'=',f"{v['ok']}/{v['n']}")
+          for arm in ['rop_system','rop_mprotect']:
+              for rec in a.get(arm,[]):
+                  print('---',arm,'trial',rec.get('trial'),'app_uid',rec.get('app_uid'),'libc_base',rec.get('libc_base'))
+                  for k in ['rop_id','rop_nonroot','rop_root_secret','shellcode_marker','shellcode_file_uid']:
+                      print('   ',k,'=',repr(rec.get(k))[:160])
+          PY
+          echo "=== markers ==="
+          for f in /tmp/eop-esc3-014/rop-id.txt /tmp/eop-esc3-014/rop-nonroot.txt /tmp/eop-esc3-014/shellcode-arm.txt /tmp/eop-esc3-014/rop-root-secret.txt; do
+            echo "--- $f"; cat "$f" 2>/dev/null || echo "(absent)"
+          done
+          echo "=== root-only read must fail as runner ==="
+          cat /root/eop-esc3-014-root-only-secret 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eop-esc3-014-user-counts
+          path: r3/eop-esc3-014/counts-user-net11.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          pkill -f EopEsc3014.dll
+          rm -rf /tmp/eop-esc3-014
+          echo cleanup-done
