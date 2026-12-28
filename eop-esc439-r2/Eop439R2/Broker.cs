@@ -131,18 +131,29 @@ public sealed class Broker
                     break;
                 }
                 case "secure":
-                {
-                    // Stock default-authentication DirectoryEntry overload: AuthenticationTypes.Secure (Negotiate/NTLM).
-                    using var de = new DirectoryEntry(path, _cfg.SvcPlainUser, _cfg.SvcPassword);
-                    object native = de.NativeObject;
-                    break;
-                }
                 case "machine":
                 {
-                    // No directory password at all: the service binds with its own process (machine) identity.
-                    using var de = new DirectoryEntry(path);
-                    object native = de.NativeObject;
-                    break;
+                    // Stock default-authentication DirectoryEntry overload (AuthenticationTypes.Secure,
+                    // Negotiate/NTLM). "machine" passes no directory credential at all and binds with the
+                    // service's own process identity. The privileged bind is dispatched asynchronously so
+                    // the modeled caller request is not held open while ADSI retries a synthetic server.
+                    bool useServiceCred = _cfg.Auth == "secure";
+                    string bp = path, user = _cfg.SvcPlainUser, pw = _cfg.SvcPassword, auth = _cfg.Auth, hostEsc = Escape(host);
+                    _ = Task.Run(() =>
+                    {
+                        try
+                        {
+                            using DirectoryEntry de = useServiceCred ? new DirectoryEntry(bp, user, pw) : new DirectoryEntry(bp);
+                            object native = de.NativeObject;
+                            Log($"BIND_RESULT host={hostEsc} auth={auth} stage=bound exception=none");
+                        }
+                        catch (Exception ex)
+                        {
+                            Log($"BIND_RESULT host={hostEsc} auth={auth} stage=bind-exception exception={ex.GetType().FullName} message={Escape(ex.Message)}");
+                        }
+                    });
+                    Log($"BIND_DISPATCH host={Escape(host)} auth={_cfg.Auth} guardPassed=True");
+                    return new BrokerResponse { Ok = true, GuardPassed = true, Stage = "dispatch", Auth = _cfg.Auth, Guard = _cfg.Guard };
                 }
                 default:
                     return new BrokerResponse { Ok = false, GuardPassed = true, Stage = "bad-auth", Detail = "unknown auth", Auth = _cfg.Auth, Guard = _cfg.Guard };

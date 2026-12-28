@@ -213,8 +213,15 @@ function Run-Client([string]$train, [string]$mode, [int]$rounds, [string]$tag) {
     $stderr = Join-Path $Out "client-$mode-$train.stderr.txt"
     $cred = New-Object System.Management.Automation.PSCredential($Member, (ConvertTo-SecureString $MemberPw -AsPlainText -Force))
     $argList = @($dll, 'client', $mode, "$rounds", $cfg, $log, $tag)
-    $p = Start-Process -FilePath $dotnet -ArgumentList $argList -Credential $cred -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    Say "CLIENT mode=$mode train=$train exit=$($p.ExitCode)"
+    $p = Start-Process -FilePath $dotnet -ArgumentList $argList -Credential $cred -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $exited = $p.WaitForExit(600000)
+    if (-not $exited) {
+        try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
+        Say "CLIENT_TIMEOUT mode=$mode train=$train afterSeconds=600"
+        $script:Failed = $true
+    } else {
+        Say "CLIENT mode=$mode train=$train exit=$($p.ExitCode)"
+    }
     if (Test-Path $log) {
         Get-Content -Path $log -ErrorAction SilentlyContinue | ForEach-Object { Say $_ }
     } else {
