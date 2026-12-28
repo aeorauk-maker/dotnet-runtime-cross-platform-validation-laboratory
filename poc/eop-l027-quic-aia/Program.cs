@@ -49,7 +49,8 @@ var arms = new (string Arm, bool UseCallback, bool DisableDownloads, bool Includ
     ("armD-nodl", false, true, true, 20, true),     // control: custom policy disables downloads, stock validation
     ("armE-noaia", true, false, false, 5, true),    // control: client cert with no AIA extension
     ("armF-noreq", false, false, true, 5, false),   // control: server does not request a client cert
-    ("armG-admin", true, false, true, 5, true),     // internal admin endpoint reached only via server AIA fetch
+    ("armG-admin", true, false, true, 5, true),     // internal admin endpoint reached only via server AIA fetch, permissive callback
+    ("armH-admin-default", false, false, true, 5, true), // stock default validation, no callback, admin URL via AIA
 };
 
 foreach (var arm in arms)
@@ -59,7 +60,7 @@ foreach (var arm in arms)
     for (int i = 1; i <= arm.Iterations; i++)
     {
         var id = $"{arm.Arm}-{i}";
-        var aiaPath = arm.Arm == "armG-admin" ? $"admin/promote-{id}" : null;
+        var aiaPath = arm.Arm is "armG-admin" or "armH-admin-default" ? $"admin/promote-{id}" : null;
         var bundle = CreateChain(http, id, arm.IncludeAia, aiaPath);
         using var clientCert = bundle.Client;
         using var intermediateCert = bundle.Intermediate;
@@ -106,13 +107,14 @@ foreach (var arm in arms)
         "armE-noaia" => connected == arm.Iterations && noFetch == arm.Iterations,
         "armF-noreq" => connected == arm.Iterations && noFetch == arm.Iterations,
         "armG-admin" => fetch == arm.Iterations,
+        "armH-admin-default" => failed == arm.Iterations && fetch == arm.Iterations,
         _ => false
     };
     Console.WriteLine($"ARM {arm.Arm} {JsonSerializer.Serialize(armSummary)}");
     foreach (var line in outcomes.Take(3)) Console.WriteLine($"SAMPLE {line}");
 }
 
-allExpected &= http.GetAdminPromotions() == 5;
+allExpected &= http.GetAdminPromotions() == 10;
 Console.WriteLine($"ADMIN_PROMOTIONS={http.GetAdminPromotions()} ADMIN_STATE={http.GetAdminState()}");
 Console.WriteLine("RESULT " + JsonSerializer.Serialize(new
 {
