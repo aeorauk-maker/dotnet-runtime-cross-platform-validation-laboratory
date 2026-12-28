@@ -10,6 +10,9 @@ run-name: Hunter eop-l064 R2 EOP-029 privileged-deployment root arm
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - hunter-eop-l064-r2-20261228
 
 permissions:
   contents: read
