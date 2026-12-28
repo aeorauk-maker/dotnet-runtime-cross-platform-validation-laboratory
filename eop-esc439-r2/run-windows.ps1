@@ -144,7 +144,7 @@ function Write-ClientConfig([string]$train) {
         DirectoryPort = $DirPorts[$train]
         DirectorySecureHost = '127.0.0.1'
         DirectorySecurePort = $DirSecurePorts[$train]
-        UseSecureDirectory = $true
+        UseSecureDirectory = $false
         ProtectedBrokerConfig = (Join-Path $Root "protected\broker-$train.json")
         ProtectedDirectoryConfig = (Join-Path $Root "protected\directory-$train.json")
         StateFile = (Join-Path $Out "state-$train.json")
@@ -387,9 +387,14 @@ try {
             'SAFE_REACHED_LEGIT','SAFE_ATTACKER_NO_HIT','ATTACK_GUARD_PASSED','ATTACK_REACHED_ATTACKER','ATTACK_LEGIT_NO_HIT',
             'ATTACK_CREDENTIALS_CAPTURED','ATTACK_SVC_USER_CAPTURED','PLAIN_DENIED','WRONG_SUFFIX_DENIED','PREFIX_ALLOWED_DENIED',
             'DIRECT_CONFIG_READ_DENIED','DIRECT_DIRCONFIG_READ_DENIED','DIRECT_ANON_SEARCH_DENIED','DIRECT_ANON_ADMIN_SEARCH_DENIED','DIRECT_WRONG_PW_REJECTED',
-            'ATTACK_DIR_BIND','ATTACK_DIR_READ_SECRET','SVC_ADMIN_SECRET_DENIED','ADMIN_PW_RESET','ADMIN_BIND','ADMIN_READ_ADMIN_SECRET',
+            'ATTACK_DIR_BIND','ATTACK_DIR_READ_SECRET','SVC_ADMIN_SECRET_DENIED','ADMIN_BIND','ADMIN_READ_ADMIN_SECRET',
             'DIRECT_ANON_WRITE_DENIED','DIR_ADD_BACKDOOR','DIR_GRANT_DOMAIN_ADMINS','BACKDOOR_BIND','BACKDOOR_READ_ADMIN_SECRET','BACKDOOR_READ_TENANT_SECRET_NESTED'
         ) @('SVC_ADMIN_SECRET_READ')
+        $mainH = Get-Summary $mainLog
+        $adminResetCount = 0; if ($mainH.Contains('ADMIN_PW_RESET')) { $adminResetCount = [int]$mainH['ADMIN_PW_RESET'] }
+        $adminResetFail = 0; if ($mainH.Contains('ADMIN_PW_RESET_FAIL')) { $adminResetFail = [int]$mainH['ADMIN_PW_RESET_FAIL'] }
+        Say "ADMIN_RESET_CHECK label=main$train count=$adminResetCount expected=1 failures=$adminResetFail"
+        if (($adminResetCount -ne 1) -or ($adminResetFail -ne 0)) { $script:Failed = $true }
         $mainTenantHits = Count-Lines $mainLog "CRED_USE .* secretSha256=$expectedTenantHash"
         $mainAdminHits = Count-Lines $mainLog "ADMIN .* adminSecretSha256=$expectedAdminHash"
         $mainBdAdminHits = Count-Lines $mainLog "ESCALATE .* adminSecretSha256=$expectedAdminHash"
