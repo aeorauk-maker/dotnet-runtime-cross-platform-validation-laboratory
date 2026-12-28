@@ -1,0 +1,37 @@
+name: EOP-ESC3-049 windows system probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: identity and admin group
+        shell: pwsh
+        run: |
+          whoami
+          whoami /groups | Select-String -Pattern 'S-1-5-32-544|S-1-16-12288'
+      - name: direct schtasks as SYSTEM
+        shell: pwsh
+        run: |
+          $proof = Join-Path $env:RUNNER_TEMP 'probe.txt'
+          Remove-Item $proof -ErrorAction SilentlyContinue
+          schtasks /create /tn EopProbe /tr "cmd /c whoami > $proof" /sc once /st 00:00 /ru SYSTEM /f 2>&1
+          schtasks /run /tn EopProbe 2>&1
+          Start-Sleep -Seconds 10
+          if (Test-Path $proof) { Write-Output 'PROOF:'; Get-Content $proof } else { Write-Output 'NO PROOF FILE' }
+          schtasks /query /tn EopProbe /fo LIST /v 2>&1 | Select-String -Pattern 'Run As User|Last Result|Status|Task To Run'
+          schtasks /delete /tn EopProbe /f 2>&1
+      - name: sc service as LocalSystem
+        shell: pwsh
+        run: |
+          $proof2 = Join-Path $env:RUNNER_TEMP 'probe2.txt'
+          Remove-Item $proof2 -ErrorAction SilentlyContinue
+          sc.exe create EopProbeSvc binPath= "cmd.exe /c whoami > $proof2" start= demand type= own 2>&1
+          sc.exe start EopProbeSvc 2>&1
+          Start-Sleep -Seconds 10
+          if (Test-Path $proof2) { Write-Output 'PROOF2:'; Get-Content $proof2 } else { Write-Output 'NO PROOF2 FILE' }
+          sc.exe query EopProbeSvc 2>&1
+          sc.exe delete EopProbeSvc 2>&1
