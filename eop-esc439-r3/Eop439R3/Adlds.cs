@@ -232,6 +232,10 @@ public sealed class AdldsSeedRunner
                 catch (Exception ex) { Log($"SCHEMA name={attrName} error={ex.GetType().Name}: {ex.Message}"); }
             }
 
+            using var adminSecure = AdldsOps.Connect(_cfg.Host, _cfg.SecurePort, true);
+            adminSecure.Bind();
+            Log("SEED_ADMIN_SECURE_BIND ok=True");
+
             Add(admin, _cfg.UsersOu, new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "organizationalUnit" }),
@@ -254,17 +258,19 @@ public sealed class AdldsSeedRunner
                 new DirectoryAttribute("cn", new[] { "AdminSecrets" }),
                 new DirectoryAttribute("description", new[] { _cfg.AdminSecret })
             }, Log, "admin_secret");
-            Add(admin, _cfg.SvcDn, new[]
+            Add(adminSecure, _cfg.SvcDn, new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { "svc-ldap" }),
-                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
+                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" }),
+                new DirectoryAttribute("unicodePwd", Encoding.Unicode.GetBytes("\"" + _cfg.SvcPassword + "\""))
             }, Log, "svc_user");
-            Add(admin, _cfg.AdminDn, new[]
+            Add(adminSecure, _cfg.AdminDn, new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { "eop439admin" }),
-                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
+                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" }),
+                new DirectoryAttribute("unicodePwd", Encoding.Unicode.GetBytes("\"" + _cfg.AdminPassword + "\""))
             }, Log, "admin_user");
             Add(admin, _cfg.AdminGroupDn, new[]
             {
@@ -283,8 +289,8 @@ public sealed class AdldsSeedRunner
             ModifyAdd(admin, _cfg.PrivGroupDn, "member", _cfg.SvcDn, Log, "svc_member");
             ModifyAdd(admin, _cfg.PrivGroupDn, "member", _cfg.AdminGroupDn, Log, "nested_group_member");
 
-            bool svcPw = AdldsOps.SetPasswordAsCurrent(_cfg, _cfg.SvcDn, _cfg.SvcPassword, Log);
-            bool adminPw = AdldsOps.SetPasswordAsCurrent(_cfg, _cfg.AdminDn, _cfg.AdminPassword, Log);
+            bool svcPw = true;
+            bool adminPw = true;
 
             SecurityIdentifier svcSid = AdldsOps.GetSid(admin, _cfg.SvcDn);
             SecurityIdentifier adminGroupSid = AdldsOps.GetSid(admin, _cfg.AdminGroupDn);
@@ -504,20 +510,20 @@ public sealed class AdldsClientRunner
     {
         try
         {
-            using var c = new LdapConnection(new LdapDirectoryIdentifier(_cfg.AdldsHost, _cfg.AdldsPort, false, false));
-            c.AuthType = AuthType.Basic; c.SessionOptions.ProtocolVersion = 3;
+            using var c = new LdapConnection(new LdapDirectoryIdentifier(_cfg.AdldsHost, _cfg.AdldsSecurePort, false, false));
+            c.AuthType = AuthType.Basic; c.SessionOptions.ProtocolVersion = 3; c.SessionOptions.SecureSocketLayer = true;
             c.Bind(new NetworkCredential(adminDn, adminPw));
             var attrs = new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { bdCn }),
-                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
+                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" }),
+                new DirectoryAttribute("unicodePwd", Encoding.Unicode.GetBytes("\"" + bdPw + "\""))
             };
             c.SendRequest(new AddRequest(bdDn, attrs));
             c.SendRequest(new ModifyRequest(groupDn, DirectoryAttributeOperation.Add, "member", bdDn));
         }
         catch (Exception ex) { Write($"ADLDS_BACKDOOR_ADD_ERROR {ex.GetType().Name}: {ex.Message}"); return false; }
-        if (!AdldsOps.SetPasswordAs(_cfg, adminDn, adminPw, bdDn, bdPw)) { Write("ADLDS_BACKDOOR_PW_ERROR"); return false; }
         return true;
     }
 
