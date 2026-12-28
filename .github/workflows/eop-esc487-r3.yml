@@ -1,0 +1,89 @@
+name: EOP-487 R3 ASP.NET Core cookie parser differential (inert)
+
+on:
+  push:
+    branches: [ eop-esc487-r3-20261228 ]
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: net11/net10 HTTP, Identity, nginx and defaults arms (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            skip_nginx: '0'
+          - os: windows-latest
+            skip_nginx: '1'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install nginx (ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          if ! command -v nginx >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq nginx
+          fi
+          nginx -v
+      - name: Show toolchain
+        shell: bash
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          python3 --version
+          nginx -v || true
+          google-chrome --version || true
+      - name: Build synthetic lab
+        shell: bash
+        run: dotnet build poc/eop-esc487-r3/eop487-r3-lab.csproj -c Release -v minimal
+      - name: Run synthetic HTTP, Identity, nginx, persistence and multi-instance arms
+        shell: bash
+        env:
+          EOP487_SKIP_NGINX: ${{ matrix.skip_nginx }}
+        run: python3 poc/eop-esc487-r3/harness.py 2>&1 | tee poc/eop-esc487-r3/http.log
+      - name: Run real Chrome arms (ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        continue-on-error: true
+        run: |
+          google-chrome --version || true
+          python3 poc/eop-esc487-r3/browser_harness.py 2>&1 | tee poc/eop-esc487-r3/browser.log
+      - name: Print results
+        if: always()
+        shell: bash
+        run: |
+          echo '--- results.json ---'
+          cat poc/eop-esc487-r3/results.json || true
+          echo
+          echo '--- browser-results.json ---'
+          cat poc/eop-esc487-r3/browser-results.json || true
+          echo
+          echo '--- server log tail ---'
+          tail -20 poc/eop-esc487-r3/server-main-net11.0.log || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-487-r3-results-${{ matrix.os }}
+          path: |
+            poc/eop-esc487-r3/results.json
+            poc/eop-esc487-r3/browser-results.json
+            poc/eop-esc487-r3/http.log
+            poc/eop-esc487-r3/browser.log
+          if-no-files-found: ignore
