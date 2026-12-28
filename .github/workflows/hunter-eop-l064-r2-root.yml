@@ -1,0 +1,87 @@
+name: Hunter eop-l064 R2 EOP-029 root-depth (inert)
+run-name: Hunter eop-l064 R2 EOP-029 privileged-deployment root arm
+
+# Lane EOP-L064, R2 of EOP-029. Inert synthetic laboratory on a GitHub-hosted
+# runner. A stock ASP.NET Core app is intentionally deployed as root (privileged
+# service deployment) and attacked over loopback with an ordinary tenant API key
+# through the default OutputCaching sort. A second instance runs unprivileged as
+# a direct identity control. No real service, credential, customer data or
+# production system is used.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+      EOP_ROOT: /opt/eop029-root
+      EOP_PORT: "5299"
+      EOP_ITER: "20"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Build inert app and record runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-runtimes
+          dotnet build labs/eop-l064-r2/app/Eop029R2.csproj -c Release -f net11.0 --nologo
+      - name: Prepare root-owned synthetic state
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 labs/eop-l064-r2/prepare_root.py
+          sudo stat -c '%u %a %n' /opt/eop029-root/root-only /opt/eop029-root/root-only/alpha-root-secret.txt /opt/eop029-root/system/owner-secret.txt
+      - name: Start app as root (privileged service deployment)
+        shell: bash
+        run: |
+          set -euo pipefail
+          DLL="$(pwd)/labs/eop-l064-r2/app/bin/Release/net11.0/Eop029R2.dll"
+          DOTNET_BIN="$(command -v dotnet)"
+          echo "EOP_DLL=$DLL" >> "$GITHUB_ENV"
+          echo "EOP_DOTNET=$DOTNET_BIN" >> "$GITHUB_ENV"
+          sudo env EOP_LAB_ROOT=/opt/eop029-root EOP_URLS=http://127.0.0.1:5299 "$DOTNET_BIN" "$DLL" > /tmp/eop029-root-app.log 2>&1 &
+          echo $! > /tmp/eop029-app.pid
+          for i in $(seq 1 80); do
+            if curl -sf -m 1 http://127.0.0.1:5299/health >/dev/null 2>&1; then break; fi
+            sleep 0.25
+          done
+          echo "app_pid=$(cat /tmp/eop029-app.pid)"
+          ps -o pid,user,cmd -p "$(cat /tmp/eop029-app.pid)"
+      - name: Run root-depth arms and non-root controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 labs/eop-l064-r2/run_root.py | tee /tmp/eop029-run.log
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-l064-r2-root-results
+          path: |
+            /tmp/eop029-results.json
+            /tmp/eop029-run.log
+            /tmp/eop029-root-app.log
+            /tmp/eop029-nonroot-app.log
+            /opt/eop029-root/harness/expected.json
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f /tmp/eop029-app.pid ]; then sudo kill "$(cat /tmp/eop029-app.pid)" 2>/dev/null || true; fi
+          pkill -f 'Eop029R2.dll' 2>/dev/null || true
+          sudo rm -rf /opt/eop029-root /tmp/eop029-nonroot
