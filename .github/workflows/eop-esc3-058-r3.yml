@@ -37,6 +37,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.404
+      - name: Runtime identity
+        shell: pwsh
+        run: |
+          whoami
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' | Select-Object Release,Version | Format-List
+          dotnet --version
       - name: Decrypt, build and prepare
         shell: bash
         continue-on-error: true
@@ -106,6 +112,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.404
+      - name: Runtime identity
+        shell: pwsh
+        run: |
+          whoami
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' | Select-Object Release,Version | Format-List
+          dotnet --version
       - name: Decrypt, build and prepare
         shell: bash
         continue-on-error: true
@@ -116,8 +128,10 @@ jobs:
           tar xzf /c/eop-esc3-058/lab.tar.gz -C /c/eop-esc3-058/lab
           cd /c/eop-esc3-058/lab
           dotnet build EopEsc3.Client/EopEsc3.Client.csproj -c Release -f net462 > /c/eop-esc3-058/build-client.log 2>&1
+          dotnet build EopEsc3.Shadow/EopEsc3.Shadow.csproj -c Release -f net462 > /c/eop-esc3-058/build-shadow.log 2>&1
           dotnet build EopEsc3.Driver/EopEsc3.Driver.csproj -c Release > /c/eop-esc3-058/build-driver.log 2>&1
           cp -r EopEsc3.Client/bin/Release/net462/. /c/eop-esc3-058/client/
+          cp EopEsc3.Shadow/bin/Release/net462/EopEsc3.Shadow.dll /c/eop-esc3-058/client/
           cp -r EopEsc3.Driver/bin/Release/net10.0/. /c/eop-esc3-058/driver/
       - name: Run service matrix
         shell: bash
@@ -132,7 +146,7 @@ jobs:
         run: |
           $root='C:\eop-esc3-058'
           $parts=@()
-          foreach($p in @('out-service','build-client.log','build-driver.log','run-service.log')) { $x=Join-Path $root $p; if(Test-Path $x){ $parts += $x } }
+          foreach($p in @('out-service','build-client.log','build-shadow.log','build-driver.log','run-service.log')) { $x=Join-Path $root $p; if(Test-Path $x){ $parts += $x } }
           if($parts.Count -gt 0){ Compress-Archive -Path $parts -DestinationPath (Join-Path $root 'results-service.zip') -Force }
           $sum=Join-Path $root 'out-service\summary.json'
           if(Test-Path $sum){
