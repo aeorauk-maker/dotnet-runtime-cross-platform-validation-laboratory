@@ -313,9 +313,9 @@ public sealed class AdldsSeedRunner
             AdldsOps.AddAce(_cfg, _cfg.AdminGroupDn, adminUserSid, ActiveDirectoryRights.WriteProperty, null, Log, "admin_group_member_write");
 
             // Positive controls with the seeded credentials.
-            var t = ReadSecret("127.0.0.1", 11389, _cfg.SvcDn, _cfg.SvcPassword, _cfg.TenantSecretDn, "description");
-            var aDenied = ReadSecret("127.0.0.1", 11389, _cfg.SvcDn, _cfg.SvcPassword, _cfg.AdminSecretDn, "description");
-            var aAdmin = ReadSecret("127.0.0.1", 11389, _cfg.AdminDn, _cfg.AdminPassword, _cfg.AdminSecretDn, "description");
+            var t = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.SvcDn, _cfg.SvcPassword, _cfg.TenantSecretDn, "description");
+            var aDenied = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.SvcDn, _cfg.SvcPassword, _cfg.AdminSecretDn, "description");
+            var aAdmin = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.AdminDn, _cfg.AdminPassword, _cfg.AdminSecretDn, "description");
             Log($"SEED_CONTROL svcTenantRead={!string.IsNullOrEmpty(t)} svcAdminRead={!string.IsNullOrEmpty(aDenied)} adminAdminRead={!string.IsNullOrEmpty(aAdmin)} svcPwSet={svcPw} adminPwSet={adminPw}");
             return (svcPw && adminPw && !string.IsNullOrEmpty(t) && string.IsNullOrEmpty(aDenied) && !string.IsNullOrEmpty(aAdmin)) ? 0 : 1;
         }
@@ -333,6 +333,7 @@ public sealed class AdldsSeedRunner
             using var c = new LdapConnection(new LdapDirectoryIdentifier(host, port, false, false));
             c.AuthType = AuthType.Basic;
             c.SessionOptions.ProtocolVersion = 3;
+            c.SessionOptions.SecureSocketLayer = true;
             c.Bind(new NetworkCredential(user, pw));
             var resp = (SearchResponse)c.SendRequest(new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attr));
             if (resp.Entries.Count == 0) return null;
@@ -456,7 +457,7 @@ public sealed class AdldsClientRunner
 
     private (bool BindOk, bool Denied, string? Secret) SearchWithCreds(string user, string password, string dn)
     {
-        if (!Bind(user, password, false, out var c) || c == null) return (false, false, null);
+        if (!Bind(user, password, true, out var c) || c == null) return (false, false, null);
         using (c)
         {
             try
