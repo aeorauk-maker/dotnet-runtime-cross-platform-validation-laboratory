@@ -89,11 +89,23 @@ public static class AdldsOps
         return new SecurityIdentifier(b, 0);
     }
 
+    public static string? GetSchemaDn(LdapConnection c)
+    {
+        try
+        {
+            var resp = (SearchResponse)c.SendRequest(new SearchRequest("", "(objectClass=*)", SearchScope.Base, "schemaNamingContext"));
+            if (resp.Entries.Count == 0) return null;
+            var a = resp.Entries[0].Attributes["schemaNamingContext"];
+            return a == null || a.Count == 0 ? null : a[0]?.ToString();
+        }
+        catch { return null; }
+    }
+
     public static Guid? GetSchemaIdGuid(LdapConnection c, string baseDn, string attrName)
     {
         try
         {
-            string schemaDn = "CN=Schema,CN=Configuration," + baseDn;
+            string? schemaDn = GetSchemaDn(c) ?? ("CN=Schema,CN=Configuration," + baseDn);
             var resp = (SearchResponse)c.SendRequest(new SearchRequest(schemaDn, "(lDAPDisplayName=" + attrName + ")", SearchScope.OneLevel, "schemaIDGUID"));
             if (resp.Entries.Count == 0) return null;
             var v = resp.Entries[0].Attributes["schemaIDGUID"][0];
@@ -207,11 +219,14 @@ public sealed class AdldsSeedRunner
             using var admin = AdldsOps.Connect(_cfg.Host, _cfg.Port, false);
             admin.Bind();
             Log($"SEED_ADMIN_BIND identity={WindowsIdentity.GetCurrent().Name} ok=True");
+            string? schemaDn = AdldsOps.GetSchemaDn(admin);
+            Log($"SCHEMA_DN={schemaDn ?? "none"}");
             foreach (var attrName in new[] { "sAMAccountName", "msDS-UserAccountDisabled", "msDS-UserDontExpirePassword", "groupType", "user", "group" })
             {
                 try
                 {
-                    var sr = (SearchResponse)admin.SendRequest(new SearchRequest("CN=Schema,CN=Configuration," + _cfg.BaseDn, "(lDAPDisplayName=" + attrName + ")", SearchScope.OneLevel, "lDAPDisplayName"));
+                    if (string.IsNullOrEmpty(schemaDn)) { Log($"SCHEMA name={attrName} skipped=no-schema-dn"); continue; }
+                    var sr = (SearchResponse)admin.SendRequest(new SearchRequest(schemaDn, "(lDAPDisplayName=" + attrName + ")", SearchScope.OneLevel, "lDAPDisplayName"));
                     Log($"SCHEMA name={attrName} found={sr.Entries.Count > 0}");
                 }
                 catch (Exception ex) { Log($"SCHEMA name={attrName} error={ex.GetType().Name}: {ex.Message}"); }
@@ -243,14 +258,12 @@ public sealed class AdldsSeedRunner
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { "svc-ldap" }),
-                new DirectoryAttribute("sAMAccountName", new[] { "svc-ldap" }),
                 new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
             }, Log, "svc_user");
             Add(admin, _cfg.AdminDn, new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { "eop439admin" }),
-                new DirectoryAttribute("sAMAccountName", new[] { "eop439admin" }),
                 new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
             }, Log, "admin_user");
             Add(admin, _cfg.AdminGroupDn, new[]
