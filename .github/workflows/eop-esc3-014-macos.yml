@@ -1,0 +1,102 @@
+name: EOP-014 R3 macOS root LaunchDaemon (inert)
+run-name: EOP-014 R3 synthetic lab - macOS root LaunchDaemon persistence
+
+# Owner-only synthetic/inert lab for parent EOP-014 (R2 report EOP-132).
+# Runs the same synthetic loopback lab once as uid 0 on an ephemeral macOS runner and measures
+# root-level launchd persistence installed through the stock JIT bug + R2 libc-hijack primitive.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-root:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "STEP_UID=$(id -u) STEP_USER=$(id -un)"
+          uname -a
+          sw_vers
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          python3 --version
+          sudo -n launchctl print system | head -3
+      - name: Build synthetic lab
+        shell: bash
+        working-directory: r3/eop-esc3-014
+        run: |
+          set -euo pipefail
+          dotnet publish src -c Release -f net11.0 -o /tmp/eop-esc3-014/app-net11 --nologo -v q
+      - name: Run root lab
+        shell: bash
+        working-directory: r3/eop-esc3-014
+        run: |
+          set -euo pipefail
+          python3 harness.py --mode macos-root \
+            --app-dir /tmp/eop-esc3-014/app-net11 --runtime net11.0 --port-base 6400 \
+            --shellcode "$PWD/shellcode-x64.bin" \
+            --out "$PWD/counts-macos-root.json"
+      - name: Show evidence
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          echo "=== counts ==="
+          python3 - <<'PY'
+import json, os
+p='r3/eop-esc3-014/counts-macos-root.json'
+if not os.path.exists(p):
+    print('NO-COUNT-FILE'); raise SystemExit(0)
+d=json.load(open(p)); a=d['arms']; c=a.get('core',{})
+print('mode',d['mode'],'runtime',d['runtime'],'platform',d['platform'][:120])
+print('core app_uid',c.get('app_uid'),'base',c.get('self_pointer_base'))
+for k,v in c.items():
+    if isinstance(v,dict) and 'ok' in v:
+        print('core',k,'=',f"{v['ok']}/{v['n']}")
+node=a.get('macos_root_daemon',[])
+for rec in node:
+    print('--- daemon trial',rec.get('trial'),'app_uid',rec.get('app_uid'),'base',rec.get('arena_base'),'system',rec.get('system_ptr'))
+    for k in ['call_result','installed_marker','bootstrap_err','launchctl_print_rc','plist_exists','daemon_uid0','daemon_marker','daemon_marker_after_app_stop','daemon_marker_after_app_stop_lines','daemon_uid0_after_stop']:
+        print('   ',k,'=',repr(rec.get(k))[:300])
+PY
+          echo "=== plist ==="
+          sudo cat /Library/LaunchDaemons/com.aeora.esc3014.root.plist 2>/dev/null || echo "(absent)"
+          echo "=== launchd state ==="
+          sudo launchctl print system/com.aeora.esc3014.root 2>&1 | head -20 || true
+          echo "=== markers ==="
+          sudo cat /tmp/eop-esc3-014/launchdaemon-root.txt 2>/dev/null || echo "(absent)"
+          sudo cat /tmp/eop-esc3-014/launchdaemon-installed.txt 2>/dev/null || echo "(absent)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eop-esc3-014-macos-root-counts
+          path: r3/eop-esc3-014/counts-macos-root.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo launchctl bootout system/com.aeora.esc3014.root 2>/dev/null
+          sudo launchctl unload /Library/LaunchDaemons/com.aeora.esc3014.root.plist 2>/dev/null
+          sudo rm -f /Library/LaunchDaemons/com.aeora.esc3014.root.plist
+          sudo pkill -f EopEsc3014.dll 2>/dev/null
+          sudo rm -rf /tmp/eop-esc3-014
+          echo cleanup-done
