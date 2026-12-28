@@ -1,0 +1,174 @@
+name: EOP-425 R4 synthetic packaging replay
+
+on:
+  push:
+    branches:
+      - eop-r4-425-20261228
+    paths:
+      - '.github/workflows/eop-r4-425.yml'
+      - 'lab/**'
+      - 'manual.ps1'
+      - 'build-windows.ps1'
+      - 'run-windows.ps1'
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  win:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up official SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.405
+            11.0.101
+
+      - name: Build all four runtime trains and the .NET Framework 4.8 broker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File 'build-windows.ps1' *>&1 | Tee-Object -FilePath 'C:\eop425r4\out\build-step.log'
+          $rc = $LASTEXITCODE
+          Write-Output "BUILD_EXIT=$rc"
+          if ($rc -ne 0) { exit $rc }
+          if (Test-Path 'C:\eop425r4\out\fwk-compile.txt') { Get-Content 'C:\eop425r4\out\fwk-compile.txt' -Tail 6 }
+
+      - name: Run Part A manual decisive arm
+        shell: pwsh
+        run: |
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File 'manual.ps1' *>&1 | Tee-Object -FilePath 'C:\eop425r4\out\manual-step.log'
+          $rc = $LASTEXITCODE
+          Write-Output "MANUAL_EXIT=$rc"
+          exit $rc
+
+      - name: Run Part B automated matrix
+        shell: pwsh
+        run: |
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File 'run-windows.ps1' *>&1 | Tee-Object -FilePath 'C:\eop425r4\out\lab-runner.log'
+          $rc = $LASTEXITCODE
+          Write-Output "MATRIX_EXIT=$rc"
+          exit $rc
+
+      - name: Fixed-bits source check
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'C:\eop425r4'
+          New-Item -ItemType Directory -Force -Path "$root\out" | Out-Null
+          $out = "$root\out\fixed-bits.txt"
+          "FIXED-BITS SOURCE CHECK $(Get-Date -Format o)" | Set-Content $out
+          foreach ($branch in @('main', 'release/8.0', 'release/9.0', 'release/10.0', 'release/11.0')) {
+            foreach ($f in @('CngProperty.cs', 'CngKey.Properties.cs')) {
+              $u = "https://raw.githubusercontent.com/dotnet/runtime/$branch/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/$f"
+              try { $c = (Invoke-WebRequest -UseBasicParsing -Uri $u -TimeoutSec 60).Content } catch { $c = "FETCH_FAIL:$_" }
+              "--- $branch/$f ---" | Add-Content $out
+              $lines = $c -split "`n"
+              for ($i = 0; $i -lt $lines.Length; $i++) {
+                if ($lines[$i] -match "ThrowIfNull|Contains\('\\0'\)|IndexOf\('\\0'\)|U\+0000|property\.Name|NCryptSetProperty|NCryptGetProperty|CheckName") {
+                  ("{0}:{1}: {2}" -f $f, ($i + 1), $lines[$i].Trim()) | Add-Content $out
+                }
+              }
+            }
+          }
+          "--- git heads ---" | Add-Content $out
+          try {
+            & git ls-remote https://github.com/dotnet/runtime.git refs/heads/main refs/heads/release/8.0 refs/heads/release/9.0 refs/heads/release/10.0 refs/heads/release/11.0 2>&1 | Add-Content $out
+          } catch { "GIT_LS_REMOTE_FAIL:$_" | Add-Content $out }
+          Get-Content $out | Write-Output
+
+      - name: Commit evidence to the evidence branch
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'evidence-r4' | Out-Null
+          if (Test-Path 'C:\eop425r4\out') { Copy-Item 'C:\eop425r4\out\*' 'evidence-r4\' -Recurse -Force }
+          if (Test-Path 'C:\eop425r4\lab.log') { Copy-Item 'C:\eop425r4\lab.log' 'evidence-r4\matrix-lab.log' -Force }
+          @"
+          run_id=${{ github.run_id }}
+          run_attempt=${{ github.run_attempt }}
+          sha=${{ github.sha }}
+          job=${{ github.job }}
+          ref=${{ github.ref_name }}
+          actor=${{ github.actor }}
+          runner_os=${{ runner.os }}
+          runner_name=${{ runner.name }}
+          "@ | Set-Content 'evidence-r4\run-meta.txt'
+          git config user.email 'eop-r4-425@local'
+          git config user.name 'EOP-R4-425'
+          git checkout -B 'eop-r4-425-evidence-${{ github.run_id }}'
+          git add evidence-r4
+          git commit -m "EOP-425 R4 synthetic evidence run ${{ github.run_id }}" 2>&1 | Out-String | Write-Output
+          $ok = $false
+          for ($i = 0; $i -lt 3; $i++) {
+            git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/eop-r4-425-evidence-${{ github.run_id }}" 2>&1 | Out-String | Write-Output
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Start-Sleep -Seconds 5
+          }
+          Write-Output "EVIDENCE_PUSH_OK=$ok"
+
+      - name: Upload evidence artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-425-r4-evidence-${{ github.run_id }}
+          path: C:\eop425r4\out
+          if-no-files-found: warn
+
+      - name: Cleanup inert lab
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'C:\eop425r4'
+          $guid = ''
+          try { if (Test-Path "$root\out\lab-guid.txt") { $guid = (Get-Content "$root\out\lab-guid.txt" -Raw).Trim() } } catch { }
+          $exe = Join-Path $root 'bin\net10.0\eop425r4.exe'
+          $mguid = ''
+          try { if (Test-Path "$root\out\manual-setup.json") { $mguid = (Get-Content "$root\out\manual-setup.json" -Raw | ConvertFrom-Json).guid } } catch { }
+          if (Test-Path $exe) {
+            foreach ($tag in @('R8', 'R9', 'R10', 'R11')) { & $exe cleanup $tag $guid $root 2>$null | Out-Null }
+            if ($mguid) { & $exe cleanup 'M1' $mguid $root 2>$null | Out-Null }
+          }
+          foreach ($prefix in @('M1', 'R8', 'R9', 'R10', 'R11')) {
+            foreach ($g in @('contains', 'endswith', 'exactdeny', 'fixed', 'prefixdeny')) {
+              $n = "Eop425R4$prefix$g"
+              try { if (Get-Service -Name $n -ErrorAction SilentlyContinue) { Stop-Service -Name $n -Force -ErrorAction SilentlyContinue; & sc.exe delete $n 2>$null | Out-Null } } catch { }
+            }
+          }
+          foreach ($u in @('eopl425r4u', 'eopl425r3u')) {
+            try { if (Get-LocalUser -Name $u -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $u -ErrorAction SilentlyContinue | Out-Null } } catch { }
+          }
+          try { Get-Process FwBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch { }
+          try { Get-ScheduledTask -TaskName 'Eop425R4Fw*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue } } catch { }
+          try { Get-ScheduledTask -TaskName 'Eop425R3Fw*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue } } catch { }
+          Get-ChildItem "$root\trusted\root-*.cer" -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+              $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($_.FullName)
+              foreach ($loc in @('LocalMachine', 'CurrentUser')) {
+                try {
+                  $st = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', $loc)
+                  $st.Open('ReadWrite'); $st.Remove($c); $st.Close()
+                } catch { }
+              }
+            } catch { }
+          }
+          Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          Write-Output "CLEANUP_DONE users=$([bool](Get-LocalUser -Name 'eopl425r4u' -ErrorAction SilentlyContinue)) root=$(Test-Path $root) fwkproc=$([bool](Get-Process FwBroker -ErrorAction SilentlyContinue))"
+          exit 0

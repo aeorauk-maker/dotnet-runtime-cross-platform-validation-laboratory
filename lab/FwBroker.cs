@@ -15,7 +15,7 @@ class FwBroker
         string tag = args[0];
         string guid = args[1];
         int port = int.Parse(args[2]);
-        string outDir = @"C:\eop425r3\out";
+        string outDir = @"C:\eop425r4\out";
         string info = "FWK_READY\r\n"
             + "version=" + Environment.Version + "\r\n"
             + "username=" + Environment.UserName + "\r\n"
@@ -58,7 +58,7 @@ class FwBroker
                             }
                             else
                             {
-                                string keyName = "EOP425R3" + tag + type + guid + "_" + index;
+                                string keyName = "EOP425R4" + tag + type + guid + "_" + index;
                                 using (CngKey key = CngKey.Open(keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey))
                                 {
                                     key.SetProperty(new CngProperty(name, value, (CngPropertyOptions)options));
