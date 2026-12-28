@@ -1,0 +1,35 @@
+name: probe-net462-codebase
+on: workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build ProbeTarget/ProbeTarget.csproj -c Release
+          dotnet build Probe/Probe.csproj -c Release
+          New-Item -ItemType Directory -Force -Path "$Env:RUNNER_TEMP\attacker" | Out-Null
+          Copy-Item ProbeTarget/bin/Release/net462/ProbeTarget.dll "$Env:RUNNER_TEMP\attacker\ProbeTarget.dll"
+          Remove-Item "$Env:RUNNER_TEMP\probe-target-*.txt" -ErrorAction SilentlyContinue
+      - name: Run
+        shell: pwsh
+        run: |
+          $target = "$Env:RUNNER_TEMP\attacker\ProbeTarget.dll"
+          & Probe/bin/Release/net462/Probe.exe $target | Tee-Object -FilePath "$Env:RUNNER_TEMP\probe.out.txt"
+          Write-Output "--- markers"
+          Get-ChildItem "$Env:TEMP\probe-target-*.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Output $_.FullName; Get-Content $_.FullName }
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-output
+          path: ${{ runner.temp }}/probe.out.txt
+          if-no-files-found: warn
