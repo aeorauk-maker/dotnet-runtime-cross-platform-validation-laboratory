@@ -1,0 +1,33 @@
+FIXED-BITS SOURCE CHECK 2026-12-28T20:17:16.8146459+00:00
+--- main/CngProperty.cs ---
+CngProperty.cs:22: ArgumentNullException.ThrowIfNull(name);
+CngProperty.cs:40: ArgumentNullException.ThrowIfNull(name);
+--- main/CngKey.Properties.cs ---
+CngKey.Properties.cs:20: ArgumentNullException.ThrowIfNull(name);
+CngKey.Properties.cs:37: ArgumentNullException.ThrowIfNull(name);
+CngKey.Properties.cs:42: ErrorCode errorCode = Interop.NCrypt.NCryptGetProperty(_keyHandle, name, null, 0, out _, options);
+CngKey.Properties.cs:67: ErrorCode errorCode = Interop.NCrypt.NCryptSetProperty(_keyHandle, property.Name, pinnedPropertyValue, propertyValue.Length, property.Options);
+--- release/8.0/CngProperty.cs ---
+--- release/8.0/CngKey.Properties.cs ---
+--- release/9.0/CngProperty.cs ---
+--- release/9.0/CngKey.Properties.cs ---
+--- release/10.0/CngProperty.cs ---
+CngProperty.cs:22: ArgumentNullException.ThrowIfNull(name);
+CngProperty.cs:33: ArgumentNullException.ThrowIfNull(name);
+--- release/10.0/CngKey.Properties.cs ---
+CngKey.Properties.cs:20: ArgumentNullException.ThrowIfNull(name);
+CngKey.Properties.cs:37: ArgumentNullException.ThrowIfNull(name);
+CngKey.Properties.cs:41: ErrorCode errorCode = Interop.NCrypt.NCryptGetProperty(_keyHandle, name, null, 0, out _, options);
+CngKey.Properties.cs:65: ErrorCode errorCode = Interop.NCrypt.NCryptSetProperty(_keyHandle, property.Name, pinnedPropertyValue, propertyValue.Length, property.Options);
+--- release/11.0/CngProperty.cs ---
+CngProperty.cs:22: ArgumentNullException.ThrowIfNull(name);
+CngProperty.cs:40: ArgumentNullException.ThrowIfNull(name);
+--- release/11.0/CngKey.Properties.cs ---
+CngKey.Properties.cs:20: ArgumentNullException.ThrowIfNull(name);
+CngKey.Properties.cs:37: ArgumentNullException.ThrowIfNull(name);
+CngKey.Properties.cs:41: ErrorCode errorCode = Interop.NCrypt.NCryptGetProperty(_keyHandle, name, null, 0, out _, options);
+CngKey.Properties.cs:65: ErrorCode errorCode = Interop.NCrypt.NCryptSetProperty(_keyHandle, property.Name, pinnedPropertyValue, propertyValue.Length, property.Options);
+--- git heads ---
+9dc8f5c93b2838af1b63d5c410698d6df3951b28	refs/heads/main
+759ff167aa8a4529b08f707182a8e5d943afdd8e	refs/heads/release/10.0
+767ad4038768fb6e8904f75717a75be0c2559e92	refs/heads/release/11.0

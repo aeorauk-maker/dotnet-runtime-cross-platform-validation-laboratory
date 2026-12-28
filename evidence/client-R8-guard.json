@@ -1,0 +1,262 @@
+{
+  "Tag": "R8",
+  "Mode": "guard",
+  "User": "runnervm8z2it\\eopl425r3u",
+  "Sid": "S-1-5-21-1326781838-1725453237-3268527573-1003",
+  "IsAdmin": false,
+  "IsSystem": false,
+  "Scalar": {
+    "group": "H",
+    "guard": "prefixdeny"
+  },
+  "Counts": {
+    "SAFE_SET": 20,
+    "SAFE_USER_DENIED": 20,
+    "PLAIN_DENIED": 20,
+    "WRONG_DENIED": 20,
+    "ATTACK_DENIED": 20,
+    "USER_DENIED": 20
+  },
+  "Items": [
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_0",
+      "Index": 0,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_1",
+      "Index": 1,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_2",
+      "Index": 2,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_3",
+      "Index": 3,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_4",
+      "Index": 4,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_5",
+      "Index": 5,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_6",
+      "Index": 6,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_7",
+      "Index": 7,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_8",
+      "Index": 8,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_9",
+      "Index": 9,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_10",
+      "Index": 10,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_11",
+      "Index": 11,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_12",
+      "Index": 12,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_13",
+      "Index": 13,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_14",
+      "Index": 14,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_15",
+      "Index": 15,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_16",
+      "Index": 16,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_17",
+      "Index": 17,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_18",
+      "Index": 18,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    },
+    {
+      "Key": "EOP425R3R8Hb1d65b830bbb41bebb7fa5df67c826f9_19",
+      "Index": 19,
+      "Fields": {
+        "safe": "SET",
+        "plain": "ERR:DENIED_NAME",
+        "wrong": "ERR:DENIED_NAME",
+        "attack": "ERR:DENIED_NAME",
+        "effectivePrefix": "Security Descr"
+      },
+      "Blobs": {}
+    }
+  ]
+}

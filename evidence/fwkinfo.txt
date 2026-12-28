@@ -1,0 +1,5 @@
+FWK_READY
+version=4.0.30319.42000
+username=SYSTEM
+domain=WORKGROUP
+clr=4.0.30319.42000

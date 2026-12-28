@@ -1,0 +1,13 @@
+{
+  "Tag": "R11",
+  "Mode": "grant",
+  "User": "runnervm8z2it\\eopl425r3u",
+  "Sid": "S-1-5-21-1326781838-1725453237-3268527573-1003",
+  "IsAdmin": false,
+  "IsSystem": false,
+  "Scalar": {},
+  "Counts": {
+    "GRANT_SET": 1
+  },
+  "Items": []
+}

@@ -1,0 +1,23 @@
+{
+  "Tag": "R10",
+  "Mode": "precheck",
+  "User": "runnervm8z2it\\eopl425r3u",
+  "Sid": "S-1-5-21-1326781838-1725453237-3268527573-1003",
+  "IsAdmin": false,
+  "IsSystem": false,
+  "Scalar": {
+    "isAdmin": "False",
+    "isSystem": "False"
+  },
+  "Counts": {
+    "P_DENIED": 20,
+    "O_DENIED": 20,
+    "D_DENIED": 20,
+    "E_DENIED": 20,
+    "X_DENIED": 20,
+    "F_DENIED": 20,
+    "H_DENIED": 20,
+    "I_DENIED": 1
+  },
+  "Items": []
+}
