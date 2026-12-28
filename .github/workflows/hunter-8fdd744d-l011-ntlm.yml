@@ -1,0 +1,118 @@
+name: Hunter 8fdd744d L011 managed NTLM identification end-to-end (inert)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-sspi:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      EOP_USER: eop019client
+      EOP_PASSWORD: Eop019_Lab_Pass_2026!
+      EOP_ITERATIONS: '10'
+      EOP_FILE: C:\ProgramData\eop019\secret.txt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+
+      - name: Download the non-Windows IL System.Net.Security assembly
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:RUNNER_TEMP 'mono.android-x64.11.0.1.nupkg'
+          Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.android-x64/11.0.1/microsoft.netcore.app.runtime.mono.android-x64.11.0.1.nupkg' -OutFile $pkg
+          $dir = Join-Path $env:RUNNER_TEMP 'mono.android-x64'
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($pkg, $dir)
+          $asm = Get-ChildItem $dir -Recurse -Filter 'System.Net.Security.dll' | Select-Object -First 1
+          if (-not $asm) { throw 'System.Net.Security.dll not found' }
+          $hash = (Get-FileHash $asm.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output "FOREIGN_ASSEMBLY=$($asm.FullName)"
+          Write-Output "FOREIGN_ASSEMBLY_SHA256=$hash"
+          if ($hash -ne 'f31ce4f06179f04c10854e0a42f88b4f9055597002f68ea2e6dc185a8d9c73ac') { throw "Unexpected assembly hash $hash" }
+          "EOP_ASM=$($asm.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "EOP_DOMAIN=$env:COMPUTERNAME" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Create synthetic local account and client-only secret
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $user = $env:EOP_USER
+          if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $user }
+          $secure = ConvertTo-SecureString $env:EOP_PASSWORD -AsPlainText -Force
+          New-LocalUser -Name $user -Password $secure -PasswordNeverExpires -AccountNeverExpires -Description 'Synthetic EOP-019 lab account' | Out-Null
+          $dir = Split-Path $env:EOP_FILE -Parent
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Set-Content -Path $env:EOP_FILE -Value 'EOP019_ADMIN_CANARY' -Encoding ascii
+          icacls $dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)(RX)" "${env:COMPUTERNAME}\$user:(OI)(CI)(RX)" "*S-1-5-18:(OI)(CI)(F)" | Out-Null
+          icacls $env:EOP_FILE /inheritance:r | Out-Null
+          icacls $env:EOP_FILE /grant:r "${env:COMPUTERNAME}\$user:(R)" | Out-Null
+          icacls $env:EOP_FILE /deny "${env:USERNAME}:(R)" | Out-Null
+          Write-Output "LOCAL_USER=$user DOMAIN=$env:COMPUTERNAME FILE=$env:EOP_FILE"
+          try {
+            $v = Get-Content -Path $env:EOP_FILE -Raw -ErrorAction Stop
+            Write-Output "RUNNER_BASELINE_READ=OK:$v"
+          } catch {
+            Write-Output "RUNNER_BASELINE_READ=DENIED:$($_.Exception.GetType().Name)"
+          }
+          try {
+            $acl = Get-Acl -Path $env:EOP_FILE
+            Write-Output "FILE_ACL_SDDL=$($acl.Sddl)"
+            Write-Output "FILE_OWNER=$($acl.Owner)"
+          } catch { Write-Output "FILE_ACL_ERROR=$($_.Exception.Message)" }
+
+      - name: Build inert lab
+        shell: pwsh
+        run: |
+          dotnet build poc/eop-019-ntlm-identify/eop019-ntlm-identify.csproj -c Release -v minimal
+
+      - name: Load foreign assembly client-only preflight
+        shell: pwsh
+        run: |
+          $dll = 'poc/eop-019-ntlm-identify/bin/Release/net11.0/eop019-ntlm-identify.dll'
+          & dotnet $dll client-only 2>&1 | Tee-Object -FilePath client-only.log
+          Write-Output "CLIENT_ONLY_EXIT=$LASTEXITCODE"
+
+      - name: Run managed NTLM client against Windows SSPI server
+        shell: pwsh
+        run: |
+          $dll = 'poc/eop-019-ntlm-identify/bin/Release/net11.0/eop019-ntlm-identify.dll'
+          & dotnet $dll run 2>&1 | Tee-Object -FilePath winlab.log
+          Write-Output "WINLAB_EXIT=$LASTEXITCODE"
+          Write-Output "EOP_ASM_SHA256=$((Get-FileHash $env:EOP_ASM -Algorithm SHA256).Hash.ToLowerInvariant())"
+
+      - name: Summarize
+        if: always()
+        shell: pwsh
+        run: |
+          "### Hunter 8fdd744d L011 managed NTLM identification end-to-end (inert)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "Synthetic local account, synthetic secret file, and inert NTLM exchange only. No real service, credential, or customer data." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          foreach ($f in @('client-only.log','winlab.log')) {
+            if (Test-Path $f) {
+              "#### $f" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+              Get-Content $f | Where-Object { $_ -match '^(FOREIGN|LOCAL|RUNNER|FILE_|CLIENT_ONLY|ENV |SUMMARY |ROW |TOTAL_ERRORS|WINLAB|EOP_ASM)' } | Select-Object -Last 90 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            }
+          }
+
+      - name: Cleanup
+        if: always()
+        shell: pwsh
+        run: |
+          $user = $env:EOP_USER
+          $dir = Split-Path $env:EOP_FILE -Parent
+          try {
+            if (Test-Path $env:EOP_FILE) { icacls $env:EOP_FILE /reset | Out-Null }
+            if (Test-Path $dir) { icacls $dir /reset | Out-Null; Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
+          } catch { Write-Output "CLEANUP_FILE_ERROR=$($_.Exception.Message)" }
+          try { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue } catch { Write-Output "CLEANUP_USER_ERROR=$($_.Exception.Message)" }
+          Write-Output "CLEANUP_DONE user=$user file_exists=$(Test-Path $env:EOP_FILE) user_exists=$([bool](Get-LocalUser -Name $user -ErrorAction SilentlyContinue))"
