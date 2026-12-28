@@ -1,0 +1,117 @@
+name: EOP-512 R3 Twitter CreatingTicket Fail ignored
+
+on:
+  push:
+    branches:
+      - eop-esc512-r3-20261228
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    name: lab ${{ matrix.os }} ${{ matrix.tfm }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            tfm: net11.0
+            sdk: 11.0.101
+            py: python3
+          - os: ubuntu-latest
+            tfm: net10.0
+            sdk: 10.0.405
+            py: python3
+          - os: windows-latest
+            tfm: net11.0
+            sdk: 11.0.101
+            py: python
+          - os: windows-latest
+            tfm: net10.0
+            sdk: 10.0.405
+            py: python
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET SDK ${{ matrix.sdk }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: Served bits
+        shell: bash
+        run: |
+          set -u
+          echo "runner: $(uname -s -m)"
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Build synthetic lab
+        shell: bash
+        run: |
+          set -eu
+          cd eop-lab/l300-twitter-r3
+          dotnet build TwitterLabR3.csproj -c Release -f ${{ matrix.tfm }}
+
+      - name: Run synthetic lab
+        shell: bash
+        run: |
+          set -eu
+          cd eop-lab/l300-twitter-r3
+          mkdir -p evidence
+          ${{ matrix.py }} driver.py --dll bin/Release/${{ matrix.tfm }}/TwitterLabR3.dll --work evidence/work --tfm ${{ matrix.tfm }} --iterations 20 --out evidence/results-${{ matrix.os }}-${{ matrix.tfm }}.json
+
+      - name: Summary
+        shell: bash
+        run: |
+          set -eu
+          cd eop-lab/l300-twitter-r3
+          ${{ matrix.py }} summary.py evidence/results-${{ matrix.os }}-${{ matrix.tfm }}.json
+
+      - name: Upload evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop512-r3-${{ matrix.os }}-${{ matrix.tfm }}
+          path: eop-lab/l300-twitter-r3/evidence/
+          retention-days: 7
+
+  browser:
+    name: real-browser flow ubuntu-latest net11.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET SDK 11.0.101
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+
+      - name: Build synthetic lab
+        run: |
+          set -eu
+          cd eop-lab/l300-twitter-r3
+          dotnet build TwitterLabR3.csproj -c Release -f net11.0
+
+      - name: Install Playwright Python
+        run: python3 -m pip install --user playwright
+
+      - name: Real-browser flow
+        run: |
+          set -eu
+          cd eop-lab/l300-twitter-r3
+          mkdir -p evidence
+          python3 browser_driver.py --dll bin/Release/net11.0/TwitterLabR3.dll --work evidence/browser-work --tfm net11.0 --iterations 5 --out evidence/browser-results-ubuntu-latest-net11.0.json
+
+      - name: Upload evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop512-r3-browser-ubuntu-latest-net11.0
+          path: eop-lab/l300-twitter-r3/evidence/
+          retention-days: 7
