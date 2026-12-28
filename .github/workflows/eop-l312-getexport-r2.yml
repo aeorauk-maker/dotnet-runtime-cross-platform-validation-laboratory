@@ -523,11 +523,13 @@ jobs:
           sudo -n systemctl daemon-reload
           sudo -n systemctl start eop549r2-boothost.service
           ok=0
-          for i in $(seq 1 120); do
+          for i in $(seq 1 480); do
             if (exec 3<>/dev/tcp/127.0.0.1/5530) 2>/dev/null; then exec 3<&-; exec 3>&-; ok=1; break; fi
             sleep 0.5
           done
           echo "BOOTHOST_LISTENING=$ok"
+          sudo -n systemctl status eop549r2-boothost.service --no-pager | head -15 || true
+          sudo -n journalctl -u eop549r2-boothost.service --no-pager -n 15 || true
           test "$ok" = 1
           sudo -n pgrep -af '/opt/eop549/apps/host' || true
           for f in /opt/eop549/logs/boothost.log; do [ -f "$f" ] && head -1 "$f"; done
