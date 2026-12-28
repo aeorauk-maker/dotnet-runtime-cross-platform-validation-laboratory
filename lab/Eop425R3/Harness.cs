@@ -455,8 +455,23 @@ internal static class Harness
             {
                 ClientOutput pk = RunClient(user, pass, tag, guid, root, "postrestart");
                 Expect("P_SIGN_AFTER_KEYISO_RESTART", pk.Counts.GetValueOrDefault("SIGNED"), Lab.KeyCount);
-                int pkVerified = VerifySigsWithSpki(pk, "P", tag, guid, "post", pSpki);
-                Expect("P_VERIFY_AFTER_KEYISO_RESTART", pkVerified, Lab.KeyCount);
+                var verifyItems = new List<VerifyItem>();
+                foreach (ItemResult item in pk.Items)
+                {
+                    if (!item.Blobs.TryGetValue("sig", out string? sig)) continue;
+                    if (!pSpki.TryGetValue(item.Index, out byte[]? pub)) continue;
+                    verifyItems.Add(new VerifyItem
+                    {
+                        Index = item.Index,
+                        MessageB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Lab.PostRestartMsg(tag, guid, item.Index))),
+                        SigB64 = sig,
+                        SpkiB64 = Convert.ToBase64String(pub),
+                    });
+                }
+                File.WriteAllText(Path.Combine(root, "out", $"verify-input-{tag}.json"), JsonSerializer.Serialize(verifyItems, Lab.JsonOpts));
+                VerifyOutput vo = RunVerifyProcess(tag, guid, root);
+                Expect("P_VERIFY_AFTER_KEYISO_RESTART", vo.Verified, Lab.KeyCount);
+                N("P_VERIFY_AFTER_KEYISO_ERRORS", string.Join("|", vo.Errors));
             }
 
             C("KEYS_EXPECTED", doFwk ? 9 * Lab.KeyCount + 1 : 8 * Lab.KeyCount + 1);
@@ -671,6 +686,22 @@ internal static class Harness
             catch { }
         }
         return ok;
+    }
+
+    private static VerifyOutput RunVerifyProcess(string tag, string guid, string root)
+    {
+        var psi = new ProcessStartInfo(ExePath) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        psi.ArgumentList.Add("verify");
+        psi.ArgumentList.Add(tag);
+        psi.ArgumentList.Add(guid);
+        psi.ArgumentList.Add(root);
+        using Process p = Process.Start(psi)!;
+        string so = p.StandardOutput.ReadToEnd();
+        string se = p.StandardError.ReadToEnd();
+        p.WaitForExit(120000);
+        string path = Path.Combine(root, "out", $"verify-{tag}.json");
+        if (!File.Exists(path)) throw new Exception("verify output missing: " + so + se);
+        return JsonSerializer.Deserialize<VerifyOutput>(File.ReadAllText(path)) ?? new VerifyOutput { Tag = tag, Errors = { "null verify output" } };
     }
 
     private static string RunCleanupProcess(string tag, string guid, string root)

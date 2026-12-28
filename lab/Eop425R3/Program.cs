@@ -22,6 +22,8 @@ internal static class Program
                 return Harness.Run(args);
             case "cleanup":
                 return Harness.Cleanup(args);
+            case "verify":
+                return Verifier.Run(args);
             default:
                 Console.WriteLine("unknown mode: " + args[0]);
                 return 2;
