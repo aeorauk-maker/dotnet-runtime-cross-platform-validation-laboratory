@@ -146,6 +146,27 @@ static std::string TokenIdentity(HANDLE hToken, const char* prefix, std::string&
     return out;
 }
 
+static bool HasGroup(HANDLE hToken, const wchar_t* sidText)
+{
+    DWORD len = 0;
+    GetTokenInformation(hToken, TokenGroups, NULL, 0, &len);
+    if (len == 0) return false;
+    std::vector<BYTE> buf(len);
+    if (!GetTokenInformation(hToken, TokenGroups, buf.data(), len, &len)) return false;
+    TOKEN_GROUPS* tg = (TOKEN_GROUPS*)buf.data();
+    for (DWORD i = 0; i < tg->GroupCount; i++)
+    {
+        LPWSTR s = NULL;
+        if (ConvertSidToStringSidW(tg->Groups[i].Sid, &s) && s != NULL)
+        {
+            bool eq = wcscmp(s, sidText) == 0;
+            LocalFree(s);
+            if (eq) return true;
+        }
+    }
+    return false;
+}
+
 static std::string PrivilegeList(HANDLE hToken, const char* prefix)
 {
     std::string out;
@@ -348,6 +369,7 @@ static std::string BuildBatchProof(const std::wstring& train)
     {
         std::string sid;
         proof += TokenIdentity(hToken, "NATIVE_BATCH_USER", sid);
+        proof += "NATIVE_BATCH_IS_ADMIN=" + std::string(HasGroup(hToken, L"S-1-5-32-544") ? "1" : "0") + "\r\n";
         proof += PrivilegeList(hToken, "NATIVE_TOKEN_PRIV");
         CloseHandle(hToken);
     }

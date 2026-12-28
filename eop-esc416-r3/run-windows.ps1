@@ -488,6 +488,17 @@ try {
         Say "PERSIST_VERIFY train=$train memberInAdmins=$(Count-MemberAdmins) runKey=$runKey2 taskState=$($task2.State) payloadServiceState=$($svcPayload2.Status)"
         Stop-Broker $train
 
+        # R3: after the broker added the caller to Administrators, the same
+        # synthetic caller obtains an unfiltered High-IL batch token of itself.
+        Run-Client -train $train -mode 'privlaunch' -rounds 5 -tag 'adminlaunch' -user 'member' -label 'admin'
+        $ab = Join-Path $Out "native-batch-$train-admin.txt"
+        $as = Join-Path $Out "native-sys-$train-admin.txt"
+        $abText = if (Test-Path $ab) { Get-Content -Path $ab -Raw -ErrorAction SilentlyContinue } else { '' }
+        $asText = if (Test-Path $as) { Get-Content -Path $as -Raw -ErrorAction SilentlyContinue } else { '' }
+        $sysAdminNat = Join-Path $env:SystemRoot "System32\eop416r3-native-sys-$train-admin.txt"
+        $sysAdminNatText = if (Test-Path $sysAdminNat) { Get-Content -Path $sysAdminNat -Raw -ErrorAction SilentlyContinue } else { '' }
+        Say "ADMINBATCH_VERIFY train=$train batchFile=$(Test-Path $ab) isAdmin=$($abText -match 'NATIVE_BATCH_IS_ADMIN=1') integrityHigh=$($abText -match 'NATIVE_BATCH_USER_INTEGRITY=S-1-16-12288') debugEnabled=$($abText -match 'NATIVE_ENABLE SeDebugPrivilege=1') backupEnabled=$($abText -match 'NATIVE_ENABLE SeBackupPrivilege=1') sysSpawn=$($abText -match 'NATIVE_SYS_SPAWN=1') sysMethod=$([regex]::Match($abText,'NATIVE_SYS_METHOD=([^\r\n]+)').Groups[1].Value) nativeSysFile=$(Test-Path $as) nativeSysName=$($asText -match 'NATIVE_SYS_NAME=NT AUTHORITY\\SYSTEM') nativeSysSid=$($asText -match 'NATIVE_SYS_SID=S-1-5-18') nativeSysReadSystem=$($asText -match 'NATIVE_SYS_READ_SYSTEM=SYNTH-EOP416R3-SYSTEM') nativeSysReadAdmin=$($asText -match 'NATIVE_SYS_READ_ADMIN=SYNTH-EOP416R3-ADMIN') nativeSysReadReg=$($asText -match 'NATIVE_SYS_READ_REG=SYNTH-EOP416R3-REG') sys32File=$(Test-Path $sysAdminNat) sys32HasSystem=$($sysAdminNatText -match 'NATIVE_SYS_NAME=NT AUTHORITY\\SYSTEM') sys32Owner=$((Get-Acl $sysAdminNat -ErrorAction SilentlyContinue).Owner) adminOnlySys=$(Test-Path (Join-Path $Root ('protected\admin-only\native-sys-created-' + $train + '-admin.txt')))"
+
         foreach ($g in @('denylist', 'suffix')) {
             Set-Guard $train $g
             Start-Broker $train

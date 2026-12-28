@@ -609,10 +609,12 @@ internal static class Client
         Emit($"PRIVLAUNCH_BEGIN user={Environment.UserName} sid={selfSid} rounds={rounds} session={System.Diagnostics.Process.GetCurrentProcess().SessionId}");
         string detail = Native.ProbeBatchToken(Environment.UserName, _password);
         Emit($"PRIVLAUNCH_BATCHTOKEN {detail}");
+        string fileTag = _train;
+        if (!string.IsNullOrEmpty(_label) && _label != "none") fileTag = _train + "-" + _label;
         string helperExe = Path.Combine(_root, "bin", "EopBatchNative.exe");
         Emit($"PRIVLAUNCH_HELPER exists={File.Exists(helperExe)} path={helperExe}");
         if (!File.Exists(helperExe)) return;
-        bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, helperExe, _train, 60000, out int pid, out string ndetail);
+        bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, helperExe, fileTag, 60000, out int pid, out string ndetail);
         Emit($"PRIVLAUNCH_HELPER_LAUNCH ok={ok} pid={pid} detail={ndetail}");
         if (pid > 0)
         {
@@ -624,8 +626,8 @@ internal static class Client
             }
             catch { }
         }
-        string nb = Path.Combine(_root, "out", $"native-batch-{_train}.txt");
-        string ns = Path.Combine(_root, "out", $"native-sys-{_train}.txt");
+        string nb = Path.Combine(_root, "out", $"native-batch-{fileTag}.txt");
+        string ns = Path.Combine(_root, "out", $"native-sys-{fileTag}.txt");
         if (File.Exists(nb))
         {
             foreach (string line in File.ReadAllLines(nb)) Emit("NATIVE_BATCH " + line);
