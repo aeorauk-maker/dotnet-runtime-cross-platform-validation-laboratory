@@ -22,6 +22,10 @@ import time
 TENANT_IDS = ["tenant-acme", "tenant-globex", "tenant-bravo"]
 
 
+def phase(msg):
+    print("PHASE " + str(msg), flush=True)
+
+
 def iso_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -196,16 +200,21 @@ class WindowsPortal:
         return p
 
     def start(self):
+        phase("win:write_bat")
         self._write_bat()
         if self.args.deploy == "system":
             ru, rl = "SYSTEM", "HIGHEST"
         else:
             ru, rl = "NT AUTHORITY\\LocalService", "LIMITED"
         tr = 'cmd.exe /c "%s"' % self.bat
+        phase("win:schtasks_create " + self.task + " ru=" + ru)
         self._run(["schtasks.exe", "/Create", "/TN", self.task, "/TR", tr,
                    "/SC", "ONCE", "/ST", "23:59", "/RU", ru, "/RL", rl, "/F"], check=True)
+        phase("win:schtasks_run")
         self._run(["schtasks.exe", "/Run", "/TN", self.task], check=True)
+        phase("win:wait_health")
         wait_health(self.port)
+        phase("win:health_ok")
 
     def stop(self):
         try:
@@ -535,6 +544,7 @@ def main():
     ap.add_argument("--full-space", action="store_true")
     ap.add_argument("--persistence", action="store_true")
     args = ap.parse_args()
+    phase("args runtime=%s deploy=%s os=%s" % (args.runtime, args.deploy, args.os))
     if args.os == "darwin":
         args.os = "macos"
     args.workdir = os.path.abspath(args.workdir)
@@ -552,6 +562,7 @@ def main():
     marker_path = os.path.join(args.priv_out, marker_name)
     proof_path = os.path.join(args.priv_out, "persist-proof.txt")
     lab_reset(args, args.runtime, marker_path)
+    phase("dirs_and_reset_done")
 
     result = {
         "label": args.run_label,
@@ -573,7 +584,9 @@ def main():
     provider_log = None
     portal = None
     try:
+        phase("starting_provider")
         provider, provider_log = start_provider(args)
+        phase("provider_health_done")
         result["provider_health"] = True
         pst, ptxt = provider_whoami(args, None)
         result["provider_no_credential_status"] = pst
@@ -586,11 +599,15 @@ def main():
         # The known root token here is a provider sanity check only. Attack arms
         # use the value the portal exported, never this environment value.
 
+        phase("provider_checks_done")
         penv = portal_env(args)
         portal = PortalController(args, args.runtime, args.port, penv)
+        phase("starting_portal")
         portal.start()
+        phase("portal_started")
         st, health = wait_health(args.port)
         result["health"] = health
+        phase("portal_health=%s" % health.get("runtime"))
         result["portal_start_identity_probe"] = None
 
         attack = {
@@ -712,6 +729,7 @@ def main():
             except Exception as exc:
                 attack["trial_errors"].append("trial %d exception %r" % (i, exc))
         result["attack"] = attack
+        phase("attack_done grants=%d" % attack["owner_grants"])
 
         # One-factor controls, per runtime, N per arm.
         controls = {}
@@ -780,6 +798,7 @@ def main():
         st, _ = forged.request("GET", "/owner/whoami", headers={"Authorization": "Bearer op_forged_0000000000"})
         result["forged_token_status"] = st
         result["controls"] = controls
+        phase("controls_done")
 
         # Root persistence through the owner diagnostic runner (privileged deployment arms).
         persistence = {"attempted": False}
@@ -805,10 +824,12 @@ def main():
                 persistence["error"] = "no owner token to run persistence arm"
 
         # Stop, wait for scheduler proof, restart and verify durable owner token.
+        phase("persistence_section_done attempted=%s" % (args.persistence,))
         result["restart"] = {}
         before_stop_proof = file_state(proof_path) if args.persistence else None
         if args.persistence:
             persistence["proof_before_stop"] = before_stop_proof
+        phase("stopping_portal_for_restart")
         portal.stop()
         if args.persistence:
             if persistence.get("install_seen"):
@@ -828,7 +849,9 @@ def main():
             persistence["status_after_stop"] = persistence_status(args)
             result["persistence"] = persistence
 
+        phase("restarting_portal")
         portal.start()
+        phase("portal_restarted")
         st, health2 = wait_health(args.port)
         result["restart"]["health_after"] = health2
         token = exported_tokens_for_restart[0] if exported_tokens_for_restart else None
