@@ -610,13 +610,24 @@ internal static class Client
         string childOut = _outPath + ".batchp";
         try { if (File.Exists(childOut)) File.Delete(childOut); } catch { }
         string dll = typeof(Client).Assembly.Location;
-        string host = Environment.ProcessPath ?? "dotnet";
-        string childArgs = "\"" + dll + "\" client privbatch " + rounds + " eop416r3 \"" + _root + "\" \"" +
-                           childOut + "\" " + _train + " \"" + _machineAdminSid + "\" \"" + _otherSid + "\" " +
-                           _label + " \"" + _password + "\"";
-        Emit($"PRIVLAUNCH_ARGS host={host} dll={dll} childOut={childOut} childArgs={childArgs}");
-        bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, host, childArgs, 120000, out int pid, out string detail);
+        string dotnet = Environment.ProcessPath ?? "dotnet";
+        string cmdExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        string redirect = " > \"" + childOut + ".stdout\" 2> \"" + childOut + ".stderr\"";
+        string inner = "\"" + dotnet + "\" \"" + dll + "\" client privbatch " + rounds + " eop416r3 \"" + _root + "\" \"" +
+                       childOut + "\" " + _train + " \"" + _machineAdminSid + "\" \"" + _otherSid + "\" " +
+                       _label + " \"" + _password + "\"" + redirect;
+        string childArgs = "/c \"" + inner + "\"";
+        Emit($"PRIVLAUNCH_ARGS dotnet={dotnet} dll={dll} childOut={childOut} childArgs={childArgs}");
+        bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, cmdExe, childArgs, 120000, out int pid, out string detail);
         Emit($"PRIVLAUNCH ok={ok} pid={pid} detail={detail}");
+        foreach (string suffix in new[] { ".stdout", ".stderr" })
+        {
+            string dump = childOut + suffix;
+            if (File.Exists(dump))
+            {
+                foreach (string line in File.ReadAllLines(dump)) Emit("BATCH_STREAM" + suffix + " " + line);
+            }
+        }
         if (File.Exists(childOut))
         {
             foreach (string line in File.ReadAllLines(childOut)) Emit("BATCH " + line);
