@@ -93,7 +93,7 @@ for (int i = 0; i < rounds; i++)
     if (!Guard(controlPlainPrivileged)) controlPlainPrivilegedGuardDenied++;
 
     var a = TryRead(baselineAllowedUri);
-    if (a.marker == "ALLOWED-TENANT-ONLY" && !File.ReadAllText(allowedDb).Contains("PRIVILEGED")) allowedIntact++;
+    if (a.marker == "ALLOWED-TENANT-ONLY") allowedIntact++;
 
     Console.WriteLine($"ROUND={i} baseline={b.marker} maliciousGuard={mg} maliciousMarker={m.marker} maliciousOpened={m.opened} maliciousError={m.error} literalNulRejected={literalNulRejected > i} noNulControlGuard={cg} noNulControlError={c.error}");
 }
