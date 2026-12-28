@@ -558,6 +558,7 @@ def root_extras(client, session, exp, rec, preload_bytes, marker):
     # /etc/profile.d login-shell persistence (5 cycles).
     profile = "/etc/profile.d/eop022-r3.sh"
     for i in range(5):
+        owner_run(client, session, f"rm -f {profile} /tmp/eop022-r3-profile-marker")
         ctl = owner_run(
             client,
             session,
@@ -570,15 +571,16 @@ def root_extras(client, session, exp, rec, preload_bytes, marker):
         trig = owner_run(client, session, "bash -l -c 'true'; cat /tmp/eop022-r3-profile-marker")
         samples.setdefault("profile", text(trig)[:500])
         rec.ok("profile_hook_exec_uid0", "PROFILE_OK uid=0" in text(trig))
+        owner_run(client, session, f"rm -f {profile} /tmp/eop022-r3-profile-marker")
     owner_run(client, session, f"rm -f {profile} /tmp/eop022-r3-profile-marker")
 
     # systemd timer/service: enabled + executed now. Availability is recorded, not assumed.
     avail = owner_run(
         client,
         session,
-        "systemctl is-system-running 2>&1 || true; command -v systemctl || true",
+        "for i in 1 2 3 4 5 6 7 8 9 10; do s=$(systemctl is-system-running 2>&1); echo STATE=$s; case \"$s\" in running|degraded) break;; esac; sleep 3; done; command -v systemctl || true",
     )
-    systemd_running = "running" in text(avail) or "degraded" in text(avail)
+    systemd_running = "STATE=running" in text(avail) or "STATE=degraded" in text(avail)
     rec.ok("systemd_available", systemd_running)
     if systemd_running:
         unit = (
@@ -766,12 +768,12 @@ def windows_extras(client, session, rec):
     rec.rounds = 1
     samples = {}
     rec.ok("win_ready_session", session is not None)
-    r = owner_run(client, session, "whoami")
+    r = owner_run(client, session, r"C:\Windows\System32\whoami.exe")
     rec.ok("win_owner_run_200", r["status"] == 200 and "CMD_EXIT=0" in text(r))
     who = text(r)
     samples["whoami"] = who[:500]
     rec.ok("win_identity_runneradmin", "runneradmin" in who.lower())
-    groups = owner_run(client, session, "whoami /groups")
+    groups = owner_run(client, session, r"C:\Windows\System32\whoami.exe /groups")
     samples["groups"] = text(groups)[:1800]
     high = "S-1-16-12288" in text(groups) or "High Mandatory Level" in text(groups)
     rec.ok("win_high_integrity", high)
@@ -790,8 +792,8 @@ def windows_extras(client, session, rec):
     system_out = r"C:\Windows\System32\eop022-r3-system.txt"
     batch = (
         "@echo off\r\n"
-        f"whoami > {system_out}\r\n"
-        f"whoami /groups >> {system_out}\r\n"
+        f"C:\\Windows\\System32\\whoami.exe > {system_out}\r\n"
+        f"C:\\Windows\\System32\\whoami.exe /groups >> {system_out}\r\n"
         "echo SYSTEM_TASK_OK >> " + system_out + "\r\n"
     )
     wb = owner_write(client, session, task_cmd_path, batch.encode())

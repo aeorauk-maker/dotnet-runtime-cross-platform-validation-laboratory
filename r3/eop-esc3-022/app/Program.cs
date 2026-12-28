@@ -166,9 +166,9 @@ app.MapPost("/owner/run", async (HttpContext ctx, string? cmd) =>
     var psi = new ProcessStartInfo { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     if (OperatingSystem.IsWindows())
     {
+        // Pass the raw command line to cmd.exe so quoted /TR values reach schtasks unchanged.
         psi.FileName = "cmd.exe";
-        psi.ArgumentList.Add("/c");
-        psi.ArgumentList.Add(cmd);
+        psi.Arguments = "/c " + cmd;
     }
     else
     {
