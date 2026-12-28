@@ -1,0 +1,385 @@
+name: EOP-034 R2 synthetic inert lab (owner-only)
+run-name: EOP-034 R2 RateLimiting inline-policy collision - privileged, Linux/Windows, persistence
+
+# Owner-only synthetic/inert R2 escalation lab for parent EOP-034 (lane EOP-L020).
+# No real Microsoft service, credential, customer data or production system is
+# contacted. Every host is loopback; every user, tenant, secret, token and record
+# is fabricated. The only payload effects are marker/proof files, a synthetic
+# owner-console call chain, and (on the disposable runner only) root/SYSTEM
+# persistence unit files for the synthetic probe.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_NOLOGO: "1"
+  EOP034_APP_SVC_TOKEN: "app-svc-synthetic-034-r2-inert"
+  EOP034_ROOT_SVC_TOKEN: "root-svc-synthetic-034-r2-inert"
+  EOP034_LAB_SEED: "seed-synthetic-034-r2-inert"
+
+jobs:
+  linux-root:
+    name: Linux root-deployed portal (uid 0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Prepare root canaries and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n rm -rf /root/eop034-r2-rootonly /var/lib/eop034-r2-proof
+          sudo -n mkdir -p /root/eop034-r2-rootonly /var/lib/eop034-r2-proof/out
+          printf '%s\n' "$EOP034_ROOT_SVC_TOKEN" | sudo -n tee /root/eop034-r2-rootonly/secret.txt >/dev/null
+          sudo -n chmod 700 /root/eop034-r2-rootonly
+          sudo -n chmod 600 /root/eop034-r2-rootonly/secret.txt
+          sudo -n chmod 755 /var/lib/eop034-r2-proof /var/lib/eop034-r2-proof/out
+          rm -rf /tmp/eop034-r2
+          mkdir -p /tmp/eop034-r2/app/net11.0 /tmp/eop034-r2/app/net10.0 /tmp/eop034-r2/out
+          dotnet publish r2/portal/Portal.csproj -c Release -f net11.0 -o /tmp/eop034-r2/app/net11.0 -v q --nologo
+          dotnet publish r2/portal/Portal.csproj -c Release -f net10.0 -o /tmp/eop034-r2/app/net10.0 -v q --nologo
+          dotnet publish r2/provider/Provider.csproj -c Release -f net11.0 -o /tmp/eop034-r2/app/provider-net11.0 -v q --nologo
+          dotnet publish r2/provider/Provider.csproj -c Release -f net10.0 -o /tmp/eop034-r2/app/provider-net10.0 -v q --nologo
+          chmod -R a+rX /tmp/eop034-r2/app
+          dotnet --list-sdks
+          dotnet --list-runtimes
+      - name: Run net11 root arm
+        shell: bash
+        run: |
+          python3 r2/harness.py --os linux --deploy root --runtime net11.0 --version 11.0.1 \
+            --dotnet "$(command -v dotnet)" \
+            --dll /tmp/eop034-r2/app/net11.0/EOP034R2.Portal.dll \
+            --provider-dll /tmp/eop034-r2/app/provider-net11.0/EOP034R2.Provider.dll \
+            --workdir /tmp/eop034-r2/work-net11.0 \
+            --out /tmp/eop034-r2/out/linux-root-net11.0.json \
+            --port 7411 --provider-port 7412 --trials 20 \
+            --priv-secret /root/eop034-r2-rootonly/secret.txt \
+            --priv-out /var/lib/eop034-r2-proof/out \
+            --run-label EOP-L121-R2-linux-root-net11 --persistence
+      - name: Run net10 root arm
+        shell: bash
+        run: |
+          python3 r2/harness.py --os linux --deploy root --runtime net10.0 --version 10.0.16 \
+            --dotnet "$(command -v dotnet)" \
+            --dll /tmp/eop034-r2/app/net10.0/EOP034R2.Portal.dll \
+            --provider-dll /tmp/eop034-r2/app/provider-net10.0/EOP034R2.Provider.dll \
+            --workdir /tmp/eop034-r2/work-net10.0 \
+            --out /tmp/eop034-r2/out/linux-root-net10.0.json \
+            --port 7421 --provider-port 7422 --trials 20 \
+            --priv-secret /root/eop034-r2-rootonly/secret.txt \
+            --priv-out /var/lib/eop034-r2-proof/out \
+            --run-label EOP-L121-R2-linux-root-net10 --persistence
+      - name: Upload counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-034-r2-linux-root
+          path: /tmp/eop034-r2/out/*.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo -n systemctl disable --now eop034-r2-persist.timer
+          sudo -n rm -f /etc/systemd/system/eop034-r2-persist.service /etc/systemd/system/eop034-r2-persist.timer
+          sudo -n systemctl daemon-reload
+          sudo -n pkill -f EOP034R2.Portal.dll
+          sudo -n pkill -f EOP034R2.Provider.dll
+          sudo -n rm -rf /root/eop034-r2-rootonly /var/lib/eop034-r2-proof
+          rm -rf /tmp/eop034-r2
+          echo "linux-root cleanup done"
+
+  linux-svc:
+    name: Linux dedicated service-account portal (non-root control)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Create synthetic service account and canaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! id eop034svc >/dev/null 2>&1; then
+            sudo -n useradd -r -m -s /bin/bash eop034svc
+          fi
+          id eop034svc
+          sudo -n rm -rf /root/eop034-r2-rootonly /var/lib/eop034-r2-proof
+          sudo -n mkdir -p /root/eop034-r2-rootonly /var/lib/eop034-r2-proof/out
+          printf '%s\n' "$EOP034_ROOT_SVC_TOKEN" | sudo -n tee /root/eop034-r2-rootonly/secret.txt >/dev/null
+          sudo -n chmod 700 /root/eop034-r2-rootonly
+          sudo -n chmod 600 /root/eop034-r2-rootonly/secret.txt
+          sudo -n chmod 755 /var/lib/eop034-r2-proof /var/lib/eop034-r2-proof/out
+          DOTNET_BIN="$(command -v dotnet)"
+          sudo -n chmod a+rx /home/runner /home/runner/work 2>/dev/null || true
+          sudo -n chmod -R a+rX "$(dirname "$(readlink -f "$DOTNET_BIN")")" 2>/dev/null || true
+          if [ -n "${DOTNET_ROOT:-}" ]; then sudo -n chmod -R a+rX "$DOTNET_ROOT" 2>/dev/null || true; fi
+          rm -rf /tmp/eop034-r2
+          mkdir -p /tmp/eop034-r2/app/net11.0 /tmp/eop034-r2/app/net10.0 /tmp/eop034-r2/out
+          dotnet publish r2/portal/Portal.csproj -c Release -f net11.0 -o /tmp/eop034-r2/app/net11.0 -v q --nologo
+          dotnet publish r2/portal/Portal.csproj -c Release -f net10.0 -o /tmp/eop034-r2/app/net10.0 -v q --nologo
+          dotnet publish r2/provider/Provider.csproj -c Release -f net11.0 -o /tmp/eop034-r2/app/provider-net11.0 -v q --nologo
+          dotnet publish r2/provider/Provider.csproj -c Release -f net10.0 -o /tmp/eop034-r2/app/provider-net10.0 -v q --nologo
+          chmod -R a+rX /tmp/eop034-r2/app
+      - name: Run net11 dedicated-service arm
+        shell: bash
+        run: |
+          python3 r2/harness.py --os linux --deploy svc --app-user eop034svc --runtime net11.0 --version 11.0.1 \
+            --dotnet "$(command -v dotnet)" \
+            --dll /tmp/eop034-r2/app/net11.0/EOP034R2.Portal.dll \
+            --provider-dll /tmp/eop034-r2/app/provider-net11.0/EOP034R2.Provider.dll \
+            --workdir /tmp/eop034-r2/work-net11.0 \
+            --out /tmp/eop034-r2/out/linux-svc-net11.0.json \
+            --port 7411 --provider-port 7412 --trials 20 \
+            --priv-secret /root/eop034-r2-rootonly/secret.txt \
+            --priv-out /var/lib/eop034-r2-proof/out \
+            --run-label EOP-L121-R2-linux-svc-net11 --persistence
+      - name: Run net10 dedicated-service arm
+        shell: bash
+        run: |
+          python3 r2/harness.py --os linux --deploy svc --app-user eop034svc --runtime net10.0 --version 10.0.16 \
+            --dotnet "$(command -v dotnet)" \
+            --dll /tmp/eop034-r2/app/net10.0/EOP034R2.Portal.dll \
+            --provider-dll /tmp/eop034-r2/app/provider-net10.0/EOP034R2.Provider.dll \
+            --workdir /tmp/eop034-r2/work-net10.0 \
+            --out /tmp/eop034-r2/out/linux-svc-net10.0.json \
+            --port 7421 --provider-port 7422 --trials 20 \
+            --priv-secret /root/eop034-r2-rootonly/secret.txt \
+            --priv-out /var/lib/eop034-r2-proof/out \
+            --run-label EOP-L121-R2-linux-svc-net10 --persistence
+      - name: Upload counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-034-r2-linux-svc
+          path: /tmp/eop034-r2/out/*.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo -n systemctl disable --now eop034-r2-persist.timer
+          sudo -n rm -f /etc/systemd/system/eop034-r2-persist.service /etc/systemd/system/eop034-r2-persist.timer
+          sudo -n systemctl daemon-reload
+          sudo -n pkill -f EOP034R2.Portal.dll
+          sudo -n pkill -f EOP034R2.Provider.dll
+          sudo -n rm -rf /root/eop034-r2-rootonly /var/lib/eop034-r2-proof
+          sudo -n userdel -r eop034svc 2>/dev/null
+          rm -rf /tmp/eop034-r2
+          echo "linux-svc cleanup done"
+
+  windows-system:
+    name: Windows SYSTEM-deployed portal (LocalSystem scheduled task)
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Prepare SYSTEM canaries and publish
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path C:\eop034-r2,C:\eop034-r2\app,C:\eop034-r2\out,C:\eop034-r2\work,C:\eop034-r2-rootonly,C:\eop034-r2-proof\out | Out-Null
+          Set-Content -Path C:\eop034-r2-rootonly\secret.txt -Value $env:EOP034_ROOT_SVC_TOKEN -NoNewline
+          icacls C:\eop034-r2-rootonly /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" /Q
+          icacls C:\eop034-r2-proof /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "Users:(OI)(CI)RX" /Q
+          icacls C:\eop034-r2\app /grant "Users:(OI)(CI)RX" /T /Q
+          icacls C:\eop034-r2\work /grant "Users:(OI)(CI)M" /T /Q
+          $dotnet = (Get-Command dotnet).Source
+          $dotnetRoot = Split-Path $dotnet
+          icacls $dotnetRoot /grant "Users:(OI)(CI)RX" /T /Q
+          dotnet publish r2\portal\Portal.csproj -c Release -f net11.0 -o C:\eop034-r2\app\net11.0 -v q --nologo
+          dotnet publish r2\portal\Portal.csproj -c Release -f net10.0 -o C:\eop034-r2\app\net10.0 -v q --nologo
+          dotnet publish r2\provider\Provider.csproj -c Release -f net11.0 -o C:\eop034-r2\app\provider-net11.0 -v q --nologo
+          dotnet publish r2\provider\Provider.csproj -c Release -f net10.0 -o C:\eop034-r2\app\provider-net10.0 -v q --nologo
+          dotnet --list-sdks
+          dotnet --list-runtimes
+      - name: Run net11 SYSTEM arm
+        shell: pwsh
+        run: |
+          $dotnet = (Get-Command dotnet).Source
+          python r2\harness.py --os windows --deploy system --runtime net11.0 --version 11.0.1 --dotnet $dotnet --dll C:\eop034-r2\app\net11.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net11.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net11.0 --out C:\eop034-r2\out\win-system-net11.0.json --port 7411 --provider-port 7412 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-system-net11 --persistence
+      - name: Run net10 SYSTEM arm
+        shell: pwsh
+        run: |
+          $dotnet = (Get-Command dotnet).Source
+          python r2\harness.py --os windows --deploy system --runtime net10.0 --version 10.0.16 --dotnet $dotnet --dll C:\eop034-r2\app\net10.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net10.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net10.0 --out C:\eop034-r2\out\win-system-net10.0.json --port 7421 --provider-port 7422 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-system-net10 --persistence
+      - name: Upload counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-034-r2-windows-system
+          path: C:\eop034-r2\out\*.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: pwsh
+        run: |
+          schtasks /Delete /TN EOP034R2Persist /F 2>$null
+          schtasks /Delete /TN EOP034R2Portal_net11_0 /F 2>$null
+          schtasks /Delete /TN EOP034R2Portal_net10_0 /F 2>$null
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
+          echo "windows-system cleanup done"
+
+  windows-svc:
+    name: Windows LocalService-deployed portal (non-privileged control)
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Prepare LocalService canaries and publish
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path C:\eop034-r2,C:\eop034-r2\app,C:\eop034-r2\out,C:\eop034-r2\work,C:\eop034-r2-rootonly,C:\eop034-r2-proof\out | Out-Null
+          Set-Content -Path C:\eop034-r2-rootonly\secret.txt -Value $env:EOP034_ROOT_SVC_TOKEN -NoNewline
+          icacls C:\eop034-r2-rootonly /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" /Q
+          icacls C:\eop034-r2-proof /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "Users:(OI)(CI)RX" /Q
+          icacls C:\eop034-r2\app /grant "Users:(OI)(CI)RX" /T /Q
+          icacls C:\eop034-r2\work /grant "Users:(OI)(CI)M" /T /Q
+          $dotnet = (Get-Command dotnet).Source
+          $dotnetRoot = Split-Path $dotnet
+          icacls $dotnetRoot /grant "Users:(OI)(CI)RX" /T /Q
+          dotnet publish r2\portal\Portal.csproj -c Release -f net11.0 -o C:\eop034-r2\app\net11.0 -v q --nologo
+          dotnet publish r2\portal\Portal.csproj -c Release -f net10.0 -o C:\eop034-r2\app\net10.0 -v q --nologo
+          dotnet publish r2\provider\Provider.csproj -c Release -f net11.0 -o C:\eop034-r2\app\provider-net11.0 -v q --nologo
+          dotnet publish r2\provider\Provider.csproj -c Release -f net10.0 -o C:\eop034-r2\app\provider-net10.0 -v q --nologo
+      - name: Run net11 LocalService arm
+        shell: pwsh
+        run: |
+          $dotnet = (Get-Command dotnet).Source
+          python r2\harness.py --os windows --deploy local --runtime net11.0 --version 11.0.1 --dotnet $dotnet --dll C:\eop034-r2\app\net11.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net11.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net11.0 --out C:\eop034-r2\out\win-svc-net11.0.json --port 7411 --provider-port 7412 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-svc-net11 --persistence
+      - name: Run net10 LocalService arm
+        shell: pwsh
+        run: |
+          $dotnet = (Get-Command dotnet).Source
+          python r2\harness.py --os windows --deploy local --runtime net10.0 --version 10.0.16 --dotnet $dotnet --dll C:\eop034-r2\app\net10.0\EOP034R2.Portal.dll --provider-dll C:\eop034-r2\app\provider-net10.0\EOP034R2.Provider.dll --workdir C:\eop034-r2\work\net10.0 --out C:\eop034-r2\out\win-svc-net10.0.json --port 7421 --provider-port 7422 --trials 20 --priv-secret C:\eop034-r2-rootonly\secret.txt --priv-out C:\eop034-r2-proof\out --run-label EOP-L121-R2-win-svc-net10 --persistence
+      - name: Upload counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-034-r2-windows-svc
+          path: C:\eop034-r2\out\*.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: pwsh
+        run: |
+          schtasks /Delete /TN EOP034R2Persist /F 2>$null
+          schtasks /Delete /TN EOP034R2Portal_net11_0 /F 2>$null
+          schtasks /Delete /TN EOP034R2Portal_net10_0 /F 2>$null
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
+          echo "windows-svc cleanup done"
+
+  macos-root:
+    name: macOS root-deployed portal (uid 0, LaunchDaemon)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.405
+            11.0.101
+      - name: Prepare root canaries and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n rm -rf /private/var/root/eop034-r2-rootonly /private/var/lib/eop034-r2-proof
+          sudo -n mkdir -p /private/var/root/eop034-r2-rootonly /private/var/lib/eop034-r2-proof/out
+          printf '%s\n' "$EOP034_ROOT_SVC_TOKEN" | sudo -n tee /private/var/root/eop034-r2-rootonly/secret.txt >/dev/null
+          sudo -n chmod 700 /private/var/root/eop034-r2-rootonly
+          sudo -n chmod 600 /private/var/root/eop034-r2-rootonly/secret.txt
+          sudo -n chmod 755 /private/var/lib/eop034-r2-proof /private/var/lib/eop034-r2-proof/out
+          rm -rf /tmp/eop034-r2
+          mkdir -p /tmp/eop034-r2/app/net11.0 /tmp/eop034-r2/app/net10.0 /tmp/eop034-r2/out
+          dotnet publish r2/portal/Portal.csproj -c Release -f net11.0 -o /tmp/eop034-r2/app/net11.0 -v q --nologo
+          dotnet publish r2/portal/Portal.csproj -c Release -f net10.0 -o /tmp/eop034-r2/app/net10.0 -v q --nologo
+          dotnet publish r2/provider/Provider.csproj -c Release -f net11.0 -o /tmp/eop034-r2/app/provider-net11.0 -v q --nologo
+          dotnet publish r2/provider/Provider.csproj -c Release -f net10.0 -o /tmp/eop034-r2/app/provider-net10.0 -v q --nologo
+          chmod -R a+rX /tmp/eop034-r2/app
+          dotnet --list-runtimes
+      - name: Run net11 macOS root arm
+        shell: bash
+        run: |
+          python3 r2/harness.py --os macos --deploy root --runtime net11.0 --version 11.0.1 \
+            --dotnet "$(command -v dotnet)" \
+            --dll /tmp/eop034-r2/app/net11.0/EOP034R2.Portal.dll \
+            --provider-dll /tmp/eop034-r2/app/provider-net11.0/EOP034R2.Provider.dll \
+            --workdir /tmp/eop034-r2/work-net11.0 \
+            --out /tmp/eop034-r2/out/macos-root-net11.0.json \
+            --port 7411 --provider-port 7412 --trials 20 \
+            --priv-secret /private/var/root/eop034-r2-rootonly/secret.txt \
+            --priv-out /private/var/lib/eop034-r2-proof/out \
+            --run-label EOP-L121-R2-macos-root-net11 --persistence
+      - name: Run net10 macOS root arm
+        shell: bash
+        run: |
+          python3 r2/harness.py --os macos --deploy root --runtime net10.0 --version 10.0.16 \
+            --dotnet "$(command -v dotnet)" \
+            --dll /tmp/eop034-r2/app/net10.0/EOP034R2.Portal.dll \
+            --provider-dll /tmp/eop034-r2/app/provider-net10.0/EOP034R2.Provider.dll \
+            --workdir /tmp/eop034-r2/work-net10.0 \
+            --out /tmp/eop034-r2/out/macos-root-net10.0.json \
+            --port 7421 --provider-port 7422 --trials 20 \
+            --priv-secret /private/var/root/eop034-r2-rootonly/secret.txt \
+            --priv-out /private/var/lib/eop034-r2-proof/out \
+            --run-label EOP-L121-R2-macos-root-net10 --persistence
+      - name: Upload counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-034-r2-macos-root
+          path: /tmp/eop034-r2/out/*.json
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo -n launchctl bootout system/dev.eop034.r2.persist
+          sudo -n rm -f /Library/LaunchDaemons/dev.eop034.r2.persist.plist
+          sudo -n pkill -f EOP034R2.Portal.dll
+          sudo -n pkill -f EOP034R2.Provider.dll
+          sudo -n rm -rf /private/var/root/eop034-r2-rootonly /private/var/lib/eop034-r2-proof
+          rm -rf /tmp/eop034-r2
+          echo "macos-root cleanup done"

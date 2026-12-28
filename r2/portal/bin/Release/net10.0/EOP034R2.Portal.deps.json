@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "EOP034R2.Portal/1.0.0": {
+        "runtime": {
+          "EOP034R2.Portal.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "EOP034R2.Portal/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}
