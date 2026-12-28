@@ -49,6 +49,7 @@ var arms = new (string Arm, bool UseCallback, bool DisableDownloads, bool Includ
     ("armD-nodl", false, true, true, 20, true),     // control: custom policy disables downloads, stock validation
     ("armE-noaia", true, false, false, 5, true),    // control: client cert with no AIA extension
     ("armF-noreq", false, false, true, 5, false),   // control: server does not request a client cert
+    ("armG-admin", true, false, true, 5, true),     // internal admin endpoint reached only via server AIA fetch
 };
 
 foreach (var arm in arms)
@@ -58,7 +59,8 @@ foreach (var arm in arms)
     for (int i = 1; i <= arm.Iterations; i++)
     {
         var id = $"{arm.Arm}-{i}";
-        var bundle = CreateChain(http, id, arm.IncludeAia);
+        var aiaPath = arm.Arm == "armG-admin" ? $"admin/promote-{id}" : null;
+        var bundle = CreateChain(http, id, arm.IncludeAia, aiaPath);
         using var clientCert = bundle.Client;
         using var intermediateCert = bundle.Intermediate;
         X509ChainPolicy? policy = arm.DisableDownloads
@@ -103,21 +105,26 @@ foreach (var arm in arms)
         "armD-nodl" => failed == arm.Iterations && noFetch == arm.Iterations,
         "armE-noaia" => connected == arm.Iterations && noFetch == arm.Iterations,
         "armF-noreq" => connected == arm.Iterations && noFetch == arm.Iterations,
+        "armG-admin" => fetch == arm.Iterations,
         _ => false
     };
     Console.WriteLine($"ARM {arm.Arm} {JsonSerializer.Serialize(armSummary)}");
     foreach (var line in outcomes.Take(3)) Console.WriteLine($"SAMPLE {line}");
 }
 
+allExpected &= http.GetAdminPromotions() == 5;
+Console.WriteLine($"ADMIN_PROMOTIONS={http.GetAdminPromotions()} ADMIN_STATE={http.GetAdminState()}");
 Console.WriteLine("RESULT " + JsonSerializer.Serialize(new
 {
     framework = RuntimeInformation.FrameworkDescription,
     os = RuntimeInformation.OSDescription,
     quic_supported = QuicListener.IsSupported,
+    admin_promotions = http.GetAdminPromotions(),
+    admin_state = http.GetAdminState(),
     http_requests = http.AllRequests().Take(30).ToArray(),
     arms = results
 }));
-Console.WriteLine(allExpected ? "VERDICT=CONFIRMED_QUIC_AIA_FETCH" : "VERDICT=UNEXPECTED");
+Console.WriteLine(allExpected ? "VERDICT=CONFIRMED_QUIC_AIA_FETCH_AND_ADMIN" : "VERDICT=UNEXPECTED");
 Console.WriteLine("DONE");
 Environment.ExitCode = allExpected ? 0 : 3;
 
@@ -212,7 +219,7 @@ static X509Certificate2 CreateServerCert()
     return X509CertificateLoader.LoadPkcs12(pfx, "eop-l027-synthetic", X509KeyStorageFlags.Exportable | X509KeyStorageFlags.UserKeySet);
 }
 
-static ChainBundle CreateChain(MiniAiaServer http, string id, bool includeAia)
+static ChainBundle CreateChain(MiniAiaServer http, string id, bool includeAia, string? aiaPathOverride = null)
 {
     var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
     var notAfter = DateTimeOffset.UtcNow.AddDays(30);
@@ -230,7 +237,7 @@ static ChainBundle CreateChain(MiniAiaServer http, string id, bool includeAia)
     interReq.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(interReq.PublicKey, false));
     if (includeAia)
     {
-        var interAia = $"http://127.0.0.1:{http.Port}/root-{id}.der";
+        var interAia = $"http://127.0.0.1:{http.Port}/{aiaPathOverride ?? $"root-{id}.der"}";
         interReq.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(null, new[] { interAia }));
     }
     var inter = interReq.Create(root, notBefore, notAfter, RandomNumberGenerator.GetBytes(16));
@@ -261,6 +268,8 @@ sealed class MiniAiaServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<string, byte[]> _assets = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _requests = new(StringComparer.Ordinal);
+    private int _adminPromotions;
+    private string _adminState = "none";
     public int Port { get; }
     public MiniAiaServer()
     {
@@ -270,6 +279,8 @@ sealed class MiniAiaServer : IDisposable
         _ = Task.Run(AcceptLoopAsync);
     }
     public void AddAsset(string name, byte[] der) => _assets[name] = der;
+    public int GetAdminPromotions() => Volatile.Read(ref _adminPromotions);
+    public string GetAdminState() => Volatile.Read(ref _adminState);
     public int CountFor(string id)
     {
         int total = 0;
@@ -318,6 +329,17 @@ sealed class MiniAiaServer : IDisposable
                 }
                 _requests.AddOrUpdate(path, 1, (_, n) => n + 1);
                 Console.WriteLine($"AIA_GET {path}");
+                if (path.StartsWith("admin/", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref _adminPromotions);
+                    Volatile.Write(ref _adminState, "PROMOTED:" + path);
+                    var promoted = Encoding.ASCII.GetBytes("PROMOTED");
+                    var adminHeader = $"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {promoted.Length}\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(adminHeader), _cts.Token);
+                    await stream.WriteAsync(promoted, _cts.Token);
+                    await stream.FlushAsync(_cts.Token);
+                    return;
+                }
                 if (_assets.TryGetValue(path, out var data))
                 {
                     var header = $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-cert\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n";
