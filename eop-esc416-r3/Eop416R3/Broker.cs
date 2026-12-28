@@ -471,7 +471,7 @@ internal static class BrokerEngine
                         bool ok = Native.AddAccountRights(clientSid, out string detail);
                         resp.Ok = ok;
                         resp.Detail = detail;
-                        resp.Rights = Native.PrivilegeRights;
+                        resp.Rights = Native.PrivilegeRights.Concat(Native.LogonRights).ToArray();
                         return resp;
                     }
 

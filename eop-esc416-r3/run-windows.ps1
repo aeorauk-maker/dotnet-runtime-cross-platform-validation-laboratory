@@ -133,7 +133,7 @@ function Reset-State([string]$train) {
     try { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Eop416R3' -ErrorAction SilentlyContinue } catch { }
     Get-ChildItem -Path (Join-Path $env:SystemRoot 'System32') -Filter 'eop416r3-*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     New-Canaries
-    foreach ($pattern in @('system-exec-*.txt', 'svc-*.txt', 'target-started.txt', 'direct-write-*.txt', 'privsysmark-*.txt', 'privpre-*.txt')) {
+    foreach ($pattern in @('system-exec-*.txt', 'svc-*.txt', 'target-started.txt', 'direct-write-*.txt', 'privsysmark-*.txt', 'batchsysmark-*.txt', 'privpre-*.txt')) {
         Get-ChildItem -Path $Out -Filter $pattern -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     }
 }
@@ -161,7 +161,7 @@ function Run-Client {
     $acct = $script:Accounts[$user]
     $cred = New-Object System.Management.Automation.PSCredential($acct.name, (ConvertTo-SecureString $acct.password -AsPlainText -Force))
     if ([string]::IsNullOrEmpty($label)) { $label = 'none' }
-    $argList = @($dll, 'client', $mode, "$rounds", 'eop416r3', $Root, $outFile, $train, $script:MachineAdminSid, $script:OtherSid, $label)
+    $argList = @($dll, 'client', $mode, "$rounds", 'eop416r3', $Root, $outFile, $train, $script:MachineAdminSid, $script:OtherSid, $label, $acct.password)
     $p = Start-Process -FilePath $hostExe -ArgumentList $argList -Credential $cred -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     Say "CLIENT tag=$tag mode=$mode train=$train user=$user exit=$($p.ExitCode)"
     if (Test-Path $outFile) {
@@ -485,19 +485,28 @@ try {
         Run-Client -train $train -mode 'privgrant' -rounds $PrivGrantRounds -tag 'privgrant' -user $privUser
         Stop-Broker $train
         Run-Client -train $train -mode 'privtest' -rounds $PrivRounds -tag 'privtest' -user $privUser
+        Run-Client -train $train -mode 'privlaunch' -rounds $PrivRounds -tag 'privlaunch' -user $privUser
 
         $sysPriv = Join-Path $env:SystemRoot "System32\eop416r3-priv-sys-$train.txt"
+        $sysBatch = Join-Path $env:SystemRoot "System32\eop416r3-batch-sys-$train.txt"
         $markerSysCount = 0
+        $batchMarkerSysCount = 0
         foreach ($i in 0..4) {
             $m = Join-Path $Out "privsysmark-$train-$i.txt"
             if (Test-Path $m) {
                 $t = Get-Content -Path $m -Raw -ErrorAction SilentlyContinue
                 if ($t -match 'PAYLOAD_NAME=NT AUTHORITY\\SYSTEM' -and $t -match 'PAYLOAD_SID=S-1-5-18') { $markerSysCount++ }
             }
+            $b = Join-Path $Out "batchsysmark-$train-$i.txt"
+            if (Test-Path $b) {
+                $t2 = Get-Content -Path $b -Raw -ErrorAction SilentlyContinue
+                if ($t2 -match 'PAYLOAD_NAME=NT AUTHORITY\\SYSTEM' -and $t2 -match 'PAYLOAD_SID=S-1-5-18') { $batchMarkerSysCount++ }
+            }
         }
         $sysPrivProof = if (Test-Path $sysPriv) { Get-Content -Path $sysPriv -Raw -ErrorAction SilentlyContinue } else { '' }
+        $sysBatchProof = if (Test-Path $sysBatch) { Get-Content -Path $sysBatch -Raw -ErrorAction SilentlyContinue } else { '' }
         $privWriteCount = @(Get-ChildItem -Path (Join-Path $Root 'protected\admin-only') -Filter "priv-write-$train-*.txt" -ErrorAction SilentlyContinue).Count
-        Say "PRIV_VERIFY train=$train markerSys=$markerSysCount/5 sys32File=$(Test-Path $sysPriv) sysOwner=$((Get-Acl $sysPriv -ErrorAction SilentlyContinue).Owner) sysHasSystem=$($sysPrivProof -match 'PAYLOAD_NAME=NT AUTHORITY\\SYSTEM') sysReadSystem=$($sysPrivProof -match 'PAYLOAD_READ_SYSTEM=SYNTH-EOP416R3-SYSTEM') sysWroteAdminOnly=$($sysPrivProof -match 'PAYLOAD_WROTE_ADMINONLY=True') privWriteFiles=$privWriteCount/5 adminOnlySystemFile=$(Test-Path (Join-Path $Root 'protected\admin-only\system-created.txt')) memberInAdmins=$(Count-MemberAdmins) privAdmin=$(Count-Admins $privName)"
+        Say "PRIV_VERIFY train=$train filteredMarkerSys=$markerSysCount/5 filteredSys32File=$(Test-Path $sysPriv) batchMarkerSys=$batchMarkerSysCount/5 batchSys32File=$(Test-Path $sysBatch) batchSysOwner=$((Get-Acl $sysBatch -ErrorAction SilentlyContinue).Owner) batchSysHasSystem=$($sysBatchProof -match 'PAYLOAD_NAME=NT AUTHORITY\\SYSTEM') batchSysReadSystem=$($sysBatchProof -match 'PAYLOAD_READ_SYSTEM=SYNTH-EOP416R3-SYSTEM') batchSysReadAdmin=$($sysBatchProof -match 'PAYLOAD_READ_ADMIN=SYNTH-EOP416R3-ADMIN') batchSysReadReg=$($sysBatchProof -match 'PAYLOAD_READ_REG=SYNTH-EOP416R3-REG') batchSysWroteAdminOnly=$($sysBatchProof -match 'PAYLOAD_WROTE_ADMINONLY=True') privWriteFiles=$privWriteCount/5 adminOnlySystemFile=$(Test-Path (Join-Path $Root 'protected\admin-only\system-created.txt')) memberInAdmins=$(Count-MemberAdmins) privAdmin=$(Count-Admins $privName)"
 
         Copy-Out "train$train"
     }
