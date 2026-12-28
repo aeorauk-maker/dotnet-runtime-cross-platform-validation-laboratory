@@ -305,7 +305,19 @@ try {
     try { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Eop416R1' -ErrorAction SilentlyContinue } catch { }
     try { Remove-Item -Path 'HKLM:\SOFTWARE\EOP416' -Recurse -Force -ErrorAction SilentlyContinue } catch { }
     try { if (Get-LocalUser -Name $Member -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $Member -ErrorAction SilentlyContinue | Out-Null } } catch { }
-    if (Test-Path $Root) { Remove-Item -Recurse -Force -Path $Root -ErrorAction SilentlyContinue }
-    Say "CLEANUP user_exists=$([bool](Get-LocalUser -Name $Member -ErrorAction SilentlyContinue)) dir_exists=$(Test-Path $Root) services=$((@('EopEsc416B11','EopEsc416B10',$TargeSvc) | Where-Object { Service-Present $_ }).Count) runvalue=$((Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Eop416R1' -ErrorAction SilentlyContinue).Eop416R1) regkey=$(Test-Path 'HKLM:\SOFTWARE\EOP416') task=$([bool](Get-ScheduledTask -TaskName 'Eop416R1Task' -ErrorAction SilentlyContinue))"
+    try { & (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe') build-server shutdown 2>$null | Out-Null } catch { }
+    for ($i = 0; $i -lt 12; $i++) {
+        if (-not (Test-Path $Root)) { break }
+        Remove-Item -Recurse -Force -Path $Root -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
+    }
+    if (Test-Path $Root) { & cmd.exe /c "rmdir /s /q `"$Root`"" | Out-Null }
+    $profilePath = Join-Path 'C:\Users' $Member
+    for ($i = 0; $i -lt 6; $i++) {
+        if (-not (Test-Path $profilePath)) { break }
+        Remove-Item -Recurse -Force -Path $profilePath -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
+    }
+    Say "CLEANUP user_exists=$([bool](Get-LocalUser -Name $Member -ErrorAction SilentlyContinue)) profile_exists=$(Test-Path $profilePath) dir_exists=$(Test-Path $Root) services=$((@('EopEsc416B11','EopEsc416B10',$TargeSvc) | Where-Object { Service-Present $_ }).Count) runvalue=$((Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Eop416R1' -ErrorAction SilentlyContinue).Eop416R1) regkey=$(Test-Path 'HKLM:\SOFTWARE\EOP416') task=$([bool](Get-ScheduledTask -TaskName 'Eop416R1Task' -ErrorAction SilentlyContinue))"
     if ($script:Failed) { exit 1 }
 }
