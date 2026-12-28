@@ -212,6 +212,23 @@ public sealed class AdldsSeedRunner
         }
     }
 
+    private void LogAcl(string dn)
+    {
+        try
+        {
+            using var de = new DirectoryEntry($"LDAP://{_cfg.Host}:{_cfg.Port}/{dn}", null, null, AuthenticationTypes.Secure);
+            var sec = de.ObjectSecurity;
+            var rules = sec.GetAccessRules(true, false, typeof(SecurityIdentifier));
+            var parts = new List<string>();
+            foreach (ActiveDirectoryAccessRule r in rules)
+            {
+                parts.Add($"{r.IdentityReference.Value}:{r.AccessControlType}:{r.ActiveDirectoryRights}:{r.ObjectType}");
+            }
+            Log($"ACL_READBACK dn={dn} count={parts.Count} rules={string.Join(" | ", parts)}");
+        }
+        catch (Exception ex) { Log($"ACL_READBACK_ERROR dn={dn} error={ex.GetType().Name}: {ex.Message}"); }
+    }
+
     public int Run()
     {
         try
@@ -302,8 +319,17 @@ public sealed class AdldsSeedRunner
             Log($"SCHEMA unicodePwdGuid={unicodePwdGuid?.ToString() ?? "none"}");
             Guid resetRight = new Guid("00299570-246d-11d0-a768-00aa006e0529");
 
+            var preSvcTenant = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.SvcDn, _cfg.SvcPassword, _cfg.TenantSecretDn, "description");
+            var preSvcAdmin = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.SvcDn, _cfg.SvcPassword, _cfg.AdminSecretDn, "description");
+            var preAdminAdmin = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.AdminDn, _cfg.AdminPassword, _cfg.AdminSecretDn, "description");
+            Log($"PREDN_DACL svcTenantRead={!string.IsNullOrEmpty(preSvcTenant)} svcAdminRead={!string.IsNullOrEmpty(preSvcAdmin)} adminAdminRead={!string.IsNullOrEmpty(preAdminAdmin)}");
+            LogAcl(_cfg.TenantSecretDn);
+            LogAcl(_cfg.AdminSecretDn);
+
             AdldsOps.SetCustomDacl(_cfg, _cfg.TenantSecretDn, new[] { svcSid, privGroupSid, adminGroupSid }, Log);
             AdldsOps.SetCustomDacl(_cfg, _cfg.AdminSecretDn, new[] { adminGroupSid, adminUserSid }, Log);
+            LogAcl(_cfg.TenantSecretDn);
+            LogAcl(_cfg.AdminSecretDn);
 
             AdldsOps.AddAce(_cfg, _cfg.AdminDn, privGroupSid, ActiveDirectoryRights.ExtendedRight, resetRight, Log, "delegated_reset_password");
             if (unicodePwdGuid.HasValue)
@@ -317,6 +343,7 @@ public sealed class AdldsSeedRunner
             var aDenied = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.SvcDn, _cfg.SvcPassword, _cfg.AdminSecretDn, "description");
             var aAdmin = ReadSecret("127.0.0.1", _cfg.SecurePort, _cfg.AdminDn, _cfg.AdminPassword, _cfg.AdminSecretDn, "description");
             Log($"SEED_CONTROL svcTenantRead={!string.IsNullOrEmpty(t)} svcAdminRead={!string.IsNullOrEmpty(aDenied)} adminAdminRead={!string.IsNullOrEmpty(aAdmin)} svcPwSet={svcPw} adminPwSet={adminPw}");
+            Log($"POSTDACL_DETAIL svcTenantValue={t} svcAdminValue={aDenied} adminAdminValue={aAdmin}");
             return (svcPw && adminPw && !string.IsNullOrEmpty(t) && string.IsNullOrEmpty(aDenied) && !string.IsNullOrEmpty(aAdmin)) ? 0 : 1;
         }
         catch (Exception ex)
@@ -340,7 +367,7 @@ public sealed class AdldsSeedRunner
             var a = resp.Entries[0].Attributes[attr];
             return a == null || a.Count == 0 ? null : a[0]?.ToString();
         }
-        catch { return null; }
+        catch (Exception ex) { Console.WriteLine($"SEED_READ_ERROR dn={dn} error={ex.GetType().Name}: {ex.Message}"); return null; }
     }
 }
 
@@ -354,6 +381,23 @@ public sealed class AdldsRemediateRunner
         try { if (!string.IsNullOrEmpty(_logPath)) File.AppendAllText(_logPath, line + "\n", Encoding.UTF8); } catch { }
         Console.WriteLine(line);
     }
+    private void LogAcl(string dn)
+    {
+        try
+        {
+            using var de = new DirectoryEntry($"LDAP://{_cfg.Host}:{_cfg.Port}/{dn}", null, null, AuthenticationTypes.Secure);
+            var sec = de.ObjectSecurity;
+            var rules = sec.GetAccessRules(true, false, typeof(SecurityIdentifier));
+            var parts = new List<string>();
+            foreach (ActiveDirectoryAccessRule r in rules)
+            {
+                parts.Add($"{r.IdentityReference.Value}:{r.AccessControlType}:{r.ActiveDirectoryRights}:{r.ObjectType}");
+            }
+            Log($"ACL_READBACK dn={dn} count={parts.Count} rules={string.Join(" | ", parts)}");
+        }
+        catch (Exception ex) { Log($"ACL_READBACK_ERROR dn={dn} error={ex.GetType().Name}: {ex.Message}"); }
+    }
+
     public int Run()
     {
         try
@@ -364,7 +408,9 @@ public sealed class AdldsRemediateRunner
             bool rm = false;
             try
             {
-                admin.SendRequest(new ModifyRequest(_cfg.PrivGroupDn, DirectoryAttributeOperation.Delete, "member", _cfg.SvcDn));
+                var mod = new DirectoryAttributeModification { Name = "member", Operation = DirectoryAttributeOperation.Replace };
+                mod.Add(_cfg.AdminGroupDn);
+                admin.SendRequest(new ModifyRequest(_cfg.PrivGroupDn, mod));
                 rm = true;
             }
             catch (Exception ex) { Log($"REMEDIATE_REMOVE_ERROR {ex.GetType().Name}: {ex.Message}"); }
@@ -467,8 +513,8 @@ public sealed class AdldsClientRunner
                 var a = resp.Entries[0].Attributes["description"];
                 return (true, false, a == null || a.Count == 0 ? null : a[0]?.ToString());
             }
-            catch (DirectoryOperationException ex) { return (true, ex.Response?.ResultCode == ResultCode.InsufficientAccessRights, null); }
-            catch { return (true, false, null); }
+            catch (DirectoryOperationException ex) { Write($"ADLDS_READ_DENIED dn={dn} code={(int)(ex.Response?.ResultCode ?? ResultCode.Other)} message={ex.Message}"); return (true, ex.Response?.ResultCode == ResultCode.InsufficientAccessRights, null); }
+            catch (Exception ex) { Write($"ADLDS_READ_ERROR dn={dn} error={ex.GetType().Name}: {ex.Message}"); return (true, false, null); }
         }
     }
 
