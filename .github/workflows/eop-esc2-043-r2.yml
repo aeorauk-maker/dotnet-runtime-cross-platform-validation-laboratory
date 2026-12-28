@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   root-deployment:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
