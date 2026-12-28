@@ -60,22 +60,22 @@ jobs:
           set +e
           echo "=== counts ==="
           python3 - <<'PY'
-import json, os
-p='r3/eop-esc3-014/counts-macos-root.json'
-if not os.path.exists(p):
-    print('NO-COUNT-FILE'); raise SystemExit(0)
-d=json.load(open(p)); a=d['arms']; c=a.get('core',{})
-print('mode',d['mode'],'runtime',d['runtime'],'platform',d['platform'][:120])
-print('core app_uid',c.get('app_uid'),'base',c.get('self_pointer_base'))
-for k,v in c.items():
-    if isinstance(v,dict) and 'ok' in v:
-        print('core',k,'=',f"{v['ok']}/{v['n']}")
-node=a.get('macos_root_daemon',[])
-for rec in node:
-    print('--- daemon trial',rec.get('trial'),'app_uid',rec.get('app_uid'),'base',rec.get('arena_base'),'system',rec.get('system_ptr'))
-    for k in ['call_result','installed_marker','bootstrap_err','launchctl_print_rc','plist_exists','daemon_uid0','daemon_marker','daemon_marker_after_app_stop','daemon_marker_after_app_stop_lines','daemon_uid0_after_stop']:
-        print('   ',k,'=',repr(rec.get(k))[:300])
-PY
+          import json, os
+          p='r3/eop-esc3-014/counts-macos-root.json'
+          if not os.path.exists(p):
+              print('NO-COUNT-FILE'); raise SystemExit(0)
+          d=json.load(open(p)); a=d['arms']; c=a.get('core',{})
+          print('mode',d['mode'],'runtime',d['runtime'],'platform',d['platform'][:120])
+          print('core app_uid',c.get('app_uid'),'base',c.get('self_pointer_base'))
+          for k,v in c.items():
+              if isinstance(v,dict) and 'ok' in v:
+                  print('core',k,'=',f"{v['ok']}/{v['n']}")
+          node=a.get('macos_root_daemon',[])
+          for rec in node:
+              print('--- daemon trial',rec.get('trial'),'app_uid',rec.get('app_uid'),'base',rec.get('arena_base'),'system',rec.get('system_ptr'))
+              for k in ['call_result','installed_marker','bootstrap_err','launchctl_print_rc','plist_exists','daemon_uid0','daemon_marker','daemon_marker_after_app_stop','daemon_marker_after_app_stop_lines','daemon_uid0_after_stop']:
+                  print('   ',k,'=',repr(rec.get(k))[:300])
+          PY
           echo "=== plist ==="
           sudo cat /Library/LaunchDaemons/com.aeora.esc3014.root.plist 2>/dev/null || echo "(absent)"
           echo "=== launchd state ==="
