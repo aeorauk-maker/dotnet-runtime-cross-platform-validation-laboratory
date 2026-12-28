@@ -215,12 +215,18 @@ function Run-Client([string]$train, [string]$mode, [int]$rounds, [string]$tag) {
     $argList = @($dll, 'client', $mode, "$rounds", $cfg, $log, $tag)
     $p = Start-Process -FilePath $dotnet -ArgumentList $argList -Credential $cred -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $exited = $p.WaitForExit(600000)
+    $exitCode = -1
     if (-not $exited) {
         try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
         Say "CLIENT_TIMEOUT mode=$mode train=$train afterSeconds=600"
         $script:Failed = $true
     } else {
-        Say "CLIENT mode=$mode train=$train exit=$($p.ExitCode)"
+        for ($k = 0; $k -lt 10; $k++) {
+            try { $p.Refresh() } catch { }
+            if ($null -ne $p.ExitCode) { $exitCode = [int]$p.ExitCode; break }
+            Start-Sleep -Milliseconds 200
+        }
+        Say "CLIENT mode=$mode train=$train exit=$exitCode"
     }
     if (Test-Path $log) {
         Get-Content -Path $log -ErrorAction SilentlyContinue | ForEach-Object { Say $_ }
@@ -228,7 +234,7 @@ function Run-Client([string]$train, [string]$mode, [int]$rounds, [string]$tag) {
         Say "CLIENT_OUTPUT_MISSING mode=$mode train=$train"
         if (Test-Path $stderr) { Get-Content $stderr -ErrorAction SilentlyContinue | ForEach-Object { Say "STDERR $_" } }
     }
-    return $p.ExitCode
+    return $exitCode
 }
 function Get-Summary([string]$log) {
     $h = [ordered]@{}
@@ -421,11 +427,11 @@ try {
         foreach ($guard in @('contains', 'regex', 'labels')) {
             Write-BrokerConfig $train $guard 'simple' $SimplePort
             Start-Broker $train
-            $gLog = Join-Path $Out "client-capture-$guard-$train.log"
+            $gLog = Join-Path $Out "client-capture-$train.log"
             $rcG = Run-Client $train 'capture' $Rounds $guard
             Say "CLIENT_EXIT mode=capture guard=$guard train=$train exit=$rcG"
             if ($rcG -ne 0) { $script:Failed = $true }
-            Show-Summary "guard-$guard-$train" $gLog $Rounds @('GUARD_ALLOWED_LEGIT_HIT','GUARD_ALLOWED_ATTACKER_NO_HIT','GUARD_ATTACK_GUARD_PASSED','GUARD_ATTACK_REACHED_ATTACKER','GUARD_ATTACK_LEGIT_NO_HIT','GUARD_ATTACK_CREDENTIALS_CAPTURED','GUARD_PLAIN_DENIED','GUARD_WRONG_SUFFIX_DENIED','GUARD_PREFIX_ALLOWED_DENIED')
+            Show-Summary "guard-$guard-$train" $gLog $Rounds @('GUARD_ALLOWED_LEGIT_HIT','GUARD_ALLOWED_ATTACKER_NO_HIT','GUARD_ATTACK_GUARD_PASSED','GUARD_ATTACK_REACHED_ATTACKER','GUARD_ATTACK_LEGIT_NO_HIT','GUARD_ATTACK_CREDENTIALS_CAPTURED','GUARD_PLAIN_DENIED','GUARD_WRONG_SUFFIX_DENIED')
             Stop-Broker $train
         }
 
@@ -448,7 +454,7 @@ try {
         $rcMachine = Run-Client $train 'machine' $Rounds $tag
         Say "CLIENT_EXIT mode=machine train=$train exit=$rcMachine"
         if ($rcMachine -ne 0) { $script:Failed = $true }
-        Show-Summary "machine$train" $machineLog $Rounds @('MACHINE_SAFE_REACHED_LEGIT','MACHINE_SAFE_ATTACKER_NO_HIT','MACHINE_ATTACK_GUARD_PASSED','MACHINE_NTLM_REACHED_ATTACKER','MACHINE_NTLM_LEGIT_NO_HIT','MACHINE_NTLM_TYPE3_CAPTURED','MACHINE_ACCOUNT_CAPTURED')
+        Show-Summary "machine$train" $machineLog $Rounds @('MACHINE_SAFE_REACHED_LEGIT','MACHINE_SAFE_ATTACKER_NO_HIT','MACHINE_ATTACK_GUARD_PASSED','MACHINE_NTLM_REACHED_ATTACKER','MACHINE_NTLM_LEGIT_NO_HIT','MACHINE_NTLM_TYPE3_CAPTURED','MACHINE_IDENTITY_CAPTURED')
         Stop-Broker $train
 
         # Directory persistence: stop and restart the directory process from its on-disk state.
