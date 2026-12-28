@@ -129,7 +129,7 @@ function Verify-Elevated([string]$train) {
         $ef = Join-Path $Out 'elevated-groups.txt'
         if (Test-Path $ef) { Remove-Item -Force $ef -ErrorAction SilentlyContinue }
         & schtasks.exe /run /tn $task | Out-Null
-        for ($j = 0; $j -lt 60; $j++) {
+        for ($j = 0; $j -lt 120; $j++) {
             if (Test-Path $ef) { break }
             Start-Sleep -Milliseconds 250
         }
@@ -305,6 +305,11 @@ try {
     try { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Eop416R1' -ErrorAction SilentlyContinue } catch { }
     try { Remove-Item -Path 'HKLM:\SOFTWARE\EOP416' -Recurse -Force -ErrorAction SilentlyContinue } catch { }
     try { if (Get-LocalUser -Name $Member -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $Member -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try {
+        if ($memberSid) {
+            Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -eq $memberSid -or $_.LocalPath -like "*\$Member" } | ForEach-Object { try { Remove-CimInstance -InputObject $_ -ErrorAction SilentlyContinue } catch { } }
+        }
+    } catch { }
     try {
         Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*C:\eop416\bin*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     } catch { }
