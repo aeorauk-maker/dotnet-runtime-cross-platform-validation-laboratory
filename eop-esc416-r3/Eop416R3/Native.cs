@@ -73,12 +73,25 @@ internal static class Native
             byte[] binary = new byte[sid.BinaryLength];
             sid.GetBinaryForm(binary, 0);
 
+            // LSA privilege checks look at the enabled privileges of the caller.
+            // LocalSystem holds SeTcbPrivilege but it is disabled by default; the
+            // policy object access mask used here includes the trust-admin bit.
+            bool tcb = EnablePrivilege("SeTcbPrivilege");
+            bool sec = EnablePrivilege("SeSecurityPrivilege");
+
             var oa = new LSA_OBJECT_ATTRIBUTES();
             oa.Length = (uint)Marshal.SizeOf<LSA_OBJECT_ATTRIBUTES>();
-            uint st = LsaOpenPolicy(IntPtr.Zero, ref oa, 0x00F0FFFF, out policy);
+            uint st = 0;
+            uint usedMask = 0;
+            foreach (uint mask in new uint[] { 0x00F0FFF, 0x00000810, 0x00000800 })
+            {
+                st = LsaOpenPolicy(IntPtr.Zero, ref oa, mask, out policy);
+                usedMask = mask;
+                if (st == 0) break;
+            }
             if (st != 0)
             {
-                detail = $"LsaOpenPolicy status=0x{st:X8} winerr={LsaNtStatusToWinError(st)}";
+                detail = $"LsaOpenPolicy status=0x{st:X8} winerr={LsaNtStatusToWinError(st)} tcbEnabled={tcb} secEnabled={sec} tcbHeld={HasPrivilege("SeTcbPrivilege")} secHeld={HasPrivilege("SeSecurityPrivilege")} lastMask=0x{usedMask:X}";
                 return false;
             }
 
@@ -101,7 +114,7 @@ internal static class Native
             }
 
             uint st2 = LsaAddAccountRights(policy, binary, lsa, (uint)rights.Length);
-            detail = $"LsaAddAccountRights status=0x{st2:X8} winerr={LsaNtStatusToWinError(st2)} sid={accountSid} rights={string.Join(",", rights)}";
+            detail = $"LsaAddAccountRights status=0x{st2:X8} winerr={LsaNtStatusToWinError(st2)} sid={accountSid} mask=0x{usedMask:X} rights={string.Join(",", rights)}";
             return st2 == 0;
         }
         catch (Exception ex)
