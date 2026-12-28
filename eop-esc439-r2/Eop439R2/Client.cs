@@ -471,7 +471,7 @@ public sealed class ClientRunner
             Add("MACHINE_IDENTITY_CAPTURED", identity);
             Add("MACHINE_ACCOUNT_CAPTURED", computer);
             Add("MACHINE_SYSTEM_IDENTITY_CAPTURED", system);
-            Write($"ROUND {tag}/{i} MACHINE guardPassed={atk.GuardPassed} stage={atk.Stage} attackerHit={atkHit} type3={type3} ntlmUser={mcap?.User} ntlmDomain={mcap?.Domain} ntlmBytes={(mcap?.Bytes ?? 0)} machineType3={attacker.MachineType3Count} type3Total={attacker.Type3Count}");
+            Write($"ROUND {tag}/{i} MACHINE guardPassed={atk.GuardPassed} stage={atk.Stage} attackerHit={atkHit} type3={type3} ntlmUser={mcap?.User} ntlmDomain={mcap?.Domain} ntlmBytes={(mcap?.Bytes ?? 0)} ntlmHex={mcap?.Hex} machineType3={attacker.MachineType3Count} type3Total={attacker.Type3Count}");
         }
         WriteSummary(rounds);
         return 0;
