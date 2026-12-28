@@ -263,7 +263,7 @@ jobs:
           schtasks /Delete /TN EOP034R2Persist /F 2>$null
           schtasks /Delete /TN EOP034R2Portal_net11_0 /F 2>$null
           schtasks /Delete /TN EOP034R2Portal_net10_0 /F 2>$null
-          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'dotnet.exe' -and ($_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
           echo "windows-system cleanup done"
 
@@ -337,7 +337,7 @@ jobs:
           schtasks /Delete /TN EOP034R2Persist /F 2>$null
           schtasks /Delete /TN EOP034R2Portal_net11_0 /F 2>$null
           schtasks /Delete /TN EOP034R2Portal_net10_0 /F 2>$null
-          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'dotnet.exe' -and ($_.CommandLine -like '*EOP034R2.Portal.dll*' -or $_.CommandLine -like '*EOP034R2.Provider.dll*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-Item -Recurse -Force C:\eop034-r2,C:\eop034-r2-rootonly,C:\eop034-r2-proof -ErrorAction SilentlyContinue
           echo "windows-svc cleanup done"
 

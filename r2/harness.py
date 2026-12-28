@@ -221,7 +221,7 @@ class WindowsPortal:
             self._run(["schtasks.exe", "/End", "/TN", self.task])
         except Exception:
             pass
-        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*EOP034R2.Portal.dll*' } "
+        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'dotnet.exe' -and $_.CommandLine -like '*EOP034R2.Portal.dll*' } "
               "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
         try:
             self._run(["powershell.exe", "-NoProfile", "-Command", ps])
