@@ -1,0 +1,111 @@
+name: eop021 r2 synthetic native-load lab
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          uname -a
+          id
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          gcc --version | head -1
+      - name: Install pinned runtimes
+        run: |
+          set -euo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          for v in 11.0.1 10.0.16; do
+            bash /tmp/dotnet-install.sh --runtime dotnet --version "$v" --install-dir "$PWD/.rt/$v" --no-path
+            bash /tmp/dotnet-install.sh --runtime aspnetcore --version "$v" --install-dir "$PWD/.rt/$v" --no-path
+          done
+          .rt/11.0.1/dotnet --list-runtimes
+          .rt/10.0.16/dotnet --list-runtimes
+      - name: Build synthetic service
+        run: |
+          set -euo pipefail
+          mkdir -p build11 build10
+          cp runner-svc/* build11/
+          cp runner-svc/* build10/
+          printf '{"sdk":{"version":"11.0.100","rollForward":"latestFeature"}}\n' > build11/global.json
+          printf '{"sdk":{"version":"10.0.404","rollForward":"latestFeature"}}\n' > build10/global.json
+          (cd build11 && dotnet publish -c Release -f net11.0 -p:TargetFrameworks=net11.0 -o /tmp/svc11 -v q --nologo)
+          (cd build10 && dotnet publish -c Release -f net10.0 -p:TargetFrameworks=net10.0 -o /tmp/svc10 -v q --nologo)
+      - name: Build synthetic native libraries
+        run: |
+          set -euo pipefail
+          gcc -shared -fPIC -O2 -o native/evil.so native/evil.c
+          gcc -shared -fPIC -O2 -o native/allowed.so native/allowed.c
+          file native/evil.so native/allowed.so
+      - name: Run synthetic lab
+        run: python3 native/run_linux.py
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes
+      - name: Install pinned runtimes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -UseBasicParsing "https://dot.net/v1/dotnet-install.ps1" -OutFile "$env:TEMP\dotnet-install.ps1"
+          foreach ($v in @("11.0.1","10.0.16")) {
+            & "$env:TEMP\dotnet-install.ps1" -Runtime dotnet -Version $v -InstallDir "$env:GITHUB_WORKSPACE\.rt\$v" -NoPath
+            & "$env:TEMP\dotnet-install.ps1" -Runtime aspnetcore -Version $v -InstallDir "$env:GITHUB_WORKSPACE\.rt\$v" -NoPath
+          }
+          & "$env:GITHUB_WORKSPACE\.rt\11.0.1\dotnet.exe" --list-runtimes
+          & "$env:GITHUB_WORKSPACE\.rt\10.0.16\dotnet.exe" --list-runtimes
+      - name: Build synthetic service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force build11, build10 | Out-Null
+          Copy-Item runner-svc\* build11 -Force
+          Copy-Item runner-svc\* build10 -Force
+          '{"sdk":{"version":"11.0.100","rollForward":"latestFeature"}}' | Set-Content build11\global.json
+          '{"sdk":{"version":"10.0.404","rollForward":"latestFeature"}}' | Set-Content build10\global.json
+          Push-Location build11
+          dotnet publish -c Release -f net11.0 -p:TargetFrameworks=net11.0 -o "$env:RUNNER_TEMP\svc11" -v q --nologo
+          Pop-Location
+          Push-Location build10
+          dotnet publish -c Release -f net10.0 -p:TargetFrameworks=net10.0 -o "$env:RUNNER_TEMP\svc10" -v q --nologo
+          Pop-Location
+      - name: Build synthetic native DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "vswhere found no VC tools" }
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /LD native\evil_win.c /Fe:native\evil.dll"
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /LD native\allowed_win.c /Fe:native\allowed.dll"
+          Get-ChildItem native\*.dll
+      - name: Run synthetic lab
+        shell: pwsh
+        run: python native\run_windows.py
+
+  summary:
+    if: always()
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Job result
+        run: echo "linux=${{ needs.linux.result }} windows=${{ needs.windows.result }}"
