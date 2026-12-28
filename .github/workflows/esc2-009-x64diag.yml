@@ -47,6 +47,13 @@ jobs:
             "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" guard2
             echo "GUARD2_EXIT=$?"
             set -e
+            echo "===== $tf ReadyToRun=0 warm ====="
+            DOTNET_ReadyToRun=0 "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" warm 2>&1 | grep -E 'WARM|DIAG' || true
+            echo "===== $tf ReadyToRun=0 guard ====="
+            set +e
+            DOTNET_ReadyToRun=0 "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" guard
+            echo "R2R0_GUARD_EXIT=$?"
+            set -e
           done
       - name: Cleanup
         if: always()

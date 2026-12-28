@@ -1,0 +1,8 @@
+/private/tmp/esc2-009-diag/diag/bin/Release/net10.0/diag
+/private/tmp/esc2-009-diag/diag/bin/Release/net10.0/diag.dll
+/private/tmp/esc2-009-diag/diag/obj/Release/net10.0/diag.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/esc2-009-diag/diag/obj/Release/net10.0/diag.AssemblyInfoInputs.cache
+/private/tmp/esc2-009-diag/diag/obj/Release/net10.0/diag.AssemblyInfo.cs
+/private/tmp/esc2-009-diag/diag/obj/Release/net10.0/diag.csproj.CoreCompileInputs.cache
+/private/tmp/esc2-009-diag/diag/obj/Release/net10.0/diag.dll
+/private/tmp/esc2-009-diag/diag/obj/Release/net10.0/refint/diag.dll
