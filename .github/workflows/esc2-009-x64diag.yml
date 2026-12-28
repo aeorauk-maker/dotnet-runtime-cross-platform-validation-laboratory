@@ -1,0 +1,47 @@
+name: esc2-009 x64 Base64Url diagnostic
+run-name: esc2-009 x64 Base64Url shape/guard diagnostic
+on: push
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host and AVX2
+        run: |
+          uname -a
+          grep -m1 -o 'avx2' /proc/cpuinfo || true
+      - name: Install pinned SDKs
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/.dotnet-1101"
+          bash /tmp/di.sh --version 10.0.405 --install-dir "$HOME/.dotnet-1005"
+          "$HOME/.dotnet-1101/dotnet" --list-runtimes
+      - name: Build diagnostic
+        run: |
+          set -euxo pipefail
+          "$HOME/.dotnet-1101/dotnet" build diag/diag.csproj -c Release
+      - name: Buffer shape scan on both runtimes
+        run: |
+          set -uo pipefail
+          for tf in net11.0 net10.0; do
+            case "$tf" in
+              net11.0) D="$HOME/.dotnet-1101/dotnet" ;;
+              net10.0) D="$HOME/.dotnet-1005/dotnet" ;;
+            esac
+            echo "===== $tf buffer ====="
+            "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" buffer 2>&1 | grep -E 'DIAG\||SHAPE\||---' | grep -v 'oobChanged=0' | head -80
+            echo "===== $tf guard ====="
+            set +e
+            "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" guard
+            echo "GUARD_EXIT=$?"
+            "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" guard2
+            echo "GUARD2_EXIT=$?"
+            set -e
+          done
+      - name: Cleanup
+        if: always()
+        run: rm -rf "$HOME/.dotnet-1101" "$HOME/.dotnet-1005" /tmp/di.sh
