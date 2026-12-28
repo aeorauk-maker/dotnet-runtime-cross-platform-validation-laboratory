@@ -68,7 +68,7 @@ static unsafe class Program
             byte* dest = p + 16;
             var st = Base64Url.DecodeFromUtf8(src, new Span<byte>(dest, 31), out int c, out int w);
             byte* lenp = p + 47;
-            Console.WriteLine($"STRUCT|status={st}|c={c}|w={w}|volatileLen=0x{*(volatile byte*)lenp:X2}|normalLen=0x{h.Length:X2}|raw47=0x{*(byte*)lenp:X2}|raw46=0x{*(byte*)(p+46):X2}|raw48=0x{*(byte*)(p+48):X2}");
+            Console.WriteLine($"STRUCT|status={st}|c={c}|w={w}|volatileLen=0x{System.Threading.Volatile.Read(ref *lenp):X2}|normalLen=0x{h.Length:X2}|raw47=0x{*(byte*)lenp:X2}|raw46=0x{*(byte*)(p+46):X2}|raw48=0x{*(byte*)(p+48):X2}");
         }
         S h2 = default;
         fixed (byte* p = h2.Token)
@@ -77,7 +77,7 @@ static unsafe class Program
             *(byte*)(p+47) = 1;
             var src = new byte[45]; for (int i=0;i<45;i++) src[i]=(byte)'A';
             var st = Base64Url.DecodeFromUtf8(src, new Span<byte>(p + 16, 31), out int c, out int w);
-            Console.WriteLine($"STRUCT2|status={st}|c={c}|w={w}|volatileLen=0x{*(volatile byte*)(p+47):X2}|normalLen=0x{h2.Length:X2}");
+            Console.WriteLine($"STRUCT2|status={st}|c={c}|w={w}|volatileLen=0x{System.Threading.Volatile.Read(ref *(byte*)(p+47)):X2}|normalLen=0x{h2.Length:X2}");
         }
     }
 
