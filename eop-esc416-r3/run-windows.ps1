@@ -162,7 +162,25 @@ function Run-Client {
     $cred = New-Object System.Management.Automation.PSCredential($acct.name, (ConvertTo-SecureString $acct.password -AsPlainText -Force))
     if ([string]::IsNullOrEmpty($label)) { $label = 'none' }
     $argList = @($dll, 'client', $mode, "$rounds", 'eop416r3', $Root, $outFile, $train, $script:MachineAdminSid, $script:OtherSid, $label, $acct.password)
-    $p = Start-Process -FilePath $hostExe -ArgumentList $argList -Credential $cred -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    if ($mode -eq 'privlaunch') {
+        $p = Start-Process -FilePath $hostExe -ArgumentList $argList -Credential $cred -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        $exited = $p.WaitForExit(90000)
+        if (-not $exited) {
+            Say "CLIENT_TIMEOUT tag=$tag train=$train"
+            try { $p.Kill() } catch { }
+        }
+        try {
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+                ($_.CommandLine -like '*whoami /user /priv /groups*') -or
+                ($_.CommandLine -like '*batch-restore-source*') -or
+                ($_.CommandLine -like '*batch-normalcopy*') -or
+                ($_.CommandLine -like '*batch-child-*') -or
+                ($_.CommandLine -like '*robocopy*eop416r3*')
+            } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        } catch { }
+    } else {
+        $p = Start-Process -FilePath $hostExe -ArgumentList $argList -Credential $cred -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    }
     Say "CLIENT tag=$tag mode=$mode train=$train user=$user exit=$($p.ExitCode)"
     if (Test-Path $outFile) {
         Get-Content -Path $outFile -ErrorAction SilentlyContinue | ForEach-Object { Say $_ }
