@@ -12,6 +12,7 @@ on:
       - eop-esc439-r3-20261228
     paths:
       - 'eop-esc439-r3-adlds/**'
+      - 'eop-esc439-r3/**'
       - '.github/workflows/eop-esc439-r3-adlds.yml'
 
 permissions:
