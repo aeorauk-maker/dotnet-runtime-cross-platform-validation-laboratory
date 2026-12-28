@@ -1,0 +1,219 @@
+name: EOP-ESC3-028 R3 synthetic lab (inert)
+run-name: EOP-ESC3-028 R3 synthetic inert lab - root and dedicated service-account arms
+
+# Owner-only synthetic/inert R3 escalation lab for parent EOP-028 (EOP-L094).
+# No real Microsoft service, credential, customer data or production system is
+# contacted. Every host is loopback; every user, tenant, secret, token and
+# record is fabricated; the only payload effects are marker files, a loopback
+# identity/downstream call, a root-only canary read/write, and (on the
+# disposable runner only) root persistence unit files for the synthetic probe.
+# The two jobs run this same inert lab as root (uid 0) and as a dedicated
+# synthetic local account so the non-root and root boundaries are both measured.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  root:
+    name: EOP-ESC3-028 R3 root-deployed app (uid 0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Toolchain and sudo check
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          command -v dotnet
+          id
+          sudo -n id -u
+          systemctl is-system-running || true
+          pgrep -a cron || true
+      - name: Build synthetic lab
+        shell: bash
+        working-directory: r3/eop-esc3-028
+        run: |
+          set -euo pipefail
+          dotnet build src/Lab/Lab.csproj -c Release -v q --nologo
+          dotnet build src/EntryPayload/EntryPayload.csproj -c Release -v q --nologo
+          dotnet build src/PluginPayload/PluginPayload.csproj -c Release -v q --nologo
+      - name: Run root-deployed lab
+        shell: bash
+        working-directory: r3/eop-esc3-028
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/eop-esc3-028-root
+          mkdir -p /tmp/eop-esc3-028-root
+          python3 harness.py \
+            --dll src/Lab/bin/Release/net11.0/eopesc3028r3.dll \
+            --entry-payload src/EntryPayload/bin/Release/net11.0/eopesc3028r3.dll \
+            --plugin-payload src/PluginPayload/bin/Release/netstandard2.0/EopR3Plugin.dll \
+            --workdir /tmp/eop-esc3-028-root \
+            --out "$PWD/counts-root.json" \
+            --port 7360 --app-user root \
+            --runtime-label aeora-root-net11 \
+            --run-label EOP-L094-R3-aeora-root-net11 \
+            --root-canary /root/eop-esc3-028-rootonly/canary.txt \
+            --root-write-dir /root/eop-esc3-028-rootonly/out \
+            --root-persist --source-root "$PWD"
+      - name: Evidence summary
+        if: always()
+        shell: bash
+        working-directory: r3/eop-esc3-028
+        run: |
+          set -uo pipefail
+          echo "RUNNER_UID=$(id -u) RUNNER_USER=$(id -un)"
+          if [ -f counts-root.json ]; then
+            sha256sum counts-root.json
+            python3 - <<'PY'
+import json
+r=json.load(open('counts-root.json'))
+print('ROOT_ATTACK', r['attack']['trials_total'], r['attack']['success_total'])
+print('ROOT_CHARSET', r['charset_matrix']['trials_total'], r['charset_matrix']['success_total'])
+print('ROOT_CONTROLS', r['controls']['trials_total'], r['controls']['success_total'])
+print('ROOT_IDENTITY', r['identity']['positive_total'], r['identity']['positive_success'])
+print('ROOT_RESTART', r.get('restart_attack_trials'), r.get('restart_attack_success'))
+print('ROOT_EFFECTS', json.dumps(r['root_effects'], sort_keys=True))
+print('ROOT_RESTART_ARMS', json.dumps(r['restart_arms'], sort_keys=True))
+PY
+          else
+            echo "counts-root.json missing"
+            for f in /tmp/eop-esc3-028-root/app-*.log; do echo "--- $f"; tail -30 "$f" || true; done
+          fi
+      - name: Upload counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-028-r3-root-counts
+          path: r3/eop-esc3-028/counts-root.json
+          if-no-files-found: warn
+      - name: Cleanup root lab artifacts
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo -n /bin/systemctl disable --now eop-esc3-028-r3.timer
+          sudo -n rm -f /etc/systemd/system/eop-esc3-028-r3.service /etc/systemd/system/eop-esc3-028-r3.timer /etc/cron.d/eop-esc3-028-r3 /etc/profile.d/eop-esc3-028-r3.sh
+          sudo -n /bin/systemctl daemon-reload
+          sudo -n rm -rf /root/eop-esc3-028-rootonly
+          sudo -n pkill -f eopesc3028r3.dll
+          rm -rf /tmp/eop-esc3-028-root
+          echo "root lab cleanup done"
+
+  svc:
+    name: EOP-ESC3-028 R3 dedicated service-account app (escsvc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Create synthetic service account
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! id escsvc >/dev/null 2>&1; then
+            sudo -n useradd -r -u 999 -m -s /bin/bash escsvc || sudo -n useradd -r -m -s /bin/bash escsvc
+          fi
+          id escsvc
+          getent passwd escsvc
+      - name: Toolchain and service-account dotnet access check
+        shell: bash
+        run: |
+          set -uo pipefail
+          dotnet --version
+          command -v dotnet
+          id
+          sudo -n id -u
+          DOTNET_BIN="$(command -v dotnet)"
+          sudo -n -u escsvc "$DOTNET_BIN" --version || true
+          sudo -n chmod a+x /home/runner /home/runner/work 2>/dev/null || true
+          sudo -n chmod -R a+rX "$(dirname "$(readlink -f "$DOTNET_BIN")")" 2>/dev/null || true
+          if [ -n "${DOTNET_ROOT:-}" ]; then sudo -n chmod -R a+rX "$DOTNET_ROOT" 2>/dev/null || true; fi
+      - name: Build synthetic lab
+        shell: bash
+        working-directory: r3/eop-esc3-028
+        run: |
+          set -euo pipefail
+          dotnet build src/Lab/Lab.csproj -c Release -v q --nologo
+          dotnet build src/EntryPayload/EntryPayload.csproj -c Release -v q --nologo
+          dotnet build src/PluginPayload/PluginPayload.csproj -c Release -v q --nologo
+      - name: Run service-account lab
+        shell: bash
+        working-directory: r3/eop-esc3-028
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/eop-esc3-028-svc
+          mkdir -p /tmp/eop-esc3-028-svc
+          python3 harness.py \
+            --dll src/Lab/bin/Release/net11.0/eopesc3028r3.dll \
+            --entry-payload src/EntryPayload/bin/Release/net11.0/eopesc3028r3.dll \
+            --plugin-payload src/PluginPayload/bin/Release/netstandard2.0/EopR3Plugin.dll \
+            --workdir /tmp/eop-esc3-028-svc \
+            --out "$PWD/counts-svc.json" \
+            --port 7360 --app-user escsvc \
+            --runtime-label aeora-escsvc-net11 \
+            --run-label EOP-L094-R3-aeora-escsvc-net11 \
+            --root-canary /root/eop-esc3-028-rootonly/canary.txt \
+            --root-write-dir /root/eop-esc3-028-rootonly/out \
+            --source-root "$PWD"
+      - name: Evidence summary
+        if: always()
+        shell: bash
+        working-directory: r3/eop-esc3-028
+        run: |
+          set -uo pipefail
+          echo "RUNNER_UID=$(id -u) RUNNER_USER=$(id -un)"
+          if [ -f counts-svc.json ]; then
+            sha256sum counts-svc.json
+            python3 - <<'PY'
+import json
+r=json.load(open('counts-svc.json'))
+print('SVC_ATTACK', r['attack']['trials_total'], r['attack']['success_total'])
+print('SVC_CHARSET', r['charset_matrix']['trials_total'], r['charset_matrix']['success_total'])
+print('SVC_CONTROLS', r['controls']['trials_total'], r['controls']['success_total'])
+print('SVC_IDENTITY', r['identity']['positive_total'], r['identity']['positive_success'])
+print('SVC_RESTART', r.get('restart_attack_trials'), r.get('restart_attack_success'))
+print('SVC_EFFECTS', json.dumps(r['root_effects'], sort_keys=True))
+print('SVC_RESTART_ARMS', json.dumps(r['restart_arms'], sort_keys=True))
+PY
+          else
+            echo "counts-svc.json missing"
+            for f in /tmp/eop-esc3-028-svc/app-*.log; do echo "--- $f"; tail -30 "$f" || true; done
+          fi
+      - name: Upload counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-028-r3-svc-counts
+          path: r3/eop-esc3-028/counts-svc.json
+          if-no-files-found: warn
+      - name: Cleanup service-account lab artifacts
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sudo -n pkill -u escsvc -f eopesc3028r3.dll
+          sudo -n rm -rf /root/eop-esc3-028-rootonly
+          rm -rf /tmp/eop-esc3-028-svc
+          sudo -n userdel -r escsvc
+          echo "svc lab cleanup done"
