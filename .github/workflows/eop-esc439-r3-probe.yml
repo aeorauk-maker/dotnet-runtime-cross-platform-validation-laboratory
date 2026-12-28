@@ -1,0 +1,116 @@
+name: EOP-439 R3 AD LDS feasibility probe (inert, ephemeral)
+run-name: "EOP-439 R3 probe - AD LDS install and instance feasibility"
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Probe AD LDS role install and instance creation (ephemeral runner)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $t = Get-Date
+          function Say($m) { [Console]::Out.WriteLine($m) }
+          Say "PROBE_START identity=$([Security.Principal.WindowsIdentity]::GetCurrent().Name) os=$([Environment]::OSVersion.VersionString) host=$env:COMPUTERNAME"
+          Say "FEATURE_BEFORE=$((Get-WindowsFeature -Name ADLDS -ErrorAction SilentlyContinue).InstallState)"
+          try {
+            Say 'FEATURE_INSTALL_BEGIN'
+            $job = Start-Job -ScriptBlock { Add-WindowsFeature -Name ADLDS -IncludeAllSubFeature -IncludeManagementTools -ErrorAction Continue }
+            $done = Wait-Job -Job $job -Timeout 420
+            if ($null -eq $done) { Say 'FEATURE_INSTALL_TIMEOUT'; Stop-Job -Job $job; Receive-Job -Job $job -ErrorAction SilentlyContinue | Out-Host }
+            else { Receive-Job -Job $job -ErrorAction SilentlyContinue | Out-Host; Say "FEATURE_INSTALL_JOBSTATE=$($job.State)" }
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+            $elapsed = ((Get-Date) - $t).TotalSeconds
+            Say "FEATURE_INSTALL_SECONDS=$elapsed"
+          } catch { Say "FEATURE_INSTALL_ERROR=$($_.Exception.Message)" }
+          $f = Get-WindowsFeature -Name ADLDS -ErrorAction SilentlyContinue
+          if ($f) { Say "FEATURE_AFTER=$($f.InstallState) restartNeeded=$($f.RestartNeeded) depth=$($f.Depth) message=$($f.Message)" }
+          Say "ADAM_DIR_EXISTS=$(Test-Path 'C:\Windows\ADAM')"
+          Say "ADAM_INSTALL_EXISTS=$(Test-Path 'C:\Windows\ADAM\ADAMInstall.exe')"
+          if (Test-Path 'C:\Windows\ADAM') { Get-ChildItem 'C:\Windows\ADAM' -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { Say "ADAM_FILE $($_.Name)" } }
+          Say "DSMGMT_EXISTS=$(Test-Path 'C:\Windows\System32\dsmgmt.msc')"
+          Get-Command -Module ADDSDeployment -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'ADLDS|ADAM' } | ForEach-Object { Say "CMDLET $($_.Name)" }
+          Get-Command -Module ActiveDirectory -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { Say "ADMODULE_CMD $($_.Name)" }
+
+          if (-not (Test-Path 'C:\Windows\ADAM\ADAMInstall.exe')) { Say 'PROBE_RESULT=NO_ADAMINSTALL'; exit 0 }
+
+          $svcName = 'eop439adlds'
+          $svcPw = 'SynthAdlds-' + [Guid]::NewGuid().ToString('N') + '!aA1'
+          if (Get-LocalUser -Name $svcName -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $svcName -ErrorAction SilentlyContinue | Out-Null }
+          New-LocalUser -Name $svcName -Password (ConvertTo-SecureString $svcPw -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-439 R3 AD LDS probe' | Out-Null
+          $comp = $env:COMPUTERNAME
+          $pw = $svcPw
+          $root = 'C:\eop439adldsprobe'
+          New-Item -ItemType Directory -Force -Path $root, (Join-Path $root 'data'), (Join-Path $root 'logs') | Out-Null
+          $answer = @"
+          [ADAMInstall]
+          InstallType=Unique
+          InstanceName=EOP439LDS
+          LocalLDAPPortToListenOn=11389
+          LocalSSLPortToListenOn=11636
+          NewApplicationPartitionToCreate=DC=corp,DC=example
+          DataFilesPath=$root\data
+          LogFilesPath=$root\logs
+          ServiceAccount=$comp\$svcName
+          ServicePassword=$pw
+          AddPermissionsToServiceAccount=Yes
+          Administrator=$comp\$svcName
+          ImportLDIFFiles="MS-User.LDF"
+          SourceUserName=$comp\$svcName
+          SourcePassword=$pw
+          "@
+          $answerPath = Join-Path $root 'answer.txt'
+          Set-Content -Path $answerPath -Value $answer -Encoding ASCII
+          Say "ANSWER_WRITTEN bytes=$((Get-Item $answerPath).Length)"
+          try {
+            Say 'ADAMINSTALL_BEGIN'
+            $p = Start-Process -FilePath 'C:\Windows\ADAM\ADAMInstall.exe' -ArgumentList @("/answer:$answerPath") -PassThru -Wait -WindowStyle Hidden
+            Say "ADAMINSTALL_EXIT=$($p.ExitCode)"
+          } catch { Say "ADAMINSTALL_ERROR=$($_.Exception.Message)" }
+          Start-Sleep -Seconds 2
+          Say "SERVICES_MATCHING=$(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*EOP439*' -or $_.DisplayName -like '*EOP439*' } | ForEach-Object { $_.Name + ':' + $_.Status } | Out-String)"
+          $svc = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*EOP439LDS*' -or $_.DisplayName -like '*EOP439LDS*' } | Select-Object -First 1
+          if ($svc) {
+            Say "INSTANCE_SERVICE=$($svc.Name) status=$($svc.Status)"
+            try { if ($svc.Status -ne 'Running') { Start-Service -Name $svc.Name -ErrorAction Stop; $svc.WaitForStatus('Running', (New-Object TimeSpan 0,0,30)) }; Say "INSTANCE_SERVICE_STARTED=$((Get-Service -Name $svc.Name).Status)" } catch { Say "INSTANCE_START_ERROR=$($_.Exception.Message)" }
+          } else { Say 'INSTANCE_SERVICE_MISSING' }
+          $portOk = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            try { $c = New-Object System.Net.Sockets.TcpClient; $iar = $c.BeginConnect('127.0.0.1', 11389, $null, $null); if ($iar.AsyncWaitHandle.WaitOne(300)) { try { $c.EndConnect($iar); $portOk = $true } catch { } }; $c.Close() } catch { }
+            if ($portOk) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          Say "LDAP_PORT_OPEN=$portOk"
+          try {
+            Add-Type -AssemblyName System.DirectoryServices
+            $de = New-Object System.DirectoryServices.DirectoryEntry('LDAP://127.0.0.1:11389/DC=corp,DC=example')
+            $n = $de.Properties['distinguishedName']
+            Say "ADSI_BIND_DEFAULT_OK value=$($n.Count)"
+            try { $de.NativeObject | Out-Null; Say 'ADSI_NATIVE_OK' } catch { Say "ADSI_NATIVE_ERROR=$($_.Exception.Message)" }
+            $de.Dispose()
+          } catch { Say "ADSI_BIND_DEFAULT_ERROR=$($_.Exception.Message)" }
+          try {
+            $rootDse = New-Object System.DirectoryServices.DirectoryEntry('LDAP://127.0.0.1:11389/RootDSE')
+            Say "ROOTDSE_BIND_OK namingContexts=$($rootDse.Properties['namingContexts'].Count) supportedLdapVersion=$($rootDse.Properties['supportedLDAPVersion'].Count)"
+            $rootDse.Dispose()
+          } catch { Say "ROOTDSE_BIND_ERROR=$($_.Exception.Message)" }
+          Say 'DIR_DATA_FILES'
+          Get-ChildItem (Join-Path $root 'data') -ErrorAction SilentlyContinue | ForEach-Object { Say "DATAFILE $($_.Name) bytes=$($_.Length)" }
+          Say 'PROBE_DONE'
+          Say "elapsedSeconds=$(((Get-Date)-$t).TotalSeconds)"
+      - name: Cleanup probe (best effort)
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*EOP439LDS*' -or $_.DisplayName -like '*EOP439LDS*' } | ForEach-Object { Stop-Service -Name $_.Name -Force -ErrorAction SilentlyContinue }
+          if (Test-Path 'C:\Windows\ADAM\ADAMInstall.exe') { & 'C:\Windows\ADAM\ADAMInstall.exe' /uninstall /q 2>&1 | Out-String | Write-Output }
+          if (Get-LocalUser -Name 'eop439adlds' -ErrorAction SilentlyContinue) { Remove-LocalUser -Name 'eop439adlds' -ErrorAction SilentlyContinue }
+          Remove-Item -Recurse -Force 'C:\eop439adldsprobe' -ErrorAction SilentlyContinue
+          Write-Output 'PROBE_CLEANUP_DONE'
