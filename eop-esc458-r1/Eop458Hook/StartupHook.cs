@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 
@@ -55,12 +56,30 @@ public static class StartupHook
         if (!OperatingSystem.IsWindows()) return Environment.UserName;
         try
         {
+            using var wi = WindowsIdentity.GetCurrent();
+            if (!string.IsNullOrEmpty(wi.Name)) return wi.Name;
+        }
+        catch { }
+        try
+        {
             var sb = new StringBuilder(512);
             uint size = (uint)sb.Capacity;
             if (GetUserNameExW(2, sb, ref size)) return sb.ToString();
         }
         catch { }
         return Environment.UserName;
+    }
+
+    private static string CurrentSid()
+    {
+        if (!OperatingSystem.IsWindows()) return string.Empty;
+        try
+        {
+            using var wi = WindowsIdentity.GetCurrent();
+            return wi.User?.Value ?? string.Empty;
+        }
+        catch { }
+        return string.Empty;
     }
 
     private static bool TryRead(string path, out string text)
@@ -91,13 +110,15 @@ public static class StartupHook
         var sb = new StringBuilder();
         bool win = OperatingSystem.IsWindows();
         string user = CurrentUser();
+        string sid = CurrentSid();
         bool isSystem = win
-            ? user.Equals("NT AUTHORITY\\SYSTEM", StringComparison.OrdinalIgnoreCase)
+            ? (sid == "S-1-5-18" || user.Equals("NT AUTHORITY\\SYSTEM", StringComparison.OrdinalIgnoreCase))
             : geteuid() == 0;
         string caller = Environment.GetEnvironmentVariable("EOP458_CALLER") ?? string.Empty;
 
         sb.Append("HOOK_RAN");
         sb.Append(" user=" + user.Replace(' ', '_'));
+        sb.Append(" sid=" + (sid.Length == 0 ? "unix" : sid));
         sb.Append(" isSystem=" + isSystem);
         sb.Append(" runtime=" + Environment.Version);
         sb.Append(" pid=" + Environment.ProcessId);
