@@ -1,6 +1,9 @@
 name: EOP-L095 inert NTLM mutual-authentication flag check
 
 on:
+  push:
+    branches:
+      - eop-l095-ntlm-mutual-20261228
   workflow_dispatch:
 
 permissions:
