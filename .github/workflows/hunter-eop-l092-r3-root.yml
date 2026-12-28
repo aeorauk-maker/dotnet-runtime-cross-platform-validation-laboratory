@@ -1,0 +1,118 @@
+name: Hunter eop-l092 R3 EOP-029 root and consumer arms (inert)
+run-name: Hunter eop-l092 R3 EOP-029 privileged-deployment root/consumer arms
+
+# Lane EOP-L092, R3 of EOP-029. Inert synthetic laboratory on a GitHub-hosted
+# runner. A stock ASP.NET Core app is intentionally deployed as root
+# (privileged service deployment) and attacked over loopback with an ordinary
+# tenant API key through the default OutputCaching/ResponseCaching request-value
+# sort. R3 adds stock OpenSSH authorized_keys, root cron, sudoers, Python startup
+# and a lab-local synthetic workload-identity/cloud mock. No real cloud,
+# Microsoft service, credential, customer data or production system is used.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - hunter-eop-l092-r3-20261228
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+      EOP_ROOT: /opt/eop029-root
+      EOP_PORT: "5299"
+      EOP_ITER: "20"
+      EOP_R3_CRON_ITER: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Ensure inert consumer packages are present
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -x /usr/sbin/sshd ] || [ ! -x /usr/sbin/cron ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq openssh-server cron
+          fi
+          sudo mkdir -p /run/sshd
+          /usr/sbin/sshd -V 2>&1 || true
+          python3 --version
+      - name: Build inert app and record runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-runtimes
+          dotnet build labs/eop-l092-r3/app/Eop029R3.csproj -c Release -f net11.0 --nologo
+      - name: Prepare root-owned synthetic state and inert consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 labs/eop-l092-r3/prepare_root.py
+          sudo stat -c '%u %a %n' /opt/eop029-root/root-only /opt/eop029-root/root-only/alpha-root-secret.txt /opt/eop029-root/system/owner-secret.txt /opt/eop029-root/ssh/authorized_keys
+      - name: Start stock OpenSSH and cron consumers as root
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo /usr/sbin/sshd -f /opt/eop029-root/ssh/sshd_config
+          sleep 1
+          pgrep -a sshd || true
+          sudo cron || true
+          sleep 1
+          pgrep -a cron || true
+      - name: Start app as root (privileged service deployment)
+        shell: bash
+        run: |
+          set -euo pipefail
+          DLL="$(pwd)/labs/eop-l092-r3/app/bin/Release/net11.0/Eop029R3.dll"
+          DOTNET_BIN="$(command -v dotnet)"
+          echo "EOP_DLL=$DLL" >> "$GITHUB_ENV"
+          echo "EOP_DOTNET=$DOTNET_BIN" >> "$GITHUB_ENV"
+          sudo env EOP_LAB_ROOT=/opt/eop029-root EOP_URLS=http://127.0.0.1:5299 "$DOTNET_BIN" "$DLL" > /tmp/eop029-r3-root-app.log 2>&1 &
+          echo $! > /tmp/eop029-r3-app.pid
+          for i in $(seq 1 80); do
+            if curl -sf -m 1 http://127.0.0.1:5299/health >/dev/null 2>&1; then break; fi
+            sleep 0.25
+          done
+          echo "app_pid=$(cat /tmp/eop029-r3-app.pid)"
+          ps -o pid,user,cmd -p "$(cat /tmp/eop029-r3-app.pid)"
+      - name: Run R3 root, SSH, cron, sudoers, Python-startup and synthetic-cloud arms
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 labs/eop-l092-r3/run_root.py | tee /tmp/eop029-r3-run.log
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-l092-r3-root-results
+          path: |
+            /tmp/eop029-r3-results.json
+            /tmp/eop029-r3-run.log
+            /tmp/eop029-r3-root-app.log
+            /opt/eop029-root/harness/expected.json
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f /tmp/eop029-r3-app.pid ]; then sudo kill "$(cat /tmp/eop029-r3-app.pid)" 2>/dev/null || true; fi
+          pkill -f 'Eop029R3.dll' 2>/dev/null || true
+          if [ -f /run/sshd-eop029.pid ]; then sudo kill "$(cat /run/sshd-eop029.pid)" 2>/dev/null || true; fi
+          sudo pkill -x cron 2>/dev/null || true
+          sudo rm -f /etc/cron.d/eop029r3* /etc/sudoers.d/eop029r3 /run/sshd-eop029.pid
+          sudo userdel -r eopvictim 2>/dev/null || true
+          sudo rm -rf /opt/eop029-root
+          rm -rf /tmp/eop029-r3-results.json /tmp/eop029-r3-run.log /tmp/eop029-r3-root-app.log \
+                 /tmp/eop029-r3-app.pid /tmp/eop029-r3-attacker-*
