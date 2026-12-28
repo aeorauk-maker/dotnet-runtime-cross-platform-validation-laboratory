@@ -71,6 +71,9 @@ function Set-Guard([string]$train, [string]$guard) {
     $cfg | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $Root "config\broker-$train.json") -Encoding ASCII
 }
 function New-Canaries {
+    # The previous train's strict DACLs can exclude Administrators; make the tree
+    # removable before recreating it (the synthetic objects are lab-owned).
+    & icacls.exe $Root /grant '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
     foreach ($d in @('public', 'protected', 'protected\admin-only', 'share')) {
         $p = Join-Path $Root $d
         if (Test-Path $p) { Remove-Item -Recurse -Force -Path $p -ErrorAction SilentlyContinue }
@@ -413,6 +416,7 @@ try {
     try { & (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe') build-server shutdown 2>$null | Out-Null } catch { }
     Remove-Item -Path (Join-Path $env:SystemRoot 'System32\eop416r2-sys-*.txt') -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $env:SystemRoot 'System32\eop416r2-svc-*.txt') -Force -ErrorAction SilentlyContinue
+    try { & icacls.exe $Root /grant '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null } catch { }
     for ($i = 0; $i -lt 12; $i++) {
         if (-not (Test-Path $Root)) { break }
         Remove-Item -Recurse -Force -Path $Root -ErrorAction SilentlyContinue
