@@ -327,6 +327,14 @@ public sealed class AdldsSeedRunner
             LogAcl(_cfg.AdminSecretDn);
 
             var currentUserSid = WindowsIdentity.GetCurrent().User!;
+            // Traversal: AD LDS returns NO_OBJECT when the caller lacks ListChildren on the
+            // parent of a base-scope search target. Grant read/list at the application
+            // partition root for the principals that must reach the secret objects.
+            AdldsOps.AddAce(_cfg, _cfg.BaseDn, svcSid, ActiveDirectoryRights.GenericRead, null, Log, "base_svc_read");
+            AdldsOps.AddAce(_cfg, _cfg.BaseDn, privGroupSid, ActiveDirectoryRights.GenericRead, null, Log, "base_privgroup_read");
+            AdldsOps.AddAce(_cfg, _cfg.BaseDn, adminGroupSid, ActiveDirectoryRights.GenericRead, null, Log, "base_admingroup_read");
+            AdldsOps.AddAce(_cfg, _cfg.BaseDn, adminUserSid, ActiveDirectoryRights.GenericRead, null, Log, "base_adminuser_read");
+            AdldsOps.AddAce(_cfg, _cfg.BaseDn, currentUserSid, ActiveDirectoryRights.GenericAll, null, Log, "base_labadmin_full");
             AdldsOps.AddAce(_cfg, _cfg.TenantSecretDn, svcSid, ActiveDirectoryRights.GenericRead, null, Log, "tenant_svc_read");
             AdldsOps.AddAce(_cfg, _cfg.TenantSecretDn, privGroupSid, ActiveDirectoryRights.GenericRead, null, Log, "tenant_privgroup_read");
             AdldsOps.AddAce(_cfg, _cfg.TenantSecretDn, adminGroupSid, ActiveDirectoryRights.GenericRead, null, Log, "tenant_admingroup_read");
