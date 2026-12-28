@@ -221,30 +221,41 @@ try {
     Say "FEATURE_AFTER=$($feature.InstallState)"
     if (-not (Test-Path 'C:\Windows\ADAM\ADAMInstall.exe')) { throw 'ADAMInstall.exe missing after feature install' }
 
-    & icacls.exe $Root /grant '*S-1-5-20:(OI)(CI)F' /T /C | Out-Null
-    foreach ($kd in @('C:\ProgramData\Microsoft\Crypto\Keys', 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys')) {
-        if (Test-Path $kd) { & icacls.exe $kd '/grant' '*S-1-5-20:(OI)(CI)R' /T /C | Out-Null }
-    }
-
-    $script:Cert = New-SelfSignedCertificate -Subject 'CN=127.0.0.1' -TextExtension @('2.5.29.17={text}DNS=localhost&IPAddress=127.0.0.1','2.5.29.37={text}1.3.6.1.5.5.7.3.1') -CertStoreLocation 'Cert:\LocalMachine\My' -FriendlyName 'EOP-439 R3 AD LDS synthetic directory' -NotAfter (Get-Date).AddDays(2) -KeyExportPolicy Exportable -KeyAlgorithm RSA -KeyLength 2048
+    # Create the lab server-auth certificate (issued to the machine name plus
+    # localhost/127.0.0.1 SANs), trust it locally for verification, and create
+    # the synthetic local service account that will run the AD LDS instance.
+    $san = "2.5.29.17={text}DNS=localhost&DNS=$env:COMPUTERNAME&IPAddress=127.0.0.1"
+    $script:Cert = New-SelfSignedCertificate -Subject "CN=$env:COMPUTERNAME" -TextExtension @($san,'2.5.29.37={text}1.3.6.1.5.5.7.3.1') -CertStoreLocation 'Cert:\LocalMachine\My' -FriendlyName 'EOP-439 R3 AD LDS synthetic directory' -NotAfter (Get-Date).AddDays(2) -KeyExportPolicy Exportable -KeyAlgorithm RSA -KeyLength 2048
     $cerPath = Join-Path $Root 'protected\adlds.cer'
     Export-Certificate -Cert $script:Cert -FilePath $cerPath | Out-Null
     Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
     if (Get-LocalUser -Name $AdldsSvcUser -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $AdldsSvcUser -ErrorAction SilentlyContinue | Out-Null }
     New-LocalUser -Name $AdldsSvcUser -Password (ConvertTo-SecureString $AdldsSvcPw -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-439 R3 synthetic AD LDS service account' | Out-Null
     $adldsSvcSid = (Get-LocalUser -Name $AdldsSvcUser).SID.Value
-    foreach ($kd in @('C:\ProgramData\Microsoft\Crypto\Keys', 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys')) {
-        if (Test-Path $kd) { $ic = & icacls.exe $kd '/grant' "*$adldsSvcSid`:(OI)(CI)R" /T /C 2>&1; $icText = (($ic | Out-String) -replace "`r?`n",' '); Say ("ICACLS_KEYDIR dir=$kd exit=$LASTEXITCODE result=$icText") }
-    }
-    $pkType = 'none'
-    try { if ($script:Cert.PrivateKey) { $pkType = $script:Cert.PrivateKey.GetType().Name } } catch { }
-    Say "LAB_CERT thumbprint=$($script:Cert.Thumbprint) subject=$($script:Cert.Subject) rootTrusted=True adldsServiceSid=$adldsSvcSid hasPrivateKey=$($script:Cert.HasPrivateKey) privateKeyType=$pkType"
+    try { & icacls.exe $Root /grant "*$adldsSvcSid`:(OI)(CI)F" /T /C 2>&1 | Out-Null } catch { Say "ICACLS_ROOT_ERROR=$($_.Exception.Message)" }
+
+    # Grant the AD LDS service account read on this certificate's private-key file.
     $keyName = $null
     try { $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($script:Cert); if ($rsa) { try { $keyName = $rsa.Key.UniqueName } catch { } } } catch { }
     if (-not $keyName) { try { $keyName = $script:Cert.PrivateKey.CspKeyContainerInfo.UniqueKeyContainerName } catch { } }
-    Say "CERT_KEY_NAME=$keyName"
+    $pkType = 'none'
+    try { if ($script:Cert.PrivateKey) { $pkType = $script:Cert.PrivateKey.GetType().Name } } catch { }
+    Say "LAB_CERT thumbprint=$($script:Cert.Thumbprint) subject=$($script:Cert.Subject) rootTrusted=True adldsServiceSid=$adldsSvcSid hasPrivateKey=$($script:Cert.HasPrivateKey) privateKeyType=$pkType keyName=$keyName"
     foreach ($kb in @('C:\ProgramData\Microsoft\Crypto\Keys', 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys')) {
-        if ($keyName) { $kf = Join-Path $kb $keyName; if (Test-Path $kf) { Say "CERT_KEY_FILE=$kf"; $acl = (Get-Acl $kf).Access | ForEach-Object { $_.IdentityReference.ToString() + ':' + $_.AccessControlType + ':' + $_.FileSystemRights }; Say "CERT_KEY_ACL $($acl -join ' | ')" } }
+        if ($keyName) {
+            $kf = Join-Path $kb $keyName
+            if (Test-Path $kf) {
+                try {
+                    $ic = & icacls.exe $kf '/grant' "*$adldsSvcSid`:(R)" 2>&1
+                    $icText = (($ic | Out-String) -replace "`r?`n",' ')
+                    Say ("ICACLS_KEYFILE file=$kf exit=$LASTEXITCODE result=$icText")
+                } catch { Say "ICACLS_KEYFILE_ERROR file=$kf error=$($_.Exception.Message)" }
+            }
+        }
+    }
+    # Also grant the service account read at the key-directory level (best effort).
+    foreach ($kd in @('C:\ProgramData\Microsoft\Crypto\Keys', 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys')) {
+        if (Test-Path $kd) { try { & icacls.exe $kd '/grant' "*$adldsSvcSid`:(OI)(CI)R" /T /C 2>&1 | Out-Null } catch { } }
     }
 
     $comp = $env:COMPUTERNAME
