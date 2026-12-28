@@ -1,0 +1,152 @@
+name: EOP-ESC2-049 R2 synthetic inert parity lab
+run-name: EOP-ESC2-049 R2 synthetic inert lab - Linux root / Windows parity
+
+# Owner-only synthetic/inert R2 escalation lab for EOP-049 (EOP-L029), R1 report EOP-222.
+# No real Microsoft service, credential, customer data or production system is used.
+# Every listener is loopback; every tenant, user, secret, key and token is SYNTH-*
+# fabricated. Effects: loopback HTTP calls, synthetic SQLite Identity state,
+# marker files under the job workdir, and process-identity probes.
+# The Linux job runs the same synthetic app under sudo as uid 0 (a root-deployed
+# service), measuring OS-root file/command effects. The Windows job measures the
+# same app in a normal Windows runner session (Administrator token) for parity.
+# Nothing is filed, disclosed or sent to MSRC.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  linux-root:
+    name: EOP-ESC2-049 R2 linux root-deployed app
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain and sudo check
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --list-sdks
+          dotnet --list-runtimes | grep AspNetCore
+          id
+          sudo -n id -u
+          which dotnet
+          python3 --version
+      - name: Build synthetic chain lab
+        shell: bash
+        working-directory: r2/eop-esc2-049/src
+        run: |
+          set -euo pipefail
+          dotnet build Chain/R2Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../../builds/chain-rdg11 -v q --nologo
+          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../../builds/vault11 -v q --nologo
+      - name: Run root-deployed synthetic lab (25 iterations + restart persistence)
+        shell: bash
+        working-directory: r2/eop-esc2-049
+        run: |
+          set -uo pipefail
+          python3 chain_harness.py \
+            --dll "$PWD/builds/chain-rdg11/R2Chain.dll" \
+            --vault-dll "$PWD/builds/vault11/R2Vault.dll" \
+            --downstream-script "$PWD/downstream.py" \
+            --workdir "$PWD/work-linux-root" \
+            --out "$PWD/counts-linux-root.json" \
+            --label linux-root --expect rdg --iters 25 \
+            --port 5361 --billing-port 5421 --ledger-port 5422 --vault-port 5423 \
+            --sudo-app
+      - name: Evidence summary
+        if: always()
+        shell: bash
+        working-directory: r2/eop-esc2-049
+        run: |
+          set -uo pipefail
+          echo "===== LINUX ROOT COUNTS ====="
+          cat counts-linux-root.json 2>/dev/null || true
+          echo
+          echo "===== root-owned file listing (runner cannot read 0600 content) ====="
+          ls -ln work-linux-root/data/admin-files 2>/dev/null | head -6 || true
+          head -c 64 work-linux-root/data/admin-files/proof-00.sh 2>&1 || true
+      - name: Upload synthetic counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc2-049-linux-root-counts
+          path: r2/eop-esc2-049/counts-linux-root.json
+          if-no-files-found: ignore
+      - name: Cleanup root workdir
+        if: always()
+        shell: bash
+        run: |
+          sudo -n rm -rf "$PWD/r2/eop-esc2-049/work-linux-root" || true
+
+  windows:
+    name: EOP-ESC2-049 R2 windows parity
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --list-sdks
+          dotnet --list-runtimes | Select-String AspNetCore
+          whoami
+          python --version
+      - name: Build synthetic chain and matrix labs
+        shell: pwsh
+        working-directory: r2/eop-esc2-049/src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build Chain/R2Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../../builds/chain-rdg11 -v q --nologo
+          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../../builds/vault11 -v q --nologo
+          dotnet build Matrix/R2Matrix.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../../builds/matrix-rdg11 -v q --nologo
+          dotnet build Matrix/R2Matrix.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=false -o ../../builds/matrix-rdf11 -v q --nologo
+      - name: Run Windows synthetic chain lab (25 iterations + restart persistence)
+        shell: pwsh
+        working-directory: r2/eop-esc2-049
+        run: |
+          python chain_harness.py `
+            --dll "$PWD/builds/chain-rdg11/R2Chain.dll" `
+            --vault-dll "$PWD/builds/vault11/R2Vault.dll" `
+            --downstream-script "$PWD/downstream.py" `
+            --workdir "$PWD/work-win" `
+            --out "$PWD/counts-win.json" `
+            --label win-rdg11 --expect rdg --iters 25 `
+            --port 5362 --billing-port 5424 --ledger-port 5425 --vault-port 5426
+      - name: Run Windows synthetic status/endpoint matrix (RDG vs RDF)
+        shell: pwsh
+        working-directory: r2/eop-esc2-049
+        run: |
+          python matrix_harness.py --dll "$PWD/builds/matrix-rdg11/R2Matrix.dll" --port 5363 --label win-rdg11 --expect rdg --out "$PWD/counts-win-matrix-rdg.json"
+          python matrix_harness.py --dll "$PWD/builds/matrix-rdf11/R2Matrix.dll" --port 5364 --label win-rdf11 --expect rdf --out "$PWD/counts-win-matrix-rdf.json"
+      - name: Evidence summary
+        if: always()
+        shell: pwsh
+        working-directory: r2/eop-esc2-049
+        run: |
+          Write-Output "===== WINDOWS CHAIN COUNTS ====="
+          if (Test-Path counts-win.json) { Get-Content counts-win.json -Raw }
+          Write-Output "===== WINDOWS MATRIX COUNTS ====="
+          if (Test-Path counts-win-matrix-rdg.json) { Get-Content counts-win-matrix-rdg.json -Raw }
+          if (Test-Path counts-win-matrix-rdf.json) { Get-Content counts-win-matrix-rdf.json -Raw }
+      - name: Upload synthetic counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc2-049-windows-counts
+          path: |
+            r2/eop-esc2-049/counts-win.json
+            r2/eop-esc2-049/counts-win-matrix-rdg.json
+            r2/eop-esc2-049/counts-win-matrix-rdf.json
+          if-no-files-found: ignore
