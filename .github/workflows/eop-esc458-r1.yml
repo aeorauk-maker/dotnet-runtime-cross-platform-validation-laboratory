@@ -101,6 +101,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          mkdir -p eop-esc458-r1/fixedbits-out
           bash eop-esc458-r1/fixedbits.sh eop-esc458-r1/fixedbits-out 2>&1 | tee eop-esc458-r1/fixedbits-out/fixedbits.log
 
       - name: Upload fixed-bits evidence

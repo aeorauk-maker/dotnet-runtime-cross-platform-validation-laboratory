@@ -164,7 +164,7 @@ try {
         & $dotnet publish (Join-Path $Lab 'Eop458Win\Eop458Win.csproj') -c Release -f $tfm --self-contained false -o $outDir 2>&1 | ForEach-Object { Say $_ }
         if ($LASTEXITCODE -ne 0) { throw "publish win failed train $train" }
         $hookDir = Join-Path $Root "share\hook\net$train"
-        & $dotnet publish (Join-Path $Lab 'Eop458Hook\Eop458Hook.csproj') -c Release -f "net$train" --self-contained false -o $hookDir 2>&1 | ForEach-Object { Say $_ }
+        & $dotnet publish (Join-Path $Lab 'Eop458Hook\Eop458Hook.csproj') -c Release -f "net$train.0" --self-contained false -o $hookDir 2>&1 | ForEach-Object { Say $_ }
         if ($LASTEXITCODE -ne 0) { throw "publish hook failed train $train" }
     }
     Say 'BUILD_OK'

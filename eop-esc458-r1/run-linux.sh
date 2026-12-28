@@ -113,8 +113,8 @@ mkdir -p "$ROOT/bin" "$ROOT/config" "$ROOT/out" "$ROOT/share/hook/net11" "$ROOT/
 chmod 777 "$ROOT/out"
 for train in 11 10; do
     say "PUBLISH train=$train"
-    "$DOTNET" publish "$LAB/Eop458Unix/Eop458Unix.csproj" -c Release -f "net$train" --self-contained false -o "$ROOT/bin/net$train" 2>&1 | tail -5
-    "$DOTNET" publish "$LAB/Eop458Hook/Eop458Hook.csproj" -c Release -f "net$train" --self-contained false -o "$ROOT/share/hook/net$train" 2>&1 | tail -5
+    "$DOTNET" publish "$LAB/Eop458Unix/Eop458Unix.csproj" -c Release -f "net$train.0" --self-contained false -o "$ROOT/bin/net$train" 2>&1 | tail -5
+    "$DOTNET" publish "$LAB/Eop458Hook/Eop458Hook.csproj" -c Release -f "net$train.0" --self-contained false -o "$ROOT/share/hook/net$train" 2>&1 | tail -5
 done
 if [ ! -f "$ROOT/bin/net11/Eop458Unix.dll" ] || [ ! -f "$ROOT/bin/net10/Eop458Unix.dll" ] || [ ! -f "$ROOT/share/hook/net11/Eop458Hook.dll" ] || [ ! -f "$ROOT/share/hook/net10/Eop458Hook.dll" ]; then say BUILD_FAILED; exit 1; fi
 say 'BUILD_OK'
