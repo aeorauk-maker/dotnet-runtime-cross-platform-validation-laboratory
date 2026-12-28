@@ -1,5 +1,6 @@
 name: probe-net462-codebase
-on: workflow_dispatch:
+on:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
