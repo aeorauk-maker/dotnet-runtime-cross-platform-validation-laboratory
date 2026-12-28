@@ -336,31 +336,34 @@ def nginx_arms():
 
 
 def run_nginx_arms(state, run_tag):
-    proc, info = start_server("net11.0", state, PROXY_PLAIN, tag="nginx")
-    nginx = None
-    results = {}
-    probes = {}
-    try:
-        nginx = start_nginx(os.path.join(LAB, "nginx-" + run_tag), PORT, [(PROXY_PLAIN, False), (PROXY_GUARD, True)])
-        for arm in nginx_arms():
-            outs = {}
-            for _ in range(ITER):
-                status, text = request("GET", arm["path"], arm["cookies"], port=arm["port"])
-                key = f"{status}|{text}"
-                outs[key] = outs.get(key, 0) + 1
-            results[arm["name"]] = {"expected": f"{arm['status']}|{arm['body']}", "observed": outs}
-        for name, port, cookies in [
-            ("plain_two_fields", PROXY_PLAIN, ["role=guest", "role=%61dmin"]),
-            ("plain_empty_last", PROXY_PLAIN, ["role=%61dmin; role="]),
-            ("guard_pct61", PROXY_GUARD, ["role=%61dmin"]),
-            ("guard_two_fields", PROXY_GUARD, ["role=guest", "role=%61dmin"]),
-        ]:
-            status, text = request("GET", "/probe", cookies, port=port)
-            probes[name] = {"status": status, "body": text}
-    finally:
-        stop_nginx(nginx)
-        stop_server(proc)
-    return results, probes, info
+    all_results = {}
+    for rt in ("net11.0", "net10.0"):
+        proc, info = start_server(rt, state, PROXY_PLAIN, tag="nginx-" + rt)
+        nginx = None
+        results = {}
+        probes = {}
+        try:
+            nginx = start_nginx(os.path.join(LAB, "nginx-" + run_tag + "-" + rt), PORT, [(PROXY_PLAIN, False), (PROXY_GUARD, True)])
+            for arm in nginx_arms():
+                outs = {}
+                for _ in range(ITER):
+                    status, text = request("GET", arm["path"], arm["cookies"], port=arm["port"])
+                    key = f"{status}|{text}"
+                    outs[key] = outs.get(key, 0) + 1
+                results[arm["name"]] = {"expected": f"{arm['status']}|{arm['body']}", "observed": outs}
+            for name, port, cookies in [
+                ("plain_two_fields", PROXY_PLAIN, ["role=guest", "role=%61dmin"]),
+                ("plain_empty_last", PROXY_PLAIN, ["role=%61dmin; role="]),
+                ("guard_pct61", PROXY_GUARD, ["role=%61dmin"]),
+                ("guard_two_fields", PROXY_GUARD, ["role=guest", "role=%61dmin"]),
+            ]:
+                status, text = request("GET", "/probe", cookies, port=port)
+                probes[name] = {"status": status, "body": text}
+        finally:
+            stop_nginx(nginx)
+            stop_server(proc)
+        all_results[rt] = {"info": info, "arms": results, "probes": probes}
+    return all_results
 
 
 # ---------------------------------------------------------------------------
@@ -639,16 +642,16 @@ def main():
             report["nginx"] = {"skipped": "EOP487_SKIP_NGINX=1"}
             print("== nginx arms skipped")
         else:
-            nginx_results, nginx_probes, nginx_info = run_nginx_arms(state, run_tag)
-            report["nginx"] = {"info": nginx_info, "arms": nginx_results, "probes": nginx_probes}
-            bad = 0
-            for name, r in nginx_results.items():
-                exp = r["expected"]
-                got = r["observed"]
-                if list(got.keys()) != [exp] or got.get(exp) != ITER:
-                    bad += 1
-                    print("  MISMATCH nginx", name, "expected", exp, "observed", got)
-            print("== nginx arms", len(nginx_results), "mismatches", bad)
+            report["nginx"] = run_nginx_arms(state, run_tag)
+            for rt, nginx_rt in report["nginx"].items():
+                bad = 0
+                for name, r in nginx_rt["arms"].items():
+                    exp = r["expected"]
+                    got = r["observed"]
+                    if list(got.keys()) != [exp] or got.get(exp) != ITER:
+                        bad += 1
+                        print("  MISMATCH nginx", rt, name, "expected", exp, "observed", got)
+                print("== nginx arms", rt, len(nginx_rt["arms"]), "mismatches", bad)
 
         report["persistence"] = run_persistence(created, ordinary["net11.0"], state, run_tag)
 
