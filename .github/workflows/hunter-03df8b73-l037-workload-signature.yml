@@ -113,7 +113,7 @@ jobs:
                       z.writestr(name, data)
           workload_set_version = f"11.0.101.{i + 2}"
           workload_set_package_version = f"11.101.{i + 2}"
-          manifest_version = f"6.0.{i}-preview1"
+          manifest_version = f"6.0.{i}"
           ws_json = json.dumps({"Microsoft.NET.Sdk.TestWorkload": f"{manifest_version}/11.0.100"}, indent=2)
           make("Microsoft.NET.Workloads.11.0.100", workload_set_package_version,
                {"data/l037.workloadset.json": ws_json})
@@ -212,7 +212,7 @@ jobs:
             python3 /tmp/eop-l037-build-packages.py "$i"
             ws="11.0.101.$((i+2))"
             wspkg="11.101.$((i+2))"
-            manver="6.0.$i-preview1"
+            manver="6.0.$i"
             for pkg in \
               "$FEED/microsoft.net.workloads.11.0.100.$wspkg.nupkg" \
               "$FEED/microsoft.net.sdk.testworkload.manifest-11.0.100.$manver.nupkg"; do
@@ -221,7 +221,7 @@ jobs:
                 unsigned_rejected=$((unsigned_rejected+1))
               fi
             done
-            dotnet workload update --verbosity diag --include-previews > "/tmp/eop-l037-update-$i.log" 2>&1
+            dotnet workload update --verbosity diag > "/tmp/eop-l037-update-$i.log" 2>&1
             urc=$?
             if [ "$urc" -eq 0 ]; then update_ok=$((update_ok+1)); fi
             if grep -q "Skipping NuGet package signature verification." "/tmp/eop-l037-update-$i.log"; then skip_seen=$((skip_seen+1)); fi
@@ -251,7 +251,7 @@ jobs:
         shell: bash
         run: |
           echo '### Hunter 03df8b73 L037 Linux workload signature verification (inert)' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Synthetic unsigned workload-set and workload-manifest packages on a local folder feed; synthetic secret only; no workload-set version in global.json.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Synthetic unsigned workload-set and workload-manifest packages on a local folder feed; synthetic secret only; no workload-set version in global.json and no --include-previews.' >> "$GITHUB_STEP_SUMMARY"
           if [ -f /tmp/eop-l037-probe.log ]; then echo "- platform probe: $(cat /tmp/eop-l037-probe.log)" >> "$GITHUB_STEP_SUMMARY"; fi
           for i in 1 20; do
             if [ -f "/tmp/eop-l037-update-$i.log" ]; then
