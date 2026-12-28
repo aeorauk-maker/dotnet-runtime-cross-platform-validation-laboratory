@@ -1,0 +1,11 @@
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/bin/Debug/net10.0/Probe
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/bin/Debug/net10.0/Probe.dll
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/bin/Debug/net10.0/Probe.pdb
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/Probe.csproj.AssemblyReference.cache
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/Probe.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/Probe.AssemblyInfoInputs.cache
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/Probe.AssemblyInfo.cs
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/Probe.csproj.CoreCompileInputs.cache
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/Probe.dll
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/refint/Probe.dll
+/private/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/obj/Debug/net10.0/Probe.pdb

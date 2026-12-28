@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "dgSpecHash": "PpsQgaD3wPA=",
+  "success": true,
+  "projectFilePath": "/tmp/aeora-lab/hunter-4d474d98-l249-acctmgnul/Probe.csproj",
+  "expectedPackageFiles": [
+    "/Users/intelligence/.nuget/packages/system.configuration.configurationmanager/10.0.16/system.configuration.configurationmanager.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.configuration.configurationmanager/11.0.1/system.configuration.configurationmanager.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.diagnostics.eventlog/10.0.16/system.diagnostics.eventlog.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.diagnostics.eventlog/11.0.1/system.diagnostics.eventlog.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.directoryservices/10.0.16/system.directoryservices.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.directoryservices/11.0.1/system.directoryservices.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.directoryservices.accountmanagement/10.0.16/system.directoryservices.accountmanagement.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.directoryservices.accountmanagement/11.0.1/system.directoryservices.accountmanagement.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.directoryservices.protocols/10.0.16/system.directoryservices.protocols.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.directoryservices.protocols/11.0.1/system.directoryservices.protocols.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.security.cryptography.protecteddata/10.0.16/system.security.cryptography.protecteddata.10.0.16.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.security.cryptography.protecteddata/11.0.1/system.security.cryptography.protecteddata.11.0.1.nupkg.sha512"
+  ],
+  "logs": []
+}
