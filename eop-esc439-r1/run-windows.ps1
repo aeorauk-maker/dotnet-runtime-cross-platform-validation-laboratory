@@ -325,10 +325,12 @@ try {
             'ATTACK_DIR_BIND','ATTACK_DIR_READ_SECRET','DIRECT_ANON_WRITE_DENIED','DIR_ADD_BACKDOOR','DIR_GRANT_PRIVILEGED_GROUP',
             'PERSIST_BACKDOOR_BIND','PERSIST_BACKDOOR_READ_SECRET'
         )
-        $hashHitsMain = Count-Lines $mainLog "secretSha256=$expectedHash"
-        Say "SECRET_HASH_MATCH label=main$train count=$hashHitsMain expected=40 tokenHash=$expectedHash"
-        $script:Counts["hash_main_$train"] = $hashHitsMain
-        if ($hashHitsMain -ne 40) { $script:Failed = $true }
+        $mainSvcHashHits = Count-Lines $mainLog "CRED_USE .* secretSha256=$expectedHash"
+        $mainPersistHashHits = Count-Lines $mainLog "PERSIST .* secretSha256=$expectedHash"
+        Say "SECRET_HASH_MATCH label=main$train svcCredRead=$mainSvcHashHits backdoorRead=$mainPersistHashHits expectedEach=$Rounds tokenHash=$expectedHash"
+        $script:Counts["hash_main_svc_$train"] = $mainSvcHashHits
+        $script:Counts["hash_main_backdoor_$train"] = $mainPersistHashHits
+        if (($mainSvcHashHits -ne $Rounds) -or ($mainPersistHashHits -ne $Rounds)) { $script:Failed = $true }
         $statePath = Join-Path $Out "state-$train.json"
         if (Test-Path $statePath) { Say "STATE_FILE train=$train present=True bytes=$((Get-Item $statePath).Length)" } else { Say "STATE_FILE train=$train present=False"; $script:Failed = $true }
 
@@ -347,10 +349,12 @@ try {
         Say "CLIENT_EXIT mode=verify train=$train exit=$rcVerify"
         if ($rcVerify -ne 0) { $script:Failed = $true }
         Show-Summary "verify$train" $verifyLog $Rounds @('REUSE_SVC_CRED_READ','REUSE_BACKDOOR_READ')
-        $hashHitsVerify = Count-Lines $verifyLog "secretSha256=$expectedHash"
-        Say "SECRET_HASH_MATCH label=verify$train count=$hashHitsVerify expected=40 tokenHash=$expectedHash"
-        $script:Counts["hash_verify_$train"] = $hashHitsVerify
-        if ($hashHitsVerify -ne 40) { $script:Failed = $true }
+        $verifySvcHashHits = Count-Lines $verifyLog "verify.* svcCredRead=True .* svcSecretSha256=$expectedHash"
+        $verifyBdHashHits = Count-Lines $verifyLog "verify.* backdoorRead=True .* backdoorSecretSha256=$expectedHash"
+        Say "SECRET_HASH_MATCH label=verify$train svcCredRead=$verifySvcHashHits backdoorRead=$verifyBdHashHits expectedEach=$Rounds tokenHash=$expectedHash"
+        $script:Counts["hash_verify_svc_$train"] = $verifySvcHashHits
+        $script:Counts["hash_verify_backdoor_$train"] = $verifyBdHashHits
+        if (($verifySvcHashHits -ne $Rounds) -or ($verifyBdHashHits -ne $Rounds)) { $script:Failed = $true }
 
         Analyze-DirectoryLog $train
         Stop-Directory
