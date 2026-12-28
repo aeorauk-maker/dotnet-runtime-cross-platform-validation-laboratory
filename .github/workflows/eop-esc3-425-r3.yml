@@ -1,0 +1,167 @@
+name: EOP-L287 R3 synthetic inert validation
+
+on:
+  push:
+    branches:
+      - esc3-425-r3-20261228
+    paths:
+      - '.github/workflows/eop-esc3-425-r3.yml'
+      - 'lab/**'
+
+permissions:
+  contents: write
+
+env:
+  EOP_R3_ONLY: "R11"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  win:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up official SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.405
+            11.0.101
+
+      - name: Build the inert lab and the .NET Framework 4.8 SYSTEM broker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'C:\eop425r3'
+          New-Item -ItemType Directory -Force -Path $root, "$root\bin", "$root\out", "$root\svc", "$root\trusted", "$root\logs", "$root\fwk" | Out-Null
+          Copy-Item 'lab\Eop425R3\launch.ps1' "$root\launch.ps1" -Force
+          dotnet --info
+          dotnet --list-runtimes
+          foreach ($tfm in @('net8.0', 'net9.0', 'net10.0', 'net11.0')) {
+            Write-Output "PUBLISH_BEGIN $tfm"
+            dotnet publish 'lab\Eop425R3\Eop425R3.csproj' -c Release -f $tfm -r win-x64 --self-contained false -o "$root\bin\$tfm" --nologo
+            if ($LASTEXITCODE -ne 0) { throw "publish $tfm failed" }
+          }
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /platform:x64 /target:exe /optimize+ /out:"$root\fwk\FwBroker.exe" /r:System.dll /r:System.Core.dll 'lab\FwBroker.cs' 2>&1 | Tee-Object -FilePath "$root\out\fwk-compile.txt"
+          $fwkc = $LASTEXITCODE
+          "FWK_COMPILE_EXIT=$fwkc" | Add-Content "$root\out\fwk-compile.txt"
+          Write-Output "FWK_COMPILE_EXIT=$fwkc"
+          $rel = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release
+          Write-Output "NETFRAMEWORK_RELEASE=$rel"
+          & icacls.exe $root /grant '*S-1-5-32-545:(OI)(CI)RX' /T /Q | Out-Null
+          & icacls.exe "$root\out" /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null
+          Write-Output 'BUILD_OK'
+
+      - name: Run inert Windows lab
+        shell: pwsh
+        run: |
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File 'lab\run-windows.ps1' *>&1 | Tee-Object -FilePath 'C:\eop425r3\lab-runner.log'
+          $rc = $LASTEXITCODE
+          Write-Output "LAB_EXIT=$rc"
+          exit $rc
+
+      - name: Fixed-bits source check
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'C:\eop425r3'
+          New-Item -ItemType Directory -Force -Path "$root\out" | Out-Null
+          $out = "$root\out\fixed-bits.txt"
+          "FIXED-BITS SOURCE CHECK $(Get-Date -Format o)" | Set-Content $out
+          foreach ($branch in @('main', 'release/8.0', 'release/9.0', 'release/10.0', 'release/11.0')) {
+            foreach ($f in @('CngProperty.cs', 'CngKey.Properties.cs')) {
+              $u = "https://raw.githubusercontent.com/dotnet/runtime/$branch/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/$f"
+              try { $c = (Invoke-WebRequest -UseBasicParsing -Uri $u -TimeoutSec 60).Content } catch { $c = "FETCH_FAIL:$_" }
+              "--- $branch/$f ---" | Add-Content $out
+              $lines = $c -split "`n"
+              for ($i = 0; $i -lt $lines.Length; $i++) {
+                if ($lines[$i] -match "ThrowIfNull|IndexOf\('\\0'\)|Contains\('\\0'\)|property\.Name|NCryptSetProperty|NCryptGetProperty|CheckName|IsNullOrEmpty\(name\)") {
+                  ("{0}:{1}: {2}" -f $f, ($i + 1), $lines[$i].Trim()) | Add-Content $out
+                }
+              }
+            }
+          }
+          "--- git heads ---" | Add-Content $out
+          try {
+            & git ls-remote https://github.com/dotnet/runtime.git refs/heads/main refs/heads/release/8.0 refs/heads/release/9.0 refs/heads/release/10.0 refs/heads/release/11.0 2>&1 | Add-Content $out
+          } catch { "GIT_LS_REMOTE_FAIL:$_" | Add-Content $out }
+          Get-Content $out | Write-Output
+
+      - name: Commit evidence to the evidence branch
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'evidence' | Out-Null
+          if (Test-Path 'C:\eop425r3\out') { Copy-Item 'C:\eop425r3\out\*' 'evidence\' -Recurse -Force }
+          if (Test-Path 'C:\eop425r3\lab.log') { Copy-Item 'C:\eop425r3\lab.log' 'evidence\lab.log' -Force }
+          if (Test-Path 'C:\eop425r3\lab-runner.log') { Copy-Item 'C:\eop425r3\lab-runner.log' 'evidence\lab-runner.log' -Force }
+          @"
+          run_id=${{ github.run_id }}
+          run_attempt=${{ github.run_attempt }}
+          sha=${{ github.sha }}
+          job=${{ github.job }}
+          ref=${{ github.ref_name }}
+          actor=${{ github.actor }}
+          runner_os=${{ runner.os }}
+          runner_name=${{ runner.name }}
+          "@ | Set-Content 'evidence\run-meta.txt'
+          git config user.email 'eop-esc425-r3@local'
+          git config user.name 'EOP-ESC425-R3'
+          git checkout -B 'esc3-425-r3-evidence-20261228'
+          git add evidence
+          git commit -m "EOP-425 R3 synthetic evidence run ${{ github.run_id }}" 2>&1 | Out-String | Write-Output
+          $ok = $false
+          for ($i = 0; $i -lt 3; $i++) {
+            git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/esc3-425-r3-evidence-20261228" 2>&1 | Out-String | Write-Output
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Start-Sleep -Seconds 5
+          }
+          Write-Output "EVIDENCE_PUSH_OK=$ok"
+          if (-not $ok) { exit 1 }
+
+      - name: Cleanup inert lab
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'C:\eop425r3'
+          $guid = ''
+          try { if (Test-Path "$root\out\lab-guid.txt") { $guid = (Get-Content "$root\out\lab-guid.txt" -Raw).Trim() } } catch { }
+          $exe = Join-Path $root 'bin\net10.0\eop425r3.exe'
+          if ((Test-Path $exe) -and $guid) {
+            foreach ($tag in @('R8', 'R9', 'R10', 'R11')) { & $exe cleanup $tag $guid $root 2>$null | Out-Null }
+          }
+          foreach ($n in @('Eop425R3R8contains','Eop425R3R8endswith','Eop425R3R8exactdeny','Eop425R3R8fixed','Eop425R3R8prefixdeny',
+                           'Eop425R3R9contains','Eop425R3R9endswith','Eop425R3R9exactdeny','Eop425R3R9fixed','Eop425R3R9prefixdeny',
+                           'Eop425R3R10contains','Eop425R3R10endswith','Eop425R3R10exactdeny','Eop425R3R10fixed','Eop425R3R10prefixdeny',
+                           'Eop425R3R11contains','Eop425R3R11endswith','Eop425R3R11exactdeny','Eop425R3R11fixed','Eop425R3R11prefixdeny')) {
+            try { if (Get-Service -Name $n -ErrorAction SilentlyContinue) { Stop-Service -Name $n -Force -ErrorAction SilentlyContinue; & sc.exe delete $n 2>$null | Out-Null } } catch { }
+          }
+          try { if (Get-LocalUser -Name 'eopl425r3u' -ErrorAction SilentlyContinue) { Remove-LocalUser -Name 'eopl425r3u' -ErrorAction SilentlyContinue | Out-Null } } catch { }
+          try { Get-Process FwBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch { }
+          try { Get-ScheduledTask -TaskName 'Eop425R3Fw*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue } } catch { }
+          Get-ChildItem "$root\trusted\root-*.cer" -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+              $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($_.FullName)
+              foreach ($loc in @('LocalMachine', 'CurrentUser')) {
+                try {
+                  $st = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', $loc)
+                  $st.Open('ReadWrite'); $st.Remove($c); $st.Close()
+                } catch { }
+              }
+            } catch { }
+          }
+          Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          Write-Output "CLEANUP_DONE user=$([bool](Get-LocalUser -Name 'eopl425r3u' -ErrorAction SilentlyContinue)) root=$(Test-Path $root) fwkproc=$([bool](Get-Process FwBroker -ErrorAction SilentlyContinue))"
+          exit 0
