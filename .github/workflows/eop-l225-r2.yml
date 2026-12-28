@@ -91,12 +91,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd lab/rp && dotnet build -c Release -f net11.0 -o ../../out/rp11 -v q --nologo)
-          (cd lab/api && dotnet build -c Release -f net11.0 -o ../../out/api11 -v q --nologo)
+          (cd lab/rp && pwd && ls -la && dotnet build Rp.csproj -c Release -f net11.0 -o ../../out/rp11 -v q --nologo)
+          (cd lab/api && pwd && ls -la && dotnet build Api.csproj -c Release -f net11.0 -o ../../out/api11 -v q --nologo)
           printf '{"sdk":{"version":"10.0.405","rollForward":"disable"}}\n' > lab/rp/global.json
           printf '{"sdk":{"version":"10.0.405","rollForward":"disable"}}\n' > lab/api/global.json
-          (cd lab/rp && dotnet build -c Release -f net10.0 -p:TargetFrameworks=net10.0 -o ../../out/rp10 -v q --nologo)
-          (cd lab/api && dotnet build -c Release -f net10.0 -p:TargetFrameworks=net10.0 -o ../../out/api10 -v q --nologo)
+          (cd lab/rp && dotnet build Rp.csproj -c Release -f net10.0 -p:TargetFrameworks=net10.0 -o ../../out/rp10 -v q --nologo)
+          (cd lab/api && dotnet build Api.csproj -c Release -f net10.0 -p:TargetFrameworks=net10.0 -o ../../out/api10 -v q --nologo)
           rm -f lab/rp/global.json lab/api/global.json
       - name: Record inert environment
         shell: bash
