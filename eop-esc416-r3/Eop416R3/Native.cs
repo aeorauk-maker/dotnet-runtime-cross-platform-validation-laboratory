@@ -335,6 +335,9 @@ internal static class Native
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool DuplicateTokenEx(IntPtr hExistingToken, uint dwDesiredAccess,
         IntPtr lpTokenAttributes, int ImpersonationLevel, int TokenType, out IntPtr phNewToken);
@@ -512,9 +515,10 @@ internal static class Native
             }
             pid = pi.dwProcessId;
             CloseHandle(pi.hThread);
-            WaitForSingleObject(pi.hProcess, (uint)waitMs);
+            uint wait = WaitForSingleObject(pi.hProcess, (uint)waitMs);
+            GetExitCodeProcess(pi.hProcess, out uint exitCode);
             CloseHandle(pi.hProcess);
-            detail = $"LogonUser(LOGON32_LOGON_BATCH) ok assignEnabled={assign} quotaEnabled={quota} childPid={pid}";
+            detail = $"LogonUser(LOGON32_LOGON_BATCH) ok assignEnabled={assign} quotaEnabled={quota} childPid={pid} wait={wait} childExit={exitCode}";
             return true;
         }
         catch (Exception ex)

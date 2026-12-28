@@ -614,6 +614,7 @@ internal static class Client
         string childArgs = "\"" + dll + "\" client privbatch " + rounds + " eop416r3 \"" + _root + "\" \"" +
                            childOut + "\" " + _train + " \"" + _machineAdminSid + "\" \"" + _otherSid + "\" " +
                            _label + " \"" + _password + "\"";
+        Emit($"PRIVLAUNCH_ARGS host={host} dll={dll} childOut={childOut} childArgs={childArgs}");
         bool ok = Native.StartBatchLogonProcess(Environment.UserName, _password, host, childArgs, 120000, out int pid, out string detail);
         Emit($"PRIVLAUNCH ok={ok} pid={pid} detail={detail}");
         if (File.Exists(childOut))
