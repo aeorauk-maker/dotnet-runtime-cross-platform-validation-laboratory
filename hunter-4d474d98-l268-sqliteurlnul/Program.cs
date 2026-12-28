@@ -100,4 +100,5 @@ for (int i = 0; i < rounds; i++)
 
 Console.WriteLine($"SUMMARY runtime={runtime} rid={rid} rounds={rounds} baselineAllowedOk={baselineAllowedOk} maliciousGuardPass={maliciousGuardPass} maliciousOpenedPrivileged={maliciousOpenedPrivileged} maliciousOpenedAllowed={maliciousOpenedAllowed} maliciousError={maliciousError} maliciousReportedPrivilegedPath={maliciousReportedPrivilegedPath} literalNulRejected={literalNulRejected} controlNoNulGuardPass={controlNoNulGuardPass} controlNoNulOpenFailed={controlNoNulOpenFailed} controlPlainPrivilegedGuardDenied={controlPlainPrivilegedGuardDenied} allowedIntact={allowedIntact}");
 
+SqliteConnection.ClearAllPools();
 Directory.Delete(root, true);
