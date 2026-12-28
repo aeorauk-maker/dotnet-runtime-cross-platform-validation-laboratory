@@ -1,0 +1,11 @@
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/Eop439R2.csproj.AssemblyReference.cache
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/Eop439R2.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/Eop439R2.AssemblyInfoInputs.cache
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/Eop439R2.AssemblyInfo.cs
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/Eop439R2.csproj.CoreCompileInputs.cache
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/bin/Debug/net11.0-windows/Eop439R2
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/bin/Debug/net11.0-windows/Eop439R2.dll
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/bin/Debug/net11.0-windows/Eop439R2.pdb
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/Eop439R2.dll
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/refint/Eop439R2.dll
+/private/tmp/labrepo/eop-esc439-r2/Eop439R2/obj/Debug/net11.0-windows/Eop439R2.pdb

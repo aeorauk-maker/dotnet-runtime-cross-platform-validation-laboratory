@@ -1,0 +1,152 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "Eop439R2/1.0.0": {
+        "dependencies": {
+          "System.DirectoryServices": "11.0.1",
+          "System.DirectoryServices.Protocols": "11.0.1",
+          "System.ServiceProcess.ServiceController": "11.0.1"
+        },
+        "runtime": {
+          "Eop439R2.dll": {}
+        }
+      },
+      "System.Diagnostics.EventLog/11.0.1": {
+        "runtime": {
+          "lib/net11.0/System.Diagnostics.EventLog.dll": {
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "System.Diagnostics.EventLog.dll"
+          }
+        },
+        "runtimeTargets": {
+          "runtimes/win/lib/net11.0/System.Diagnostics.EventLog.Messages.dll": {
+            "rid": "win",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/win/lib/net11.0/System.Diagnostics.EventLog.Messages.dll"
+          },
+          "runtimes/win/lib/net11.0/System.Diagnostics.EventLog.dll": {
+            "rid": "win",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/win/lib/net11.0/System.Diagnostics.EventLog.dll"
+          }
+        }
+      },
+      "System.DirectoryServices/11.0.1": {
+        "runtime": {
+          "lib/net11.0/System.DirectoryServices.dll": {
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "System.DirectoryServices.dll"
+          }
+        },
+        "runtimeTargets": {
+          "runtimes/win/lib/net11.0/System.DirectoryServices.dll": {
+            "rid": "win",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/win/lib/net11.0/System.DirectoryServices.dll"
+          }
+        }
+      },
+      "System.DirectoryServices.Protocols/11.0.1": {
+        "runtime": {
+          "lib/net11.0/System.DirectoryServices.Protocols.dll": {
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "System.DirectoryServices.Protocols.dll"
+          }
+        },
+        "runtimeTargets": {
+          "runtimes/linux/lib/net11.0/System.DirectoryServices.Protocols.dll": {
+            "rid": "linux",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/linux/lib/net11.0/System.DirectoryServices.Protocols.dll"
+          },
+          "runtimes/osx/lib/net11.0/System.DirectoryServices.Protocols.dll": {
+            "rid": "osx",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/osx/lib/net11.0/System.DirectoryServices.Protocols.dll"
+          },
+          "runtimes/win/lib/net11.0/System.DirectoryServices.Protocols.dll": {
+            "rid": "win",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/win/lib/net11.0/System.DirectoryServices.Protocols.dll"
+          }
+        }
+      },
+      "System.ServiceProcess.ServiceController/11.0.1": {
+        "dependencies": {
+          "System.Diagnostics.EventLog": "11.0.1"
+        },
+        "runtime": {
+          "lib/net11.0/System.ServiceProcess.ServiceController.dll": {
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "System.ServiceProcess.ServiceController.dll"
+          }
+        },
+        "runtimeTargets": {
+          "runtimes/win/lib/net11.0/System.ServiceProcess.ServiceController.dll": {
+            "rid": "win",
+            "assetType": "runtime",
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004",
+            "localPath": "runtimes/win/lib/net11.0/System.ServiceProcess.ServiceController.dll"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Eop439R2/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "System.Diagnostics.EventLog/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-Wv979ZuULHO6tPZKue5W5BHfDUQ5CraE5R5YlcFyzruqTssOT4ePSmo1Y6aTCHZu3WF6LukqeXQ+OOKwsgvxXg==",
+      "path": "system.diagnostics.eventlog/11.0.1",
+      "hashPath": "system.diagnostics.eventlog.11.0.1.nupkg.sha512"
+    },
+    "System.DirectoryServices/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-Iti5MeQa8sm7gac7QtWvMs3L1W/DUJqKqByEJUQdz/Qiv80sNSt9jKGh9BN0ooDlHxn5M+NY5DoMAjnPNmPWWg==",
+      "path": "system.directoryservices/11.0.1",
+      "hashPath": "system.directoryservices.11.0.1.nupkg.sha512"
+    },
+    "System.DirectoryServices.Protocols/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-9kGZcki5Jkq0khf+nyVhEWOZCfxzHpdieCTu2GJ+C2Mh39od0Zfe+VRU3CiwCJiA8r2EI/cD+jPPf2DN6C+Yfw==",
+      "path": "system.directoryservices.protocols/11.0.1",
+      "hashPath": "system.directoryservices.protocols.11.0.1.nupkg.sha512"
+    },
+    "System.ServiceProcess.ServiceController/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-LMxuRPm8je4An5iV1A6VsLNVOF6XgJ0JeC8kehFilh+q9IC0IdyAut3XxQPgHRXhR1xiIdmbxw0XznIG3y+mBg==",
+      "path": "system.serviceprocess.servicecontroller/11.0.1",
+      "hashPath": "system.serviceprocess.servicecontroller.11.0.1.nupkg.sha512"
+    }
+  }
+}
