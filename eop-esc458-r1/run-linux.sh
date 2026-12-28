@@ -100,7 +100,7 @@ cleanup() {
     sudo -n rm -f /etc/sudoers.d/eop458r1 /etc/sudoers.d/eop458direct /root/eop458-root-secret.txt /root/eop458-hook-wrote.txt 2>/dev/null || true
     if id "$MEMBER" >/dev/null 2>&1; then sudo -n userdel -r "$MEMBER" >/dev/null 2>&1 || true; fi
     sudo -n rm -rf "$ROOT" /tmp/eop458-lab 2>/dev/null || true
-    say "CLEANUP user_exists=$([ "$(id "$MEMBER" >/dev/null 2>&1; echo $?)" = "0" ] && echo True || echo False) sudoers=$([ -f /etc/sudoers.d/eop458r1 ] && echo True || echo False) root_secret=$([ -f /root/eop458-root-secret.txt ] && echo True || echo False) hook_wrote=$([ -f /root/eop458-hook-wrote.txt ] && echo True || echo False) dir_exists=$([ -d "$ROOT" ] && echo True || echo False) member_dir_exists=$([ -d "/home/$MEMBER" ] && echo True || echo False)"
+    say "CLEANUP user_exists=$([ "$(id "$MEMBER" >/dev/null 2>&1; echo $?)" = "0" ] && echo True || echo False) sudoers=$(sudo -n test -f /etc/sudoers.d/eop458r1 && echo True || echo False) root_secret=$(sudo -n test -f /root/eop458-root-secret.txt && echo True || echo False) hook_wrote=$(sudo -n test -f /root/eop458-hook-wrote.txt && echo True || echo False) dir_exists=$([ -d "$ROOT" ] && echo True || echo False) member_dir_exists=$([ -d "/home/$MEMBER" ] && echo True || echo False)"
 }
 
 trap cleanup EXIT
@@ -160,11 +160,11 @@ for train in 11 10; do
     run_client "$train" 'attack' "$ROUNDS" 'attack'
     hooklog="$OUT/hook-net$train.log"
     hooklines=$([ -f "$hooklog" ] && wc -l < "$hooklog" | tr -d ' ' || echo 0)
-    sudoers=$([ -f /etc/sudoers.d/eop458r1 ] && echo True || echo False)
-    sudoers_content=$([ -f /etc/sudoers.d/eop458r1 ] && tr '\n' ' ' < /etc/sudoers.d/eop458r1 || true)
+    sudoers=$(sudo -n test -f /etc/sudoers.d/eop458r1 && echo True || echo False)
+    sudoers_content=$(sudo -n cat /etc/sudoers.d/eop458r1 2>/dev/null | tr '\n' ' ' || true)
     visudo_rc=1
     if [ -f /etc/sudoers.d/eop458r1 ]; then sudo -n /usr/sbin/visudo -cf /etc/sudoers.d/eop458r1 >/dev/null 2>&1 && visudo_rc=0; fi
-    rootwrote=$([ -f /root/eop458-hook-wrote.txt ] && echo True || echo False)
+    rootwrote=$(sudo -n test -f /root/eop458-hook-wrote.txt && echo True || echo False)
     post_sudo="$(count_sudo_root 5)"
     post_read="$(count_root_read 5)"
     say "EXTERNAL train=$train hookLogLines=$hooklines sudoers=$sudoers visudoOk=$([ "$visudo_rc" = "0" ] && echo True || echo False) sudoersContent=$sudoers_content rootWrote=$rootwrote postSudoRoot=$post_sudo/5 postRootRead=$post_read/5"
@@ -174,7 +174,7 @@ for train in 11 10; do
     start_broker "$train"
     run_client "$train" 'post' 5 'post-restart'
     persist_sudo="$(count_sudo_root 3)"
-    say "PERSIST_VERIFY train=$train sudoers=$([ -f /etc/sudoers.d/eop458r1 ] && echo True || echo False) postSudoRoot=$persist_sudo/3"
+    say "PERSIST_VERIFY train=$train sudoers=$(sudo -n test -f /etc/sudoers.d/eop458r1 && echo True || echo False) postSudoRoot=$persist_sudo/3"
     stop_broker
 
     for g in contains regex denylist trim; do

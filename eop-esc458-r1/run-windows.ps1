@@ -103,7 +103,7 @@ function Run-Client([string]$train, [string]$mode, [int]$rounds, [string]$tag) {
     $stdout = Join-Path $Out "$tag-$train.stdout.txt"
     $stderr = Join-Path $Out "$tag-$train.stderr.txt"
     $cred = New-Object System.Management.Automation.PSCredential($Member, (ConvertTo-SecureString $MemberPw -AsPlainText -Force))
-    $argList = @($dll, 'client', $mode, "$rounds", $outFile, $hookPath, $hookLog, $selfLog, $dotnet, $dll, 'eop458')
+    $argList = @("`"$dll`"", 'client', $mode, "$rounds", "`"$outFile`"", "`"$hookPath`"", "`"$hookLog`"", "`"$selfLog`"", "`"$dotnet`"", "`"$dll`"", 'eop458')
     $p = Start-Process -FilePath $dotnet -ArgumentList $argList -Credential $cred -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     Say "CLIENT tag=$tag mode=$mode train=$train exit=$($p.ExitCode)"
     if (Test-Path $outFile) {
