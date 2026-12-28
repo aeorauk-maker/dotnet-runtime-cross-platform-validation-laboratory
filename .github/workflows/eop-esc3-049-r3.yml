@@ -168,7 +168,8 @@ jobs:
             --workdir "$PWD/work-win-rdg" `
             --out "$PWD/counts-win-rdg.json" `
             --label win-rdg11 --expect rdg --iters 25 `
-            --port 5362 --billing-port 5424 --ledger-port 5425 --vault-port 5426
+            --port 5362 --billing-port 5424 --ledger-port 5425 --vault-port 5426 `
+            --windows-system
       - name: Run Windows RDF control (25 iterations + restart)
         shell: pwsh
         working-directory: r3/eop-esc3-049
@@ -181,7 +182,8 @@ jobs:
             --workdir "$PWD/work-win-rdf" `
             --out "$PWD/counts-win-rdf.json" `
             --label win-rdf11 --expect rdf --iters 25 `
-            --port 5372 --billing-port 5434 --ledger-port 5435 --vault-port 5436
+            --port 5372 --billing-port 5434 --ledger-port 5435 --vault-port 5436 `
+            --windows-system
       - name: Evidence summary
         if: always()
         shell: pwsh
