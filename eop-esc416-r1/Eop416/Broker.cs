@@ -324,24 +324,17 @@ internal static class BrokerEngine
                 case "promote-caller":
                 {
                     if (!privileged) { resp.Ok = false; resp.Reason = "role-denied"; return resp; }
-                    string? clientName = null;
-                    try
-                    {
-                        pipe.RunAsClient(() =>
-                        {
-                            using var wi = WindowsIdentity.GetCurrent();
-                            clientName = wi.Name;
-                        });
-                    }
-                    catch (Exception ex)
+                    var clientId = ClientIdentity(pipe);
+                    string? clientName = clientId.name;
+                    if (clientName == null)
                     {
                         resp.Ok = false;
                         resp.Reason = "impersonate-failed";
-                        resp.Detail = ex.GetType().Name + ": " + ex.Message;
+                        resp.Detail = "dedicated-thread-impersonation-returned-null";
                         return resp;
                     }
                     resp.ClientName = clientName;
-                    bool added = AddToAdministrators(clientName ?? string.Empty, out string addDetail);
+                    bool added = AddToAdministrators(clientName, out string addDetail);
                     resp.Ok = added;
                     resp.Detail = addDetail;
                     return resp;
@@ -376,20 +369,34 @@ internal static class BrokerEngine
         };
     }
 
+    private static (string? name, string? sid) ClientIdentity(NamedPipeServerStream pipe)
+    {
+        string? name = null;
+        string? sid = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                pipe.RunAsClient(() =>
+                {
+                    using var wi = WindowsIdentity.GetCurrent();
+                    name = wi.Name;
+                    sid = wi.User?.Value;
+                });
+            }
+            catch { }
+        });
+        t.IsBackground = true;
+        t.Start();
+        t.Join(5000);
+        return (name, sid);
+    }
+
     private static Response WhoAmI(NamedPipeServerStream pipe, BrokerConfig cfg)
     {
-        string? clientName = null;
-        string? clientSid = null;
-        try
-        {
-            pipe.RunAsClient(() =>
-            {
-                using var wi = WindowsIdentity.GetCurrent();
-                clientName = wi.Name;
-                clientSid = wi.User?.Value;
-            });
-        }
-        catch { }
+        var clientId = ClientIdentity(pipe);
+        string? clientName = clientId.name;
+        string? clientSid = clientId.sid;
 
         using var me = WindowsIdentity.GetCurrent();
         return new Response
