@@ -100,6 +100,36 @@ static unsafe class Program
         Console.WriteLine($"VARY|x64_lastgroup_256|distinct_oob_bytes={seen.Count}|values=[{string.Join(",", seen)}]");
     }
 
+    static void Warm()
+    {
+        int N = 100000;
+        for (int v = 0; v < 2; v++)
+        {
+            var buf = new byte[128];
+            var src = new byte[45]; for (int i = 0; i < src.Length; i++) src[i] = (byte)'A';
+            int first = -1; byte firstVal = 0;
+            for (int i = 0; i < N; i++)
+            {
+                Array.Fill(buf, (byte)0xAA);
+                try { Base64Url.DecodeFromUtf8(src, buf.AsSpan(16, 31), out _, out _); } catch { }
+                if (buf[47] != 0xAA) { first = i; firstVal = buf[47]; break; }
+            }
+            Console.WriteLine($"WARM|utf8|N={N}|firstOobIter={first}|value=0x{firstVal:X2}|finalBuf47=0x{buf[47]:X2}");
+        }
+        {
+            var buf = new byte[128];
+            var src = new char[45]; for (int i = 0; i < src.Length; i++) src[i] = 'A';
+            int first = -1; byte firstVal = 0;
+            for (int i = 0; i < N; i++)
+            {
+                Array.Fill(buf, (byte)0xAA);
+                try { Base64Url.DecodeFromChars(src, buf.AsSpan(16, 31), out _, out _); } catch { }
+                if (buf[47] != 0xAA) { first = i; firstVal = buf[47]; break; }
+            }
+            Console.WriteLine($"WARM|chars|N={N}|firstOobIter={first}|value=0x{firstVal:X2}|finalBuf47=0x{buf[47]:X2}");
+        }
+    }
+
     static void Guard()
     {
         int prot = 3; int flags = 0x02 | 0x20 | 0x10; // MAP_PRIVATE|MAP_ANON|MAP_FIXED
@@ -111,8 +141,12 @@ static unsafe class Program
         byte* dest = (byte*)(basep + 4096 - 31);
         new Span<byte>(dest, 31).Fill(0xAA);
         var src = new byte[45]; for (int i=0;i<45;i++) src[i]=(byte)'A';
-        var st = Base64Url.DecodeFromUtf8(src, new Span<byte>(dest, 31), out int c, out int w);
-        Console.WriteLine($"GUARD|status={st}|c={c}|w={w}|byteAtDest31=0x{dest[31]:X}");
+        OperationStatus st = OperationStatus.Done; int c = -1, w = -1;
+        for (int i = 0; i < 100000; i++)
+        {
+            st = Base64Url.DecodeFromUtf8(src, new Span<byte>(dest, 31), out c, out w);
+        }
+        Console.WriteLine($"GUARD|completed=100000|status={st}|c={c}|w={w}|no_guard_fault");
         Console.Out.Flush();
     }
 
@@ -136,6 +170,7 @@ static unsafe class Program
         else if (mode == "guard") Guard();
         else if (mode == "struct") StructTest();
         else if (mode == "vary") Vary();
+        else if (mode == "warm") Warm();
         else if (mode == "guard2")
         {
             // 45-char source into 31-byte dest at guard page, chars variant
@@ -148,8 +183,12 @@ static unsafe class Program
             byte* dest = (byte*)(basep + 4096 - 31);
             new Span<byte>(dest, 31).Fill(0xAA);
             var chs = new char[45]; for (int i=0;i<45;i++) chs[i]='A';
-            var st = Base64Url.DecodeFromChars(chs, new Span<byte>(dest, 31), out int c, out int w);
-            Console.WriteLine($"GUARD2|status={st}|c={c}|w={w}|byteAtDest31=0x{dest[31]:X}");
+            OperationStatus st = OperationStatus.Done; int c = -1, w = -1;
+            for (int i = 0; i < 100000; i++)
+            {
+                st = Base64Url.DecodeFromChars(chs, new Span<byte>(dest, 31), out c, out w);
+            }
+            Console.WriteLine($"GUARD2|completed=100000|status={st}|c={c}|w={w}|no_guard_fault");
             Console.Out.Flush();
         }
     }
