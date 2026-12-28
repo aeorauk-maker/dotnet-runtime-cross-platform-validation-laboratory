@@ -248,8 +248,8 @@ try {
     }
     $secM = ConvertTo-SecureString $MemberPw -AsPlainText -Force
     $secO = ConvertTo-SecureString $OtherPw -AsPlainText -Force
-    New-LocalUser -Name $Member -Password $secM -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R2 synthetic low-privilege caller' | Out-Null
-    New-LocalUser -Name $Other -Password $secO -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R2 second synthetic low-privilege user (never talks to broker)' | Out-Null
+    New-LocalUser -Name $Member -Password $secM -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R2 synthetic low-priv caller' | Out-Null
+    New-LocalUser -Name $Other -Password $secO -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-416 R2 second synthetic low-priv user' | Out-Null
     Add-LocalGroupMember -Group 'Users' -Member $Member -ErrorAction SilentlyContinue
     Add-LocalGroupMember -Group 'Users' -Member $Other -ErrorAction SilentlyContinue
     $memberSid = (Get-LocalUser -Name $Member).SID.Value
