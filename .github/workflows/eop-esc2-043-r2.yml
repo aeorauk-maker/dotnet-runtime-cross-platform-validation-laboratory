@@ -1,0 +1,67 @@
+name: EOP-043 R2 synthetic lab (inert)
+run-name: EOP-043 R2 synthetic lab - privileged root deployment
+
+# Owner-only synthetic/inert lab for parent EOP-043 (R1 report EOP-094).
+# No real service, credential, customer data or production system is touched.
+# Builds the synthetic loopback app and runs it as root via sudo (privileged
+# deployment), while the attacking harness stays the non-root runner user.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  root-deployment:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Toolchain and sudo check
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          uname -a
+          id
+          sudo -n id -u
+      - name: Build synthetic lab
+        shell: bash
+        working-directory: r2/eop-esc2-043/web
+        run: |
+          set -euo pipefail
+          dotnet build -c Release -v q --nologo
+      - name: Run lab - app as root, attacker non-root
+        shell: bash
+        working-directory: r2/eop-esc2-043
+        run: |
+          set -euo pipefail
+          python3 harness_root.py --dll web/bin/Release/net11.0/eopr2.dll --port 6230 --state "$PWD/state-root" --log "$PWD/root-app.log" --out "$PWD/counts-root.json" --trials 20 --persist-trials 3
+      - name: Evidence
+        if: always()
+        shell: bash
+        working-directory: r2/eop-esc2-043
+        run: |
+          set -euo pipefail
+          echo "STEP_UID=$(id -u) STEP_USER=$(id -un)"
+          test -f counts-root.json && cat counts-root.json || echo "counts missing"
+          echo "--- app log tail ---"
+          tail -5 root-app.log 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eop-esc2-043-root-counts
+          path: r2/eop-esc2-043/counts-root.json
+          if-no-files-found: warn
