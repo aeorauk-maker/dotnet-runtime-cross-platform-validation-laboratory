@@ -108,6 +108,22 @@ function Write-ClientConfig([string]$train) {
     }
     $cfg | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $Root "client-$train.json") -Encoding ASCII
 }
+function Protect-ProtectedFiles {
+    $p = Join-Path $Root 'protected'
+    $o1 = & icacls.exe $p /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 2>&1
+    $c1 = $LASTEXITCODE
+    $o2 = & icacls.exe (Join-Path $p '*') /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' 2>&1
+    $c2 = $LASTEXITCODE
+    Say "PROTECT exit1=$c1 exit2=$c2"
+    $o1 | ForEach-Object { Say "PROTECT_OUT $_" }
+    $o2 | ForEach-Object { Say "PROTECT_OUT $_" }
+    foreach ($f in (Get-ChildItem -Path $p -File -ErrorAction SilentlyContinue)) {
+        $acl = Get-Acl -Path $f.FullName
+        $entries = @()
+        foreach ($r in $acl.Access) { $entries += "$($r.IdentityReference)|$($r.FileSystemRights)|inherited=$($r.IsInherited)" }
+        Say "PROTECT_FILE $($f.Name) sddl=$($acl.Sddl) entries=$($entries -join ';')"
+    }
+}
 function Start-Broker([string]$train) {
     $n = "$ServiceBase$train"
     $s = Get-Service -Name $n -ErrorAction Stop
@@ -270,6 +286,11 @@ try {
         Write-ClientConfig $train
     }
     Say 'CONFIGS_WRITTEN'
+    Protect-ProtectedFiles
+    foreach ($train in @('11','10')) {
+        Say "CLIENT_CONFIG_FILE train=$train path=$(Join-Path $Root "client-$train.json")"
+        Get-Content -Path (Join-Path $Root "client-$train.json") -ErrorAction SilentlyContinue | ForEach-Object { Say "CLIENT_CONFIG_LINE train=$train $_" }
+    }
 
     # The hosts entry is temporary and restored verbatim in cleanup.
     $HostsOriginal = [IO.File]::ReadAllText($HostsPath)
