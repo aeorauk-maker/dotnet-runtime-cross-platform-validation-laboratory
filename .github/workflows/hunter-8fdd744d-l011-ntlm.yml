@@ -12,7 +12,7 @@ jobs:
     env:
       EOP_USER: eop019client
       EOP_PASSWORD: Eop019_Lab_Pass_2026!
-      EOP_ITERATIONS: '10'
+      EOP_ITERATIONS: '20'
       EOP_FILE: C:\ProgramData\eop019\secret.txt
     steps:
       - uses: actions/checkout@v4
