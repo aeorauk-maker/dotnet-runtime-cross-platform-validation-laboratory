@@ -1,0 +1,50 @@
+name: Hunter 8fdd744d L027 QUIC client-cert AIA download (inert)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-quic-aia:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Show installed runtimes
+        shell: pwsh
+        run: |
+          dotnet --list-runtimes
+      - name: Build inert QUIC AIA lab
+        shell: pwsh
+        run: |
+          dotnet build poc/eop-l027-quic-aia/eop-l027-quic-aia.csproj -c Release -v minimal
+      - name: QUIC client-cert AIA arms
+        shell: pwsh
+        run: |
+          & dotnet poc/eop-l027-quic-aia/bin/Release/net11.0/eop-l027-aia.dll 2>&1 | Tee-Object -FilePath quic-aia.log
+          $code = $LASTEXITCODE
+          Write-Output "QUIC_AIA_EXIT=$code"
+          if ($code -ne 0) { exit $code }
+      - name: X509Chain AIA control
+        if: always()
+        shell: pwsh
+        run: |
+          & dotnet poc/eop-l027-quic-aia/bin/Release/net11.0/eop-l027-aia.dll chain-only 2>&1 | Tee-Object -FilePath chain-aia.log
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### Hunter 8fdd744d L027 QUIC client-cert AIA download (inert)'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'Synthetic certificates and loopback HTTP only; no real service, credential, or customer data.'
+          foreach ($f in @('quic-aia.log','chain-aia.log')) {
+            if (Test-Path $f) {
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "#### $f"
+              Get-Content $f -Tail 40 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            }
+          }
