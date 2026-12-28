@@ -1,0 +1,90 @@
+name: EOP-L095 inert NTLM mutual-authentication flag check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Install .NET SDK 11.0.101 and runtimes 10.0.16 and 11.0.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $root = Join-Path $env:RUNNER_TEMP 'dotnet-eop-l095'
+          & $inst -Version 11.0.101 -InstallDir $root -NoPath
+          if ($LASTEXITCODE -ne 0) { throw 'SDK install failed' }
+          & $inst -Runtime dotnet -Version 10.0.16 -InstallDir $root -NoPath
+          if ($LASTEXITCODE -ne 0) { throw 'runtime 10.0.16 install failed' }
+          & $inst -Runtime dotnet -Version 11.0.1 -InstallDir $root -NoPath
+          if ($LASTEXITCODE -ne 0) { throw 'runtime 11.0.1 install failed' }
+          $dotnet = Join-Path $root 'dotnet.exe'
+          & $dotnet --list-sdks
+          & $dotnet --list-runtimes
+          "EOP_DOTNET=$dotnet" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build net10.0 and net11.0 probes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = 'poc/eop-l095-ntlm-mutual/EopL095NtlmMutual.csproj'
+          & $env:EOP_DOTNET build $project -c Release -f net10.0 -v minimal
+          if ($LASTEXITCODE -ne 0) { throw 'net10.0 build failed' }
+          & $env:EOP_DOTNET build $project -c Release -f net11.0 -v minimal
+          if ($LASTEXITCODE -ne 0) { throw 'net11.0 build failed' }
+
+      - name: Run ten NTLM mutual-authentication exchanges on .NET 10.0.16
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:EOP_TRIALS = '10'
+          & $env:EOP_DOTNET 'poc/eop-l095-ntlm-mutual/bin/Release/net10.0/EopL095NtlmMutual.dll' 2>&1 | Tee-Object -FilePath net10.log
+          if ($LASTEXITCODE -ne 0) { throw "net10.0 probe exit $LASTEXITCODE" }
+
+      - name: Run ten NTLM mutual-authentication exchanges on .NET 11.0.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:EOP_TRIALS = '10'
+          & $env:EOP_DOTNET 'poc/eop-l095-ntlm-mutual/bin/Release/net11.0/EopL095NtlmMutual.dll' 2>&1 | Tee-Object -FilePath net11.log
+          if ($LASTEXITCODE -ne 0) { throw "net11.0 probe exit $LASTEXITCODE" }
+
+      - name: Summarize and assert the expected differential
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "### EOP-L095 inert NTLM mutual-authentication flag check" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "Synthetic in-memory FakeNtlmServer and synthetic credential only; no real service, account, credential or customer data." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          foreach ($f in @('net10.log','net11.log')) {
+            if (Test-Path $f) {
+              "#### $f" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+              Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            }
+          }
+          if ((Test-Path 'net10.log') -and (Test-Path 'net11.log')) {
+            $net10 = Get-Content 'net10.log'
+            $net11 = Get-Content 'net11.log'
+            $net10ok = @($net10 | Select-String 'RUNTIME=10\.0\.16 .*STATUS2=Completed .*IS_MUTUALLY_AUTHENTICATED=True .*WCF_STYLE_GATE_ACCEPTED=True').Count
+            $net11ok = @($net11 | Select-String 'RUNTIME=11\.0\.1 .*STATUS2=SecurityQosFailed .*IS_MUTUALLY_AUTHENTICATED=False .*WCF_STYLE_GATE_ACCEPTED=False').Count
+            "NET10_EXPECTED_COUNT=$net10ok" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "NET11_EXPECTED_COUNT=$net11ok" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            if ($net10ok -ne 10 -or $net11ok -ne 10) {
+              throw "Unexpected differential: net10=$net10ok net11=$net11ok"
+            }
+          }
