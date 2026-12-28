@@ -169,7 +169,7 @@ internal static class Harness
             }
             for (int i = 0; i < Lab.KeyCount; i++)
             {
-                CreateKey(Lab.KeyName(tag, guid, 'D', i), CngAlgorithm.Rsa, CngKeyUsages.Decryption, CngExportPolicies.None, initialSd);
+                CreateKey(Lab.KeyName(tag, guid, 'D', i), CngAlgorithm.Rsa, CngKeyUsages.Decryption, CngExportPolicies.None, initialSd, 2048);
             }
             CreateKey(Lab.KeyName(tag, guid, 'I'), CngAlgorithm.ECDsaP256, CngKeyUsages.Signing, CngExportPolicies.None, initialSd);
             if (doFwk)
@@ -539,15 +539,20 @@ internal static class Harness
         }
     }
 
-    private static void CreateKey(string name, CngAlgorithm alg, CngKeyUsages usage, CngExportPolicies policy, byte[] initialSd)
+    private static void CreateKey(string name, CngAlgorithm alg, CngKeyUsages usage, CngExportPolicies policy, byte[] initialSd, int? lengthBits = null)
     {
-        using CngKey key = CngKey.Create(alg, name, new CngKeyCreationParameters
+        var parameters = new CngKeyCreationParameters
         {
             Provider = Lab.Provider,
             ExportPolicy = policy,
             KeyUsage = usage,
             KeyCreationOptions = CngKeyCreationOptions.MachineKey,
-        });
+        };
+        if (lengthBits.HasValue)
+        {
+            parameters.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(lengthBits.Value), CngPropertyOptions.None));
+        }
+        using CngKey key = CngKey.Create(alg, name, parameters);
         key.SetProperty(new CngProperty("Security Descr", initialSd, (CngPropertyOptions)Lab.DaclInfo));
     }
 
