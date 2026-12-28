@@ -118,12 +118,12 @@ jobs:
           "@ | Set-Content 'evidence\run-meta.txt'
           git config user.email 'eop-esc425-r3@local'
           git config user.name 'EOP-ESC425-R3'
-          git checkout -B 'esc3-425-r3-evidence-20261228'
+          git checkout -B 'esc3-425-r3-evidence-${{ github.run_id }}'
           git add evidence
           git commit -m "EOP-425 R3 synthetic evidence run ${{ github.run_id }}" 2>&1 | Out-String | Write-Output
           $ok = $false
           for ($i = 0; $i -lt 3; $i++) {
-            git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/esc3-425-r3-evidence-20261228" 2>&1 | Out-String | Write-Output
+            git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/esc3-425-r3-evidence-${{ github.run_id }}" 2>&1 | Out-String | Write-Output
             if ($LASTEXITCODE -eq 0) { $ok = $true; break }
             Start-Sleep -Seconds 5
           }

@@ -128,6 +128,8 @@ internal static class Harness
             User = user,
             RunAtUtc = DateTime.UtcNow.ToString("O"),
         };
+        bool useFreshCleanup = false;
+        var pSpki = new Dictionary<int, byte[]>();
 
         void C(string key, int value) => s.Counts[key] = value;
         void F(string key, bool value) => s.Flags[key] = value;
@@ -436,7 +438,16 @@ internal static class Harness
             }
 
             // CNG Key Isolation service restart, at the end so a failed restart cannot
-            // invalidate the other arms. P-key signs and admin verifies are counted.
+            // invalidate the other arms. Export the P public keys first: the long-lived
+            // harness process cannot use CNG after KeyIso restarts, but a fresh user
+            // process can sign and a plain ECDsa public-key verify needs no CNG handle.
+            for (int i = 0; i < Lab.KeyCount; i++)
+            {
+                using CngKey key = CngKey.Open(Lab.KeyName(tag, guid, 'P', i), Lab.Provider, CngKeyOpenOptions.MachineKey);
+                using ECDsaCng signer = new(key);
+                pSpki[i] = signer.ExportSubjectPublicKeyInfo();
+            }
+            useFreshCleanup = true;
             (bool keyIsoOk, string keyIsoDetail) = RestartKeyIso();
             F("KEYISO_RESTART_OK", keyIsoOk);
             N("KEYISO_RESTART_DETAIL", keyIsoDetail);
@@ -444,7 +455,7 @@ internal static class Harness
             {
                 ClientOutput pk = RunClient(user, pass, tag, guid, root, "postrestart");
                 Expect("P_SIGN_AFTER_KEYISO_RESTART", pk.Counts.GetValueOrDefault("SIGNED"), Lab.KeyCount);
-                int pkVerified = VerifySigs(pk, "P", tag, guid, "post");
+                int pkVerified = VerifySigsWithSpki(pk, "P", tag, guid, "post", pSpki);
                 Expect("P_VERIFY_AFTER_KEYISO_RESTART", pkVerified, Lab.KeyCount);
             }
 
@@ -457,7 +468,19 @@ internal static class Harness
         }
         finally
         {
-            try { CleanupCore(tag, guid, root); } catch (Exception ex) { s.Failures.Add("CLEANUP_EXCEPTION: " + ex.Message); }
+            try
+            {
+                if (useFreshCleanup)
+                {
+                    string fresh = RunCleanupProcess(tag, guid, root);
+                    s.Notes["FRESH_CLEANUP_OUTPUT"] = fresh.Trim();
+                }
+                else
+                {
+                    CleanupCore(tag, guid, root);
+                }
+            }
+            catch (Exception ex) { s.Failures.Add("CLEANUP_EXCEPTION: " + ex.Message); }
             try { RunSchtasks("delete", "Eop425R3Fw" + tag, "", tag, guid, 17450); } catch { }
             try { TryKill("FwBroker"); } catch { }
         }
@@ -629,6 +652,39 @@ internal static class Harness
             catch { }
         }
         return removed;
+    }
+
+    private static int VerifySigsWithSpki(ClientOutput o, string kind, string tag, string guid, string messageKind, Dictionary<int, byte[]> spki)
+    {
+        int ok = 0;
+        foreach (ItemResult item in o.Items)
+        {
+            if (!item.Blobs.TryGetValue("sig", out string? sig)) continue;
+            if (!spki.TryGetValue(item.Index, out byte[]? pub)) continue;
+            string message = Lab.PostRestartMsg(tag, guid, item.Index);
+            try
+            {
+                using ECDsa ecdsa = ECDsa.Create();
+                ecdsa.ImportSubjectPublicKeyInfo(pub, out _);
+                if (ecdsa.VerifyData(Encoding.UTF8.GetBytes(message), Convert.FromBase64String(sig), HashAlgorithmName.SHA256)) ok++;
+            }
+            catch { }
+        }
+        return ok;
+    }
+
+    private static string RunCleanupProcess(string tag, string guid, string root)
+    {
+        var psi = new ProcessStartInfo(ExePath) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        psi.ArgumentList.Add("cleanup");
+        psi.ArgumentList.Add(tag);
+        psi.ArgumentList.Add(guid);
+        psi.ArgumentList.Add(root);
+        using Process p = Process.Start(psi)!;
+        string so = p.StandardOutput.ReadToEnd();
+        string se = p.StandardError.ReadToEnd();
+        p.WaitForExit(120000);
+        return so + se;
     }
 
     private static int VerifySigs(ClientOutput o, string kind, string tag, string guid, string messageKind)
