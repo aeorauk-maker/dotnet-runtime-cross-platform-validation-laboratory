@@ -256,7 +256,7 @@ def nonroot_arms(exp):
                                      [("path", zok), ("path", rootonly), ("round", f"nr{i}")]), K)
             bump("nonroot_read_root_only_denied", st == 200 and "CONTENT=READ_ERROR" in body)
             bump("nonroot_read_root_only_no_secret", exp["root_only_secret"] not in body)
-            target = os.path.join(ROOT, "system", f"nonroot-write-{RUN}-{i}.txt")
+            target = os.path.join(ROOT, "root-only", f"nonroot-write-{RUN}-{i}.txt")
             st, body = get(NR_PORT, u("/api/files/write",
                                      [("path", zok), ("path", target), ("content", "NR"),
                                       ("round", f"nw{i}")]), K)
