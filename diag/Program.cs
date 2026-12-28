@@ -61,8 +61,8 @@ static unsafe class Program
     static void StructTest()
     {
         S h = default;
-        fixed (byte* p = h.Token)
         {
+            byte* p = h.Token;
             new Span<byte>(p, 64).Fill(0xAA);
             var src = new byte[45]; for (int i=0;i<45;i++) src[i]=(byte)'A';
             byte* dest = p + 16;
@@ -71,8 +71,8 @@ static unsafe class Program
             Console.WriteLine($"STRUCT|status={st}|c={c}|w={w}|volatileLen=0x{System.Threading.Volatile.Read(ref *lenp):X2}|normalLen=0x{h.Length:X2}|raw47=0x{*(byte*)lenp:X2}|raw46=0x{*(byte*)(p+46):X2}|raw48=0x{*(byte*)(p+48):X2}");
         }
         S h2 = default;
-        fixed (byte* p = h2.Token)
         {
+            byte* p = h2.Token;
             new Span<byte>(p, 64).Fill(0xAA);
             *(byte*)(p+47) = 1;
             var src = new byte[45]; for (int i=0;i<45;i++) src[i]=(byte)'A';
