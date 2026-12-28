@@ -1,0 +1,100 @@
+name: EOP-011 R1 IPNetwork.Contains IPv4-mapped synthetic inert lab
+
+on:
+  push:
+    branches:
+      - eop-011-r1-3f3838c4
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-real-sockets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          uname -a
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          id
+
+      - name: Add synthetic IPv4 peer aliases on loopback
+        run: |
+          sudo ip addr add 1.2.3.4/32 dev lo || true
+          sudo ip addr add 203.0.113.7/32 dev lo || true
+          sudo ip addr add 10.0.0.5/32 dev lo || true
+          ip -4 addr show lo
+
+      - name: Create synthetic root-only marker (not a real secret)
+        run: |
+          sudo sh -c 'printf "SYNTHETIC-ROOT-ONLY-EOP011-3f3838c4\n" > /root/eop011-root-only.txt'
+          sudo chmod 600 /root/eop011-root-only.txt
+          sudo ls -l /root/eop011-root-only.txt
+
+      - name: Build lab
+        run: dotnet build poc/eop011-r1/Eop011Lab/Eop011Lab.csproj -c Release --nologo
+
+      - name: Non-root real-socket arms (net10.0 affected, net11.0 fixed)
+        run: |
+          set -euo pipefail
+          UID_RUNNER=$(id -u)
+          cp poc/eop011-r1/probe.py /tmp/probe.py
+          python3 /tmp/probe.py --mode real --runtime net10.0 \
+            --label EOP-L142-R1-AEORA-REAL-NET10-NONROOT \
+            --dll "$PWD/poc/eop011-r1/Eop011Lab/bin/Release/net10.0/Eop011Lab.dll" \
+            --port 5221 --provider-port 5231 \
+            --data-dir /tmp/eop011-real-net10-nonroot \
+            --rounds 25 \
+            --out /tmp/result-real-net10-nonroot.json \
+            --expected-uid "$UID_RUNNER" \
+            --secret-file /root/eop011-root-only.txt \
+            --secret-marker SYNTHETIC-ROOT-ONLY-EOP011-3f3838c4 \
+            --secret-readable 0 --write-file /tmp/eop011-real-diag-nonroot.txt \
+            --expected-status 200
+          python3 /tmp/probe.py --mode real --runtime net11.0 \
+            --label EOP-L142-R1-AEORA-REAL-NET11-FIXED \
+            --dll "$PWD/poc/eop011-r1/Eop011Lab/bin/Release/net11.0/Eop011Lab.dll" \
+            --port 5222 --provider-port 5232 \
+            --data-dir /tmp/eop011-real-net11 \
+            --rounds 25 \
+            --out /tmp/result-real-net11-fixed.json \
+            --expected-uid "$UID_RUNNER" \
+            --secret-file /root/eop011-root-only.txt \
+            --secret-marker SYNTHETIC-ROOT-ONLY-EOP011-3f3838c4 \
+            --secret-readable 0 --write-file /tmp/eop011-real-diag-net11.txt \
+            --expected-status 403
+
+      - name: Root-deployed real-socket arm (net10.0, composed privileged deployment)
+        run: |
+          set -euo pipefail
+          python3 /tmp/probe.py --mode real --runtime net10.0 \
+            --label EOP-L142-R1-AEORA-REAL-NET10-ROOTDEPLOYED \
+            --dll "$PWD/poc/eop011-r1/Eop011Lab/bin/Release/net10.0/Eop011Lab.dll" \
+            --port 5223 --provider-port 5233 \
+            --data-dir /tmp/eop011-real-net10-root \
+            --rounds 25 \
+            --out /tmp/result-real-net10-root.json \
+            --expected-uid 0 \
+            --secret-file /root/eop011-root-only.txt \
+            --secret-marker SYNTHETIC-ROOT-ONLY-EOP011-3f3838c4 \
+            --secret-readable 1 --write-file /tmp/eop011-real-diag-root.txt \
+            --expected-status 200 --sudo
+
+      - name: Show results
+        if: always()
+        run: |
+          for f in /tmp/result-real-*.json; do echo "=== $f"; cat "$f" || true; done
+          for f in /tmp/result-real-*.server.log; do echo "=== $f"; tail -40 "$f" || true; done
+
+      - name: Clean up synthetic runner state
+        if: always()
+        run: |
+          sudo ip addr del 1.2.3.4/32 dev lo || true
+          sudo ip addr del 203.0.113.7/32 dev lo || true
+          sudo ip addr del 10.0.0.5/32 dev lo || true
+          sudo rm -f /root/eop011-root-only.txt || true
