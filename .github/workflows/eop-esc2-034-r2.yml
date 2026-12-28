@@ -8,6 +8,10 @@ run-name: EOP-034 R2 RateLimiting inline-policy collision - privileged, Linux/Wi
 # owner-console call chain, and (on the disposable runner only) root/SYSTEM
 # persistence unit files for the synthetic probe.
 on:
+  push:
+    branches:
+      - main
+      - esc2-034-r2-20261228
   workflow_dispatch:
 
 permissions:
