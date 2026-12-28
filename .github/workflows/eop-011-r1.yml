@@ -43,11 +43,16 @@ jobs:
         run: |
           set -euo pipefail
           UID_RUNNER=$(id -u)
+          P10=$(python3 -c 'import socket;s=socket.socket(socket.AF_INET6);s.bind(("::",0));print(s.getsockname()[1]);s.close()')
+          Q10=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+          P11=$(python3 -c 'import socket;s=socket.socket(socket.AF_INET6);s.bind(("::",0));print(s.getsockname()[1]);s.close()')
+          Q11=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+          echo "ports: $P10 $Q10 $P11 $Q11"
           cp poc/eop011-r1/probe.py /tmp/probe.py
           python3 /tmp/probe.py --mode real --runtime net10.0 \
             --label EOP-L142-R1-AEORA-REAL-NET10-NONROOT \
             --dll "$PWD/poc/eop011-r1/Eop011Lab/bin/Release/net10.0/Eop011Lab.dll" \
-            --port 5221 --provider-port 5231 \
+            --port "$P10" --provider-port "$Q10" \
             --data-dir /tmp/eop011-real-net10-nonroot \
             --rounds 25 \
             --out /tmp/result-real-net10-nonroot.json \
@@ -59,7 +64,7 @@ jobs:
           python3 /tmp/probe.py --mode real --runtime net11.0 \
             --label EOP-L142-R1-AEORA-REAL-NET11-FIXED \
             --dll "$PWD/poc/eop011-r1/Eop011Lab/bin/Release/net11.0/Eop011Lab.dll" \
-            --port 5222 --provider-port 5232 \
+            --port "$P11" --provider-port "$Q11" \
             --data-dir /tmp/eop011-real-net11 \
             --rounds 25 \
             --out /tmp/result-real-net11-fixed.json \
@@ -72,10 +77,13 @@ jobs:
       - name: Root-deployed real-socket arm (net10.0, composed privileged deployment)
         run: |
           set -euo pipefail
+          P20=$(python3 -c 'import socket;s=socket.socket(socket.AF_INET6);s.bind(("::",0));print(s.getsockname()[1]);s.close()')
+          Q20=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+          echo "root ports: $P20 $Q20"
           python3 /tmp/probe.py --mode real --runtime net10.0 \
             --label EOP-L142-R1-AEORA-REAL-NET10-ROOTDEPLOYED \
             --dll "$PWD/poc/eop011-r1/Eop011Lab/bin/Release/net10.0/Eop011Lab.dll" \
-            --port 5223 --provider-port 5233 \
+            --port "$P20" --provider-port "$Q20" \
             --data-dir /tmp/eop011-real-net10-root \
             --rounds 25 \
             --out /tmp/result-real-net10-root.json \
