@@ -150,6 +150,7 @@ function Run-Client {
     } else {
         $cred = New-Object System.Management.Automation.PSCredential($Member, (ConvertTo-SecureString $MemberPw -AsPlainText -Force))
     }
+    if ([string]::IsNullOrEmpty($label)) { $label = 'none' }
     $argList = @($dll, 'client', $mode, "$rounds", 'eop416r2', $Root, $outFile, $train, $script:MachineAdminSid, $script:OtherSid, $label)
     $p = Start-Process -FilePath $hostExe -ArgumentList $argList -Credential $cred -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     Say "CLIENT tag=$tag mode=$mode train=$train user=$user exit=$($p.ExitCode)"
