@@ -167,26 +167,22 @@ static std::string PrivilegeList(HANDLE hToken, const char* prefix)
     return out;
 }
 
-static DWORD FindPid(const wchar_t* name)
+static std::vector<DWORD> FindPids(const wchar_t* name)
 {
-    DWORD pid = 0;
+    std::vector<DWORD> pids;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0;
+    if (snap == INVALID_HANDLE_VALUE) return pids;
     PROCESSENTRY32W pe;
     pe.dwSize = sizeof(pe);
     if (Process32FirstW(snap, &pe))
     {
         do
         {
-            if (_wcsicmp(pe.szExeFile, name) == 0)
-            {
-                pid = pe.th32ProcessID;
-                break;
-            }
+            if (_wcsicmp(pe.szExeFile, name) == 0) pids.push_back(pe.th32ProcessID);
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
-    return pid;
+    return pids;
 }
 
 struct SpawnOutcome
@@ -202,79 +198,112 @@ struct SpawnOutcome
 static SpawnOutcome SpawnSystem(const std::wstring& exePath, const std::wstring& cmdLine)
 {
     SpawnOutcome r;
-    const wchar_t* targets[] = { L"winlogon.exe", L"services.exe", L"lsass.exe", L"smss.exe" };
+    const wchar_t* targets[] = {
+        L"svchost.exe", L"wininit.exe", L"spoolsv.exe", L"winlogon.exe",
+        L"services.exe", L"lsass.exe", L"smss.exe"
+    };
     for (const wchar_t* t : targets)
     {
-        DWORD pid = FindPid(t);
-        if (pid == 0) continue;
-        HANDLE hp = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (hp == NULL) { r.err = GetLastError(); continue; }
-        HANDLE ht = NULL;
-        if (!OpenProcessToken(hp, TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &ht))
+        std::vector<DWORD> pids = FindPids(t);
+        int tried = 0;
+        for (DWORD pid : pids)
         {
-            r.err = GetLastError();
-            CloseHandle(hp);
-            continue;
-        }
-        HANDLE hd = NULL;
-        if (!DuplicateTokenEx(ht, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &hd))
-        {
-            r.err = GetLastError();
-            CloseHandle(ht);
-            CloseHandle(hp);
-            continue;
-        }
-        LPVOID env = NULL;
-        CreateEnvironmentBlock(&env, hd, FALSE);
-        DWORD flags = CREATE_NO_WINDOW | (env != NULL ? CREATE_UNICODE_ENVIRONMENT : 0);
-        STARTUPINFOW si;
-        ZeroMemory(&si, sizeof(si));
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi;
-        ZeroMemory(&pi, sizeof(pi));
-        std::vector<wchar_t> cmd1(cmdLine.begin(), cmdLine.end());
-        cmd1.push_back(L'\0');
-        BOOL ok = CreateProcessWithTokenW(hd, 0, exePath.c_str(), cmd1.data(), flags, env, NULL, &si, &pi);
-        if (ok)
-        {
-            r.ok = true;
-            r.method = "CreateProcessWithTokenW";
-            r.targetPid = pid;
-            r.childPid = pi.dwProcessId;
-        }
-        else
-        {
-            r.err = GetLastError();
+            if (++tried > 16) break;
+            HANDLE hp = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hp == NULL) hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hp == NULL) { r.err = GetLastError(); continue; }
+            HANDLE ht = NULL;
+            if (!OpenProcessToken(hp, TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &ht))
+            {
+                r.err = GetLastError();
+                CloseHandle(hp);
+                continue;
+            }
+            // Only accept a real SYSTEM token; never duplicate an ordinary user token.
+            bool isSystem = false;
+            DWORD ulen = 0;
+            GetTokenInformation(ht, TokenUser, NULL, 0, &ulen);
+            if (ulen > 0)
+            {
+                std::vector<BYTE> ubuf(ulen);
+                if (GetTokenInformation(ht, TokenUser, ubuf.data(), ulen, &ulen))
+                {
+                    TOKEN_USER* tu = (TOKEN_USER*)ubuf.data();
+                    LPWSTR sidStr = NULL;
+                    if (ConvertSidToStringSidW(tu->User.Sid, &sidStr) && sidStr != NULL)
+                    {
+                        isSystem = wcscmp(sidStr, L"S-1-5-18") == 0;
+                        LocalFree(sidStr);
+                    }
+                }
+            }
+            if (!isSystem)
+            {
+                CloseHandle(ht);
+                CloseHandle(hp);
+                continue;
+            }
+            HANDLE hd = NULL;
+            if (!DuplicateTokenEx(ht, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &hd))
+            {
+                r.err = GetLastError();
+                CloseHandle(ht);
+                CloseHandle(hp);
+                continue;
+            }
+            LPVOID env = NULL;
+            CreateEnvironmentBlock(&env, hd, FALSE);
+            DWORD flags = CREATE_NO_WINDOW | (env != NULL ? CREATE_UNICODE_ENVIRONMENT : 0);
+            STARTUPINFOW si;
             ZeroMemory(&si, sizeof(si));
             si.cb = sizeof(si);
+            PROCESS_INFORMATION pi;
             ZeroMemory(&pi, sizeof(pi));
-            std::vector<wchar_t> cmd2(cmdLine.begin(), cmdLine.end());
-            cmd2.push_back(L'\0');
-            ok = CreateProcessAsUserW(hd, exePath.c_str(), cmd2.data(), NULL, NULL, FALSE,
-                flags, env, NULL, &si, &pi);
+            std::vector<wchar_t> cmd1(cmdLine.begin(), cmdLine.end());
+            cmd1.push_back(L'\0');
+            BOOL ok = CreateProcessWithTokenW(hd, 0, exePath.c_str(), cmd1.data(), flags, env, NULL, &si, &pi);
             if (ok)
             {
                 r.ok = true;
-                r.method = "CreateProcessAsUserW";
+                r.method = "CreateProcessWithTokenW";
                 r.targetPid = pid;
                 r.childPid = pi.dwProcessId;
             }
             else
             {
                 r.err = GetLastError();
+                ZeroMemory(&si, sizeof(si));
+                si.cb = sizeof(si);
+                ZeroMemory(&pi, sizeof(pi));
+                std::vector<wchar_t> cmd2(cmdLine.begin(), cmdLine.end());
+                cmd2.push_back(L'\0');
+                ok = CreateProcessAsUserW(hd, exePath.c_str(), cmd2.data(), NULL, NULL, FALSE,
+                    flags, env, NULL, &si, &pi);
+                if (ok)
+                {
+                    r.ok = true;
+                    r.method = "CreateProcessAsUserW";
+                    r.targetPid = pid;
+                    r.childPid = pi.dwProcessId;
+                }
+                else
+                {
+                    r.err = GetLastError();
+                }
             }
+            if (env != NULL) DestroyEnvironmentBlock(env);
+            if (r.ok)
+            {
+                WaitForSingleObject(pi.hProcess, 15000);
+                GetExitCodeProcess(pi.hProcess, &r.childExit);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+            CloseHandle(hd);
+            CloseHandle(ht);
+            CloseHandle(hp);
+            if (r.ok) break;
         }
-        if (env != NULL) DestroyEnvironmentBlock(env);
-        if (r.ok)
-        {
-            WaitForSingleObject(pi.hProcess, 15000);
-            GetExitCodeProcess(pi.hProcess, &r.childExit);
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
-        CloseHandle(hd);
-        CloseHandle(ht);
-        CloseHandle(hp);
         if (r.ok) break;
     }
     return r;
