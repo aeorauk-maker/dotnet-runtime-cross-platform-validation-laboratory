@@ -185,6 +185,7 @@ jobs:
           sudo launchctl bootout system/dev.esc2009.persist 2>/dev/null
           sudo rm -f /Library/LaunchDaemons/dev.esc2009.persist.plist
           sudo rm -rf /private/var/root/esc2009 /private/var/root/esc2009-shellcode-proof
+          rm -f /tmp/esc2009-shellcode-proof
           rm -rf /tmp/esc2009 /tmp/dotnet-install-esc2009.sh
           rm -rf "$HOME/.dotnet-1101" "$HOME/.dotnet-1005"
           echo cleanup-done
@@ -229,7 +230,7 @@ jobs:
             "$D" "$BIN" sweep > "$L" 2>&1 || true
             "$D" "$BIN" zeroarm >> "$L" 2>&1 || true
             "$D" "$BIN" partial probe > "$L.probe" 2>&1 || true
-            grep -E 'ENV\||SHAPE|SWEEP\||CTRL\||ZEROARM|PPROBE|PARTIAL\||CONFUSE\||SHELLCODE\||WINDOW64\||CHAIN\|' "$L" | sed 's/values=\[[^]]*\]/values=[...]/'
+            grep -E 'ENV\||SHAPE|SWEEP\||CTRL\||ZEROARM|PPROBE|PARTIAL\||CONFUSE\||SHELLCODE\||WINDOW64\||CHAIN\|' "$L"
             echo "X64_PARTIAL_PROBE_$tf:"; grep PPROBE "$L.probe" || true
           done
       - name: Cleanup
