@@ -1,0 +1,202 @@
+name: EOP-ESC3-049 R3 synthetic inert final escalation lab
+run-name: EOP-ESC3-049 R3 synthetic inert lab - RDG status gate to DP cookie forgery, reset token, NativeAOT and root OS consumers
+
+# Owner-only synthetic/inert R3 final escalation lab for EOP-049 (EOP-L029), R2 report EOP-261.
+# No real Microsoft service, credential, customer data or production system is used.
+# Every listener is loopback; every tenant, user, secret, key and token is SYNTH-* fabricated.
+# Effects: loopback HTTP calls, synthetic SQLite Identity state, synthetic Data Protection key
+# ring XML, synthetic cookie/reset tokens, marker files under the job workdir, and on the Linux
+# job real stock OS consumers (sudo, cron, sshd) consuming attacker-written files from a
+# root-deployed synthetic app. The Windows job measures parity of the app-level chain.
+# Nothing is filed, disclosed or sent to MSRC.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  linux:
+    name: EOP-ESC3-049 R3 linux root-deployed chain + NativeAOT
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain, sshd, clang and lab user
+        shell: bash
+        run: |
+          set -uo pipefail
+          dotnet --list-sdks
+          dotnet --list-runtimes | grep -E "AspNetCore|NETCore"
+          id
+          sudo -n id -u
+          which dotnet
+          python3 --version
+          if [ ! -x /usr/sbin/sshd ]; then sudo -n apt-get update -qq && sudo -n apt-get install -y -qq openssh-server; fi
+          if ! command -v clang >/dev/null 2>&1; then sudo -n apt-get update -qq && sudo -n apt-get install -y -qq clang zlib1g-dev; fi
+          command -v clang || true
+          dpkg -s zlib1g-dev >/dev/null 2>&1 && echo zlib1g-dev-present || true
+          sudo -n useradd -m -s /bin/bash eopr3lab || true
+          id eopr3lab
+          (getent group sudo | grep -q eopr3lab && echo "WARN labuser-in-sudo") || echo "labuser-not-in-sudo"
+          command -v cron || true
+          pgrep -x cron || true
+      - name: Build synthetic chain controls, vault and forger
+        shell: bash
+        working-directory: r3/eop-esc3-049/src
+        run: |
+          set -euo pipefail
+          dotnet build Chain/R3Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../builds/chain-rdg11 -v q --nologo
+          rm -rf Chain/obj Chain/bin
+          dotnet build Chain/R3Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=false -o ../builds/chain-rdf11 -v q --nologo
+          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../builds/vault11 -v q --nologo
+          dotnet build Forger/R3Forger.csproj -c Release -f net11.0 -o ../builds/forger11 -v q --nologo
+      - name: Publish NativeAOT synthetic gate lab (no EnableRequestDelegateGenerator property)
+        shell: bash
+        working-directory: r3/eop-esc3-049/src
+        run: |
+          set -euo pipefail
+          dotnet publish Aot/R3Aot.csproj -c Release -r linux-x64 -p:PublishAot=true --self-contained true -o ../builds/aot-linux -v q --nologo
+          ls -l ../builds/aot-linux/R3Aot
+      - name: Run Linux root-deployed RDG chain (25 iterations + restart + real sudo/cron/sshd)
+        shell: bash
+        working-directory: r3/eop-esc3-049
+        run: |
+          set -uo pipefail
+          python3 chain_harness.py \
+            --dll "$PWD/builds/chain-rdg11/R3Chain.dll" \
+            --vault-dll "$PWD/builds/vault11/R2Vault.dll" \
+            --downstream-script "$PWD/downstream.py" \
+            --forger-dll "$PWD/builds/forger11/R3Forger.dll" \
+            --workdir "$PWD/work-linux-root" \
+            --out "$PWD/counts-linux-root.json" \
+            --label linux-root-rdg11 --expect rdg --iters 25 \
+            --port 5361 --billing-port 5421 --ledger-port 5422 --vault-port 5423 \
+            --sudo-app --root-consumers --labuser eopr3lab
+      - name: Run Linux root-deployed RDF control (25 iterations + restart)
+        shell: bash
+        working-directory: r3/eop-esc3-049
+        run: |
+          set -uo pipefail
+          python3 chain_harness.py \
+            --dll "$PWD/builds/chain-rdf11/R3Chain.dll" \
+            --vault-dll "$PWD/builds/vault11/R2Vault.dll" \
+            --downstream-script "$PWD/downstream.py" \
+            --forger-dll "$PWD/builds/forger11/R3Forger.dll" \
+            --workdir "$PWD/work-linux-rdf" \
+            --out "$PWD/counts-linux-rdf.json" \
+            --label linux-root-rdf11 --expect rdf --iters 25 \
+            --port 5371 --billing-port 5431 --ledger-port 5432 --vault-port 5433 \
+            --sudo-app --labuser eopr3lab
+      - name: Run NativeAOT binary gate matrix (25 iterations)
+        shell: bash
+        working-directory: r3/eop-esc3-049
+        run: |
+          set -uo pipefail
+          python3 aot_harness.py --exe "$PWD/builds/aot-linux/R3Aot" --port 5391 \
+            --label linux-aot11 --out "$PWD/counts-linux-aot.json" --iters 25
+      - name: Evidence summary
+        if: always()
+        shell: bash
+        working-directory: r3/eop-esc3-049
+        run: |
+          set -uo pipefail
+          echo "===== LINUX ROOT RDG COUNTS ====="; cat counts-linux-root.json 2>/dev/null || true
+          echo; echo "===== LINUX ROOT RDF COUNTS ====="; cat counts-linux-rdf.json 2>/dev/null || true
+          echo; echo "===== LINUX NATIVEAOT COUNTS ====="; cat counts-linux-aot.json 2>/dev/null || true
+      - name: Upload synthetic counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-049-linux-counts
+          path: |
+            r3/eop-esc3-049/counts-linux-root.json
+            r3/eop-esc3-049/counts-linux-rdf.json
+            r3/eop-esc3-049/counts-linux-aot.json
+          if-no-files-found: ignore
+      - name: Cleanup root artifacts and lab user
+        if: always()
+        shell: bash
+        run: |
+          sudo -n rm -rf "$PWD/r3/eop-esc3-049/work-linux-root" "$PWD/r3/eop-esc3-049/work-linux-rdf" || true
+          sudo -n sh -c 'rm -f /etc/sudoers.d/eop-r3-* /etc/cron.d/eop-r3-cron /tmp/eop-r3-cron-proof /root/.ssh/authorized_keys /tmp/eop-r3-sshd.pid; pkill -f "sshd.*-p 2222" || true' || true
+          sudo -n userdel -r eopr3lab 2>/dev/null || true
+
+  windows:
+    name: EOP-ESC3-049 R3 windows parity
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --list-sdks
+          dotnet --list-runtimes | Select-String -Pattern 'AspNetCore|NETCore'
+          whoami
+          python --version
+      - name: Build synthetic chain controls, vault and forger
+        shell: pwsh
+        working-directory: r3/eop-esc3-049/src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build Chain/R3Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../builds/chain-rdg11 -v q --nologo
+          Remove-Item -Recurse -Force Chain/obj,Chain/bin -ErrorAction SilentlyContinue
+          dotnet build Chain/R3Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=false -o ../builds/chain-rdf11 --no-incremental -v q --nologo
+          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../builds/vault11 -v q --nologo
+          dotnet build Forger/R3Forger.csproj -c Release -f net11.0 -o ../builds/forger11 -v q --nologo
+      - name: Run Windows RDG chain (25 iterations + restart)
+        shell: pwsh
+        working-directory: r3/eop-esc3-049
+        run: |
+          python chain_harness.py `
+            --dll "$PWD/builds/chain-rdg11/R3Chain.dll" `
+            --vault-dll "$PWD/builds/vault11/R2Vault.dll" `
+            --downstream-script "$PWD/downstream.py" `
+            --forger-dll "$PWD/builds/forger11/R3Forger.dll" `
+            --workdir "$PWD/work-win-rdg" `
+            --out "$PWD/counts-win-rdg.json" `
+            --label win-rdg11 --expect rdg --iters 25 `
+            --port 5362 --billing-port 5424 --ledger-port 5425 --vault-port 5426
+      - name: Run Windows RDF control (25 iterations + restart)
+        shell: pwsh
+        working-directory: r3/eop-esc3-049
+        run: |
+          python chain_harness.py `
+            --dll "$PWD/builds/chain-rdf11/R3Chain.dll" `
+            --vault-dll "$PWD/builds/vault11/R2Vault.dll" `
+            --downstream-script "$PWD/downstream.py" `
+            --forger-dll "$PWD/builds/forger11/R3Forger.dll" `
+            --workdir "$PWD/work-win-rdf" `
+            --out "$PWD/counts-win-rdf.json" `
+            --label win-rdf11 --expect rdf --iters 25 `
+            --port 5372 --billing-port 5434 --ledger-port 5435 --vault-port 5436
+      - name: Evidence summary
+        if: always()
+        shell: pwsh
+        working-directory: r3/eop-esc3-049
+        run: |
+          Write-Output "===== WINDOWS RDG COUNTS ====="
+          if (Test-Path counts-win-rdg.json) { Get-Content counts-win-rdg.json -Raw }
+          Write-Output "===== WINDOWS RDF COUNTS ====="
+          if (Test-Path counts-win-rdf.json) { Get-Content counts-win-rdf.json -Raw }
+      - name: Upload synthetic counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc3-049-windows-counts
+          path: |
+            r3/eop-esc3-049/counts-win-rdg.json
+            r3/eop-esc3-049/counts-win-rdf.json
+          if-no-files-found: ignore
