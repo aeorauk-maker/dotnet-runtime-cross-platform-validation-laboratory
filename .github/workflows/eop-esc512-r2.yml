@@ -1,0 +1,81 @@
+name: EOP-512 R2 Twitter CreatingTicket Fail ignored
+
+on:
+  push:
+    branches:
+      - eop-esc512-r2-20261228
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    name: lab ${{ matrix.os }} ${{ matrix.tfm }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            tfm: net11.0
+            sdk: 11.0.101
+            py: python3
+          - os: ubuntu-latest
+            tfm: net10.0
+            sdk: 10.0.405
+            py: python3
+          - os: windows-latest
+            tfm: net11.0
+            sdk: 11.0.101
+            py: python
+          - os: windows-latest
+            tfm: net10.0
+            sdk: 10.0.405
+            py: python
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET SDK ${{ matrix.sdk }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+
+      - name: Served bits
+        shell: bash
+        run: |
+          set -u
+          echo "runner: $(uname -s -m)"
+          dotnet --list-sdks
+          dotnet --list-runtimes
+
+      - name: Build synthetic lab
+        shell: bash
+        run: |
+          set -eu
+          cd eop-lab/l291-twitter-r2
+          dotnet build TwitterLabR2.csproj -c Release -f ${{ matrix.tfm }}
+
+      - name: Run synthetic lab
+        shell: bash
+        run: |
+          set -eu
+          cd eop-lab/l291-twitter-r2
+          mkdir -p evidence
+          ${{ matrix.py }} driver.py --dll bin/Release/${{ matrix.tfm }}/TwitterLabR2.dll --work evidence/work --tfm ${{ matrix.tfm }} --iterations 20 --out evidence/results-${{ matrix.os }}-${{ matrix.tfm }}.json
+
+      - name: Summary
+        shell: bash
+        run: |
+          set -eu
+          cd eop-lab/l291-twitter-r2
+          ${{ matrix.py }} summary.py evidence/results-${{ matrix.os }}-${{ matrix.tfm }}.json
+
+      - name: Upload evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop512-r2-${{ matrix.os }}-${{ matrix.tfm }}
+          path: eop-lab/l291-twitter-r2/evidence/
+          retention-days: 7
