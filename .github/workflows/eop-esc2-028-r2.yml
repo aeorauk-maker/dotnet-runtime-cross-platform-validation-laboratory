@@ -65,11 +65,11 @@ jobs:
           find runs -name 'identity-pivot-*.json' -print | sort | head -1 | xargs -r cat || true
           echo "--- counts ---"
           python3 - <<'PY'
-import json
-d=json.load(open('counts-net11.0.json'))
-for k in ('tfm','runtime','uid','attack','we','plugin','persistence','positive_controls','attack_trials_per_runtime','attack_success_per_runtime','control_trials_per_runtime','control_attack_success_per_runtime'):
-    print(k, '=', d.get(k))
-PY
+          import json
+          d=json.load(open('counts-net11.0.json'))
+          for k in ('tfm','runtime','uid','attack','we','plugin','persistence','positive_controls','attack_trials_per_runtime','attack_success_per_runtime','control_trials_per_runtime','control_attack_success_per_runtime'):
+              print(k, '=', d.get(k))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -134,11 +134,11 @@ PY
           find runs -name 'identity-pivot-*.json' -print | sort | head -1 | xargs -r cat || true
           echo "--- counts ---"
           python3 - <<'PY'
-import json
-d=json.load(open('counts-net11.0.json'))
-for k in ('tfm','runtime','uid','attack','we','plugin','persistence','positive_controls','attack_trials_per_runtime','attack_success_per_runtime','control_trials_per_runtime','control_attack_success_per_runtime'):
-    print(k, '=', d.get(k))
-PY
+          import json
+          d=json.load(open('counts-net11.0.json'))
+          for k in ('tfm','runtime','uid','attack','we','plugin','persistence','positive_controls','attack_trials_per_runtime','attack_success_per_runtime','control_trials_per_runtime','control_attack_success_per_runtime'):
+              print(k, '=', d.get(k))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
