@@ -36,7 +36,6 @@ internal static class Program
         {
             new Arm("managed_identification", () => new ForeignClient(fk, TokenImpersonationLevel.Identification), false),
             new Arm("managed_impersonation", () => new ForeignClient(fk, TokenImpersonationLevel.Impersonation), false),
-            new Arm("managed_identification_patched_flag", () => new ForeignClient(fk, TokenImpersonationLevel.Identification), true),
             new Arm("sspi_identification", () => new NativeClient(TokenImpersonationLevel.Identification), false),
             new Arm("sspi_impersonation", () => new NativeClient(TokenImpersonationLevel.Impersonation), false),
         };
@@ -74,6 +73,8 @@ internal static class Program
                           $"baselineDenied={rows.Count(r => r.BaselineRead.StartsWith("DENIED"))} " +
                           $"afterReadOk={rows.Count(r => r.AfterRead.StartsWith("OK"))} " +
                           $"afterReadDenied={rows.Count(r => r.AfterRead.StartsWith("DENIED"))} " +
+                          $"afterReadException={rows.Count(r => r.AfterRead.StartsWith("EX:"))} " +
+                          $"afterReadNotRun={rows.Count(r => r.AfterRead == "NOT_RUN")} " +
                           $"errors={rows.Count(r => r.Error.Length > 0)}";
             Console.WriteLine(summary);
         }
@@ -97,7 +98,7 @@ internal static class Program
         string serverStatus = "None";
         string clientStatus = "None";
         bool identify = false;
-        string clientLevel = client.Level;
+        string clientLevel = "";
 
         for (int round = 0; round < 8; round++)
         {
@@ -137,6 +138,7 @@ internal static class Program
         }
 
         string baseline = TryReadSecret();
+        try { clientLevel = client.Level; } catch (Exception ex) { clientLevel = "EX:" + ex.GetType().Name; }
         string serverLevel = server.ImpersonationLevel.ToString();
         string serverId = "";
         string afterRead = "NOT_RUN";
@@ -157,18 +159,11 @@ internal static class Program
                     }
                     try
                     {
-                        var impersonate = typeof(WindowsIdentity).GetMethod("Impersonate", Type.EmptyTypes)
-                            ?? throw new MissingMethodException("WindowsIdentity.Impersonate");
-                        var context = impersonate.Invoke(wi, null);
-                        try
+                        WindowsIdentity.RunImpersonated(wi.AccessToken, () =>
                         {
                             impersonatedName = WindowsIdentity.GetCurrent().Name;
                             afterRead = TryReadSecret();
-                        }
-                        finally
-                        {
-                            (context as IDisposable)?.Dispose();
-                        }
+                        });
                     }
                     catch (Exception ex)
                     {
