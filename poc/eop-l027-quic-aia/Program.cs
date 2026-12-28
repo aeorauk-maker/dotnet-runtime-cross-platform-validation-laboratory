@@ -13,28 +13,16 @@ using System.Text.Json;
 if (args.Length > 0 && args[0] == "chain-only")
 {
     using var httpOnly = new MiniAiaServer();
-    var custom = CreateChain(httpOnly, "chain-custom", includeAia: true);
-    using var leaf = custom.Client;
-    using var root = custom.Root;
+    var bundle = CreateChain(httpOnly, "chain-default", includeAia: true);
+    using var leaf = bundle.Client;
+    using var intermediate = bundle.Intermediate;
     foreach (var disable in new[] { true, false })
     {
         using var chain = new X509Chain();
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         chain.ChainPolicy.DisableCertificateDownloads = disable;
-        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        chain.ChainPolicy.CustomTrustStore.Add(root);
+        chain.ChainPolicy.ExtraStore.Add(intermediate);
         var ok = chain.Build(leaf);
-        Console.WriteLine($"CHAIN_CUSTOM disable={disable} build={ok} fetches={httpOnly.CountFor("chain-custom")} status={string.Join(',', chain.ChainStatus.Select(s => s.Status))}");
-    }
-    var def = CreateChain(httpOnly, "chain-default", includeAia: true);
-    using var defLeaf = def.Client;
-    using var defRoot = def.Root;
-    foreach (var disable in new[] { true, false })
-    {
-        using var chain = new X509Chain();
-        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        chain.ChainPolicy.DisableCertificateDownloads = disable;
-        var ok = chain.Build(defLeaf);
         Console.WriteLine($"CHAIN_DEFAULT disable={disable} build={ok} fetches={httpOnly.CountFor("chain-default")} status={string.Join(',', chain.ChainStatus.Select(s => s.Status))}");
     }
     return;
@@ -72,6 +60,7 @@ foreach (var arm in arms)
         var id = $"{arm.Arm}-{i}";
         var bundle = CreateChain(http, id, arm.IncludeAia);
         using var clientCert = bundle.Client;
+        using var intermediateCert = bundle.Intermediate;
         X509ChainPolicy? policy = arm.DisableDownloads
             ? new X509ChainPolicy { RevocationMode = X509RevocationMode.NoCheck, DisableCertificateDownloads = true }
             : null;
@@ -84,7 +73,7 @@ foreach (var arm in arms)
             }
             : null;
 
-        var outcome = await RunQuicArm(serverCert, clientCert, policy, callback, arm.RequireClientCert);
+        var outcome = await RunQuicArm(serverCert, clientCert, intermediateCert, policy, callback, arm.RequireClientCert);
         var fetches = http.CountFor(id);
         if (outcome == "CONNECTED") connected++; else failed++;
         if (fetches > 0) fetch++; else noFetch++;
@@ -132,7 +121,7 @@ Console.WriteLine(allExpected ? "VERDICT=CONFIRMED_QUIC_AIA_FETCH" : "VERDICT=UN
 Console.WriteLine("DONE");
 Environment.ExitCode = allExpected ? 0 : 3;
 
-static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificate2 clientCert, X509ChainPolicy? policy, RemoteCertificateValidationCallback? callback, bool requireClientCert)
+static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificate2 clientCert, X509Certificate2 intermediateCert, X509ChainPolicy? policy, RemoteCertificateValidationCallback? callback, bool requireClientCert)
 {
     var protocol = new SslApplicationProtocol("eop-l027-aia");
     var serverOptions = new QuicServerConnectionOptions
@@ -167,7 +156,7 @@ static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificat
     await using (listener)
     {
         var acceptTask = listener.AcceptConnectionAsync().AsTask();
-        var clientContext = SslStreamCertificateContext.Create(clientCert, additionalCertificates: null, offline: true);
+        var clientContext = SslStreamCertificateContext.Create(clientCert, new X509Certificate2Collection { intermediateCert }, offline: true);
         var clientOptions = new QuicClientConnectionOptions
         {
             DefaultCloseErrorCode = 0xE025,
@@ -253,11 +242,6 @@ static ChainBundle CreateChain(MiniAiaServer http, string id, bool includeAia)
     leafReq.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
     leafReq.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.2") }, false));
     leafReq.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(leafReq.PublicKey, false));
-    if (includeAia)
-    {
-        var leafAia = $"http://127.0.0.1:{http.Port}/intermediate-{id}.der";
-        leafReq.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(null, new[] { leafAia }));
-    }
     var leaf = leafReq.Create(interWithKey, notBefore, notAfter, RandomNumberGenerator.GetBytes(16));
     var leafWithKey = leaf.CopyWithPrivateKey(leafKey);
     var pfx = leafWithKey.Export(X509ContentType.Pfx, "eop-l027-synthetic");
@@ -265,11 +249,11 @@ static ChainBundle CreateChain(MiniAiaServer http, string id, bool includeAia)
 
     http.AddAsset($"intermediate-{id}.der", inter.Export(X509ContentType.Cert));
     http.AddAsset($"root-{id}.der", root.Export(X509ContentType.Cert));
-    var rootCopy = X509CertificateLoader.LoadCertificate(root.Export(X509ContentType.Cert));
-    return new ChainBundle(client, rootCopy);
+    var intermCopy = X509CertificateLoader.LoadCertificate(inter.Export(X509ContentType.Cert));
+    return new ChainBundle(client, intermCopy);
 }
 
-sealed record ChainBundle(X509Certificate2 Client, X509Certificate2 Root);
+sealed record ChainBundle(X509Certificate2 Client, X509Certificate2 Intermediate);
 
 sealed class MiniAiaServer : IDisposable
 {
