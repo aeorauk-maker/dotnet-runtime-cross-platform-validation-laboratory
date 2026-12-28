@@ -82,16 +82,16 @@ jobs:
           if [ -f counts-root.json ]; then
             sha256sum counts-root.json
             python3 - <<'PY'
-import json
-r=json.load(open('counts-root.json'))
-print('ROOT_ATTACK', r['attack']['trials_total'], r['attack']['success_total'])
-print('ROOT_CHARSET', r['charset_matrix']['trials_total'], r['charset_matrix']['success_total'])
-print('ROOT_CONTROLS', r['controls']['trials_total'], r['controls']['success_total'])
-print('ROOT_IDENTITY', r['identity']['positive_total'], r['identity']['positive_success'])
-print('ROOT_RESTART', r.get('restart_attack_trials'), r.get('restart_attack_success'))
-print('ROOT_EFFECTS', json.dumps(r['root_effects'], sort_keys=True))
-print('ROOT_RESTART_ARMS', json.dumps(r['restart_arms'], sort_keys=True))
-PY
+          import json
+          r=json.load(open('counts-root.json'))
+          print('ROOT_ATTACK', r['attack']['trials_total'], r['attack']['success_total'])
+          print('ROOT_CHARSET', r['charset_matrix']['trials_total'], r['charset_matrix']['success_total'])
+          print('ROOT_CONTROLS', r['controls']['trials_total'], r['controls']['success_total'])
+          print('ROOT_IDENTITY', r['identity']['positive_total'], r['identity']['positive_success'])
+          print('ROOT_RESTART', r.get('restart_attack_trials'), r.get('restart_attack_success'))
+          print('ROOT_EFFECTS', json.dumps(r['root_effects'], sort_keys=True))
+          print('ROOT_RESTART_ARMS', json.dumps(r['restart_arms'], sort_keys=True))
+          PY
           else
             echo "counts-root.json missing"
             for f in /tmp/eop-esc3-028-root/app-*.log; do echo "--- $f"; tail -30 "$f" || true; done
@@ -186,16 +186,16 @@ PY
           if [ -f counts-svc.json ]; then
             sha256sum counts-svc.json
             python3 - <<'PY'
-import json
-r=json.load(open('counts-svc.json'))
-print('SVC_ATTACK', r['attack']['trials_total'], r['attack']['success_total'])
-print('SVC_CHARSET', r['charset_matrix']['trials_total'], r['charset_matrix']['success_total'])
-print('SVC_CONTROLS', r['controls']['trials_total'], r['controls']['success_total'])
-print('SVC_IDENTITY', r['identity']['positive_total'], r['identity']['positive_success'])
-print('SVC_RESTART', r.get('restart_attack_trials'), r.get('restart_attack_success'))
-print('SVC_EFFECTS', json.dumps(r['root_effects'], sort_keys=True))
-print('SVC_RESTART_ARMS', json.dumps(r['restart_arms'], sort_keys=True))
-PY
+          import json
+          r=json.load(open('counts-svc.json'))
+          print('SVC_ATTACK', r['attack']['trials_total'], r['attack']['success_total'])
+          print('SVC_CHARSET', r['charset_matrix']['trials_total'], r['charset_matrix']['success_total'])
+          print('SVC_CONTROLS', r['controls']['trials_total'], r['controls']['success_total'])
+          print('SVC_IDENTITY', r['identity']['positive_total'], r['identity']['positive_success'])
+          print('SVC_RESTART', r.get('restart_attack_trials'), r.get('restart_attack_success'))
+          print('SVC_EFFECTS', json.dumps(r['root_effects'], sort_keys=True))
+          print('SVC_RESTART_ARMS', json.dumps(r['restart_arms'], sort_keys=True))
+          PY
           else
             echo "counts-svc.json missing"
             for f in /tmp/eop-esc3-028-svc/app-*.log; do echo "--- $f"; tail -30 "$f" || true; done
