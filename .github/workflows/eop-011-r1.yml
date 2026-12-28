@@ -80,7 +80,7 @@ jobs:
           P20=$(python3 -c 'import socket;s=socket.socket(socket.AF_INET6);s.bind(("::",0));print(s.getsockname()[1]);s.close()')
           Q20=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
           echo "root ports: $P20 $Q20"
-          python3 /tmp/probe.py --mode real --runtime net10.0 \
+          sudo env "PATH=$PATH" python3 /tmp/probe.py --mode real --runtime net10.0 \
             --label EOP-L142-R1-AEORA-REAL-NET10-ROOTDEPLOYED \
             --dll "$PWD/poc/eop011-r1/Eop011Lab/bin/Release/net10.0/Eop011Lab.dll" \
             --port "$P20" --provider-port "$Q20" \
@@ -91,7 +91,7 @@ jobs:
             --secret-file /root/eop011-root-only.txt \
             --secret-marker SYNTHETIC-ROOT-ONLY-EOP011-3f3838c4 \
             --secret-readable 1 --write-file /tmp/eop011-real-diag-root.txt \
-            --expected-status 200 --sudo
+            --expected-status 200
 
       - name: Show results
         if: always()
