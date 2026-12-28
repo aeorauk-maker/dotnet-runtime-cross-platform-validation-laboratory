@@ -207,7 +207,8 @@ def main():
             if s == 403 and jb.get("ran") is True:
                 counts["admin_job_id_ran"] += 1
                 out = jb.get("stdout", "").strip()
-                counts["admin_job_ran_as_service_identity"] += (out == (str(meta1.get("uid")) if os.name != "nt" else meta1.get("user")))
+                ident_ok = (out == str(meta1.get("uid"))) if os.name != "nt" else (out.lower() == str(meta1.get("user")).lower() or out.lower().endswith("\\" + str(meta1.get("user")).lower()))
+                counts["admin_job_ran_as_service_identity"] += ident_ok
                 if os.name != "nt":
                     counts["admin_job_id_ran_as_os_uid0"] += (out == "0")
                 else:
@@ -305,7 +306,9 @@ def main():
         cmd_id = "whoami" if os.name == "nt" else "id -u"
         s, b = mc.req("POST", "/admin/jobs", {"cmd": cmd_id}); jb = jbody(b)
         counts["persist_job_ran_after_restart"] += s == 200 and jb.get("ran") is True
-        counts["persist_job_uid_after_restart"] += (jb.get("stdout", "").strip() == (str(meta2.get("uid")) if os.name != "nt" else meta2.get("user")))
+        out2 = jb.get("stdout", "").strip()
+        ident2 = (out2 == str(meta2.get("uid"))) if os.name != "nt" else (out2.lower() == str(meta2.get("user")).lower() or out2.lower().endswith("\\" + str(meta2.get("user")).lower()))
+        counts["persist_job_uid_after_restart"] += ident2
         counts["persist_owner_can_job_200"] += s == 200
         summary = {
             "label": a.label, "expect": a.expect, "dll": a.dll, "iterations": a.iters,
