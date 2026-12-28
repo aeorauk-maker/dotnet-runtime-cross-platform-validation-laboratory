@@ -2,10 +2,39 @@ using System.DirectoryServices;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Principal;
+using System.ServiceProcess;
 using System.Text;
 using System.Text.Json;
 
 namespace Eop439;
+
+public sealed class BrokerService : ServiceBase
+{
+    private readonly BrokerConfig _cfg;
+    private readonly string _configPath;
+    private CancellationTokenSource? _cts;
+    private Task? _task;
+
+    public BrokerService(string name, BrokerConfig cfg, string configPath)
+    {
+        ServiceName = name;
+        _cfg = cfg;
+        _configPath = configPath;
+        AutoLog = false;
+    }
+
+    protected override void OnStart(string[] args)
+    {
+        _cts = new CancellationTokenSource();
+        _task = Task.Run(() => new Broker(_cfg, _configPath).Run(_cts.Token));
+    }
+
+    protected override void OnStop()
+    {
+        try { _cts?.Cancel(); } catch { }
+        try { _task?.Wait(5000); } catch { }
+    }
+}
 
 public sealed class Broker
 {
@@ -15,7 +44,7 @@ public sealed class Broker
 
     public Broker(BrokerConfig cfg, string configPath) { _cfg = cfg; _configPath = configPath; }
 
-    public void Run()
+    public void Run(CancellationToken ct = default)
     {
         string identity = "";
         bool isSystem = false;
@@ -31,7 +60,8 @@ public sealed class Broker
             File.WriteAllText(_cfg.ReadyPath, $"identity={identity}\nisSystem={isSystem}\nguard={_cfg.GuardMode}\nport={_cfg.ListenPort}\n");
         var listener = new TcpListener(IPAddress.Loopback, _cfg.ListenPort);
         listener.Start();
-        while (true)
+        using var reg = ct.Register(() => { try { listener.Stop(); } catch { } });
+        while (!ct.IsCancellationRequested)
         {
             TcpClient client;
             try { client = listener.AcceptTcpClient(); }

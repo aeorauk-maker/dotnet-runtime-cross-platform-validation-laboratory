@@ -225,7 +225,7 @@ try {
     $dotnet = (Get-Command dotnet).Source
     Say "DOTNET=$dotnet"
     & $dotnet --info 2>&1 | ForEach-Object { Say $_ }
-    foreach ($pair in @(@('11', 'net11.0', '11.0.1'), @('10', 'net10.0', '10.0.16'))) {
+    foreach ($pair in @(@('11', 'net11.0-windows', '11.0.1'), @('10', 'net10.0-windows', '10.0.16'))) {
         $train = $pair[0]; $tfm = $pair[1]; $rt = $pair[2]
         $outDir = Join-Path $Root "bin\net$train"
         Say "PUBLISH train=$train tfm=$tfm runtime=$rt"
@@ -255,7 +255,7 @@ try {
     $expectedHash = -join ([System.Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($SecretToken)) | ForEach-Object { $_.ToString('X2') })
     Say "EXPECTED_SECRET_HASH=$expectedHash"
 
-    foreach ($pair in @(@('11', 'net11.0', '11.0.1'), @('10', 'net10.0', '10.0.16'))) {
+    foreach ($pair in @(@('11', 'net11.0-windows', '11.0.1'), @('10', 'net10.0-windows', '10.0.16'))) {
         $train = $pair[0]; $rt = $pair[2]
         Write-BrokerConfig $train 'suffix'
         $dcfg = [ordered]@{
@@ -280,7 +280,7 @@ try {
     foreach ($train in @('11', '10')) {
         $dll = Join-Path $Root "bin\net$train\Eop439.dll"
         $cfg = Join-Path $Root "protected\broker-$train.json"
-        $bin = "`"$dnHost`" `"$dll`" service `"$cfg`""
+        $bin = "`"$dnHost`" `"$dll`" service `"$ServiceBase$train`" `"$cfg`""
         New-Service -Name "$ServiceBase$train" -BinaryPathName $bin -StartupType Manual -DisplayName "EOP-439 R1 synthetic LDAP broker $train (inert)" | Out-Null
     }
     Say 'SERVICES_REGISTERED'

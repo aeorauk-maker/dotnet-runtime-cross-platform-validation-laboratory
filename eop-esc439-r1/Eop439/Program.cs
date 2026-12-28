@@ -1,5 +1,6 @@
 using System.DirectoryServices.Protocols;
 using System.Net;
+using System.ServiceProcess;
 using System.Text.Json;
 
 namespace Eop439;
@@ -10,7 +11,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: service <cfg> | directory <cfg> | client <main|fixed|verify> <rounds> <cfg> <log> [tag] | selftest <host> <port> <user> <password>");
+            Console.Error.WriteLine("usage: service <serviceName> <cfg> | directory <cfg> | client <main|fixed|verify> <rounds> <cfg> <log> [tag]");
             return 2;
         }
         string mode = args[0];
@@ -20,8 +21,9 @@ public static class Program
             {
                 case "service":
                 {
-                    var cfg = JsonSerializer.Deserialize<BrokerConfig>(File.ReadAllText(args[1]))!;
-                    new Broker(cfg, args[1]).Run();
+                    if (args.Length < 3) { Console.Error.WriteLine("usage: service <serviceName> <cfg>"); return 2; }
+                    var cfg = JsonSerializer.Deserialize<BrokerConfig>(File.ReadAllText(args[2]))!;
+                    ServiceBase.Run(new BrokerService(args[1], cfg, args[2]));
                     return 0;
                 }
                 case "directory":
