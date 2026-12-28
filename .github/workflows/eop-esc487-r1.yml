@@ -1,0 +1,62 @@
+name: EOP-487 R1 ASP.NET Core cookie parser differential (inert)
+
+on:
+  push:
+    branches: [ eop-esc487-r1-20261228 ]
+
+permissions:
+  contents: read
+
+jobs:
+  http-parity:
+    name: net11/net10 HTTP arms (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Show toolchain
+        shell: bash
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          python3 --version
+      - name: Build synthetic lab
+        shell: bash
+        run: dotnet build poc/eop-esc487-r1/eop487-r1-lab.csproj -c Release -v minimal
+      - name: Run synthetic HTTP arms (20 per arm per runtime)
+        shell: bash
+        run: python3 poc/eop-esc487-r1/harness.py 2>&1 | tee poc/eop-esc487-r1/http.log
+      - name: Run real Chrome sibling-subdomain cookie arms
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        shell: bash
+        run: |
+          google-chrome --version || chromium --version || true
+          python3 poc/eop-esc487-r1/browser_harness.py 2>&1 | tee poc/eop-esc487-r1/browser.log
+      - name: Print results
+        if: always()
+        shell: bash
+        run: |
+          echo '--- results.json ---'
+          cat poc/eop-esc487-r1/results.json || true
+          echo
+          echo '--- browser-results.json ---'
+          cat poc/eop-esc487-r1/browser-results.json || true
+          echo
+          echo '--- server log tail ---'
+          tail -20 poc/eop-esc487-r1/server-net11.0.log || true
+          tail -20 poc/eop-esc487-r1/server-net10.0.log || true
