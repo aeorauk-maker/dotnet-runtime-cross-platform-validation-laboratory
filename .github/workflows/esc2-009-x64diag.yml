@@ -34,6 +34,10 @@ jobs:
             esac
             echo "===== $tf buffer ====="
             "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" buffer 2>&1 | grep -E 'DIAG\||SHAPE\||---' | grep -v 'oobChanged=0' | head -80
+            echo "===== $tf struct ====="
+            "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" struct 2>&1 | grep -E 'STRUCT|DIAG'
+            echo "===== $tf vary ====="
+            "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" vary 2>&1 | grep -E 'VARY|DIAG'
             echo "===== $tf guard ====="
             set +e
             "$D" "$GITHUB_WORKSPACE/diag/bin/Release/$tf/diag.dll" guard
