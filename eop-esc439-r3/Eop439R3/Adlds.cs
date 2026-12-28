@@ -207,6 +207,15 @@ public sealed class AdldsSeedRunner
             using var admin = AdldsOps.Connect(_cfg.Host, _cfg.Port, false);
             admin.Bind();
             Log($"SEED_ADMIN_BIND identity={WindowsIdentity.GetCurrent().Name} ok=True");
+            foreach (var attrName in new[] { "sAMAccountName", "msDS-UserAccountDisabled", "msDS-UserDontExpirePassword", "groupType", "user", "group" })
+            {
+                try
+                {
+                    var sr = (SearchResponse)admin.SendRequest(new SearchRequest("CN=Schema,CN=Configuration," + _cfg.BaseDn, "(lDAPDisplayName=" + attrName + ")", SearchScope.OneLevel, "lDAPDisplayName"));
+                    Log($"SCHEMA name={attrName} found={sr.Entries.Count > 0}");
+                }
+                catch (Exception ex) { Log($"SCHEMA name={attrName} error={ex.GetType().Name}: {ex.Message}"); }
+            }
 
             Add(admin, _cfg.UsersOu, new[]
             {
@@ -235,29 +244,25 @@ public sealed class AdldsSeedRunner
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { "svc-ldap" }),
                 new DirectoryAttribute("sAMAccountName", new[] { "svc-ldap" }),
-                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" }),
-                new DirectoryAttribute("msDS-UserDontExpirePassword", new[] { "TRUE" })
+                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
             }, Log, "svc_user");
             Add(admin, _cfg.AdminDn, new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { "eop439admin" }),
                 new DirectoryAttribute("sAMAccountName", new[] { "eop439admin" }),
-                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" }),
-                new DirectoryAttribute("msDS-UserDontExpirePassword", new[] { "TRUE" })
+                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
             }, Log, "admin_user");
             Add(admin, _cfg.AdminGroupDn, new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "group" }),
                 new DirectoryAttribute("cn", new[] { "DomainAdmins" }),
-                new DirectoryAttribute("sAMAccountName", new[] { "DomainAdmins" }),
                 new DirectoryAttribute("groupType", new[] { "-2147483646" })
             }, Log, "domain_admins");
             Add(admin, _cfg.PrivGroupDn, new[]
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "group" }),
                 new DirectoryAttribute("cn", new[] { "PrivilegedAdmins" }),
-                new DirectoryAttribute("sAMAccountName", new[] { "PrivilegedAdmins" }),
                 new DirectoryAttribute("groupType", new[] { "-2147483646" })
             }, Log, "privileged_admins");
 
@@ -493,9 +498,7 @@ public sealed class AdldsClientRunner
             {
                 new DirectoryAttribute("objectClass", new[] { "top", "person", "organizationalPerson", "user" }),
                 new DirectoryAttribute("cn", new[] { bdCn }),
-                new DirectoryAttribute("sAMAccountName", new[] { bdCn }),
-                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" }),
-                new DirectoryAttribute("msDS-UserDontExpirePassword", new[] { "TRUE" })
+                new DirectoryAttribute("msDS-UserAccountDisabled", new[] { "FALSE" })
             };
             c.SendRequest(new AddRequest(bdDn, attrs));
             c.SendRequest(new ModifyRequest(groupDn, DirectoryAttributeOperation.Add, "member", bdDn));

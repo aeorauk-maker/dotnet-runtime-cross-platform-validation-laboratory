@@ -234,9 +234,18 @@ try {
     New-LocalUser -Name $AdldsSvcUser -Password (ConvertTo-SecureString $AdldsSvcPw -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-439 R3 synthetic AD LDS service account' | Out-Null
     $adldsSvcSid = (Get-LocalUser -Name $AdldsSvcUser).SID.Value
     foreach ($kd in @('C:\ProgramData\Microsoft\Crypto\Keys', 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys')) {
-        if (Test-Path $kd) { & icacls.exe $kd '/grant' "*$adldsSvcSid`:(OI)(CI)R" /T /C | Out-Null }
+        if (Test-Path $kd) { $ic = & icacls.exe $kd '/grant' "*$adldsSvcSid`:(OI)(CI)R" /T /C 2>&1; $icText = (($ic | Out-String) -replace "`r?`n",' '); Say ("ICACLS_KEYDIR dir=$kd exit=$LASTEXITCODE result=$icText") }
     }
-    Say "LAB_CERT thumbprint=$($script:Cert.Thumbprint) subject=$($script:Cert.Subject) rootTrusted=True adldsServiceSid=$adldsSvcSid"
+    $pkType = 'none'
+    try { if ($script:Cert.PrivateKey) { $pkType = $script:Cert.PrivateKey.GetType().Name } } catch { }
+    Say "LAB_CERT thumbprint=$($script:Cert.Thumbprint) subject=$($script:Cert.Subject) rootTrusted=True adldsServiceSid=$adldsSvcSid hasPrivateKey=$($script:Cert.HasPrivateKey) privateKeyType=$pkType"
+    $keyName = $null
+    try { $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($script:Cert); if ($rsa) { try { $keyName = $rsa.Key.UniqueName } catch { } } } catch { }
+    if (-not $keyName) { try { $keyName = $script:Cert.PrivateKey.CspKeyContainerInfo.UniqueKeyContainerName } catch { } }
+    Say "CERT_KEY_NAME=$keyName"
+    foreach ($kb in @('C:\ProgramData\Microsoft\Crypto\Keys', 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys')) {
+        if ($keyName) { $kf = Join-Path $kb $keyName; if (Test-Path $kf) { Say "CERT_KEY_FILE=$kf"; $acl = (Get-Acl $kf).Access | ForEach-Object { $_.IdentityReference.ToString() + ':' + $_.AccessControlType + ':' + $_.FileSystemRights }; Say "CERT_KEY_ACL $($acl -join ' | ')" } }
+    }
 
     $comp = $env:COMPUTERNAME
     $answer = @"
@@ -281,6 +290,8 @@ Administrator=$comp\$env:USERNAME
     Say "LDIFDE=$ldifde exists=$(Test-Path $ldifde) ldif=$ldif exists=$(Test-Path $ldif)"
     & $ldifde -i -f $ldif -s "127.0.0.1:$LdapPort" -k -j $Root -c 'CN=Schema,CN=Configuration,DC=X' '#schemaNamingContext' 2>&1 | ForEach-Object { Say "LDIFDE $_" }
     Say "LDIFDE_EXIT=$LASTEXITCODE"
+    Start-Sleep -Seconds 2
+    if (-not (Restart-Adlds)) { Say 'ADLDS_RESTART_AFTER_LDIF_FAILED' }
 
     Say '=== SETUP CALLER/BROKER ==='
     Delete-AllLabServices
