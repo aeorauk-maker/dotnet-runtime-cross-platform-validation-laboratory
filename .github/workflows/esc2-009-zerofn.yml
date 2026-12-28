@@ -1,0 +1,128 @@
+name: esc2-009 zerofn leakless partial-pointer shellcode lab
+run-name: esc2-009 inert zero-byte partial-pointer -> attacker shellcode lab
+on: push
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+jobs:
+  arm64:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host and sudo
+        run: |
+          uname -a
+          arch
+          id
+          sudo -n true && echo SUDO_OK || echo SUDO_NO
+      - name: Install pinned SDKs
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/.dotnet-1101"
+          bash /tmp/di.sh --version 10.0.405 --install-dir "$HOME/.dotnet-1005"
+          "$HOME/.dotnet-1101/dotnet" --list-runtimes
+          "$HOME/.dotnet-1005/dotnet" --list-runtimes
+      - name: Build lab and MAP_JIT helper
+        run: |
+          set -euxo pipefail
+          "$HOME/.dotnet-1101/dotnet" build labs/esc2-009/lab.csproj -c Release
+          clang -O2 -shared -fPIC -o labs/esc2-009/libshellalloc.dylib labs/esc2-009/shellalloc.c
+          cp labs/esc2-009/libshellalloc.dylib labs/esc2-009/bin/Release/net11.0/
+          cp labs/esc2-009/libshellalloc.dylib labs/esc2-009/bin/Release/net10.0/
+      - name: Prepare root-only path and run non-root zerofn control
+        run: |
+          set -uo pipefail
+          sudo mkdir -p /private/var/root/esc2009
+          sudo chmod 700 /private/var/root/esc2009
+          for tf in net11.0 net10.0; do
+            case "$tf" in net11.0) D="$HOME/.dotnet-1101/dotnet";; net10.0) D="$HOME/.dotnet-1005/dotnet";; esac
+            BIN="$GITHUB_WORKSPACE/labs/esc2-009/bin/Release/$tf/lab.dll"
+            echo "===== ARM64 NONROOT ROOT-PATH CONTROL $tf ====="
+            "$D" "$BIN" zerofn root 2>&1 | grep -E 'ZEROFN\||ENV\|' | tail -6
+            echo "===== ARM64 NONROOT TMP $tf ====="
+            "$D" "$BIN" zerofn tmp 2>&1 | grep -E 'ZEROFN\||ENV\|' | tail -6
+            echo "TMP_FILE:"; cat /tmp/esc2009-shellcode-proof 2>&1 || true
+            echo "ROOT_FILE_NONROOT:"; cat /private/var/root/esc2009/root-secret.txt 2>&1 || true
+          done
+      - name: "Root zerofn: zero-byte partial function-pointer -> attacker arm64 shellcode as uid 0"
+        run: |
+          set -uo pipefail
+          for tf in net11.0 net10.0; do
+            case "$tf" in net11.0) D="$HOME/.dotnet-1101/dotnet";; net10.0) D="$HOME/.dotnet-1005/dotnet";; esac
+            BIN="$GITHUB_WORKSPACE/labs/esc2-009/bin/Release/$tf/lab.dll"
+            echo "===== ARM64 ROOT $tf ====="
+            sudo -n env ESC2_TRIALS=20 "$D" "$BIN" zerofn root > "/tmp/zerofn-$tf.log" 2>&1
+            echo "EXIT=$?"
+            grep -E 'ZEROFN\||ENV\|' "/tmp/zerofn-$tf.log" | tail -8
+            echo "ROOT_PROOF:"; sudo cat /private/var/root/esc2009-shellcode-proof 2>&1 || true
+            sudo stat -f '%Su:%Sg %Sp %N' /private/var/root/esc2009-shellcode-proof 2>&1 || true
+          done
+      - name: Cleanup
+        if: always()
+        run: |
+          set +e
+          sudo rm -rf /private/var/root/esc2009 /private/var/root/esc2009-shellcode-proof
+          rm -f /tmp/esc2009-shellcode-proof /tmp/zerofn-net11.0.log /tmp/zerofn-net10.0.log /tmp/di.sh
+          rm -rf "$HOME/.dotnet-1101" "$HOME/.dotnet-1005"
+          echo cleanup-done
+  x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host and AVX2
+        run: |
+          uname -a
+          arch
+          id
+          grep -m1 -o 'avx2' /proc/cpuinfo || true
+      - name: Install pinned SDKs
+        run: |
+          set -euxo pipefail
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/di.sh
+          bash /tmp/di.sh --version 11.0.101 --install-dir "$HOME/.dotnet-1101"
+          bash /tmp/di.sh --version 10.0.405 --install-dir "$HOME/.dotnet-1005"
+          "$HOME/.dotnet-1101/dotnet" --list-runtimes
+          "$HOME/.dotnet-1005/dotnet" --list-runtimes
+      - name: Build lab
+        run: |
+          set -euxo pipefail
+          "$HOME/.dotnet-1101/dotnet" build labs/esc2-009/lab.csproj -c Release
+      - name: Non-root zerofn tmp and root-path controls
+        run: |
+          set -uo pipefail
+          for tf in net11.0 net10.0; do
+            case "$tf" in net11.0) D="$HOME/.dotnet-1101/dotnet";; net10.0) D="$HOME/.dotnet-1005/dotnet";; esac
+            BIN="$GITHUB_WORKSPACE/labs/esc2-009/bin/Release/$tf/lab.dll"
+            echo "===== X64 NONROOT TMP $tf ====="
+            "$D" "$BIN" zerofn tmp 2>&1 | grep -E 'ZEROFN\||ENV\|' | tail -6
+            echo "TMP_FILE:"; cat /tmp/esc2-009-shellcode-proof 2>&1 || true
+            echo "===== X64 NONROOT ROOT-PATH CONTROL $tf ====="
+            "$D" "$BIN" zerofn root 2>&1 | grep -E 'ZEROFN\||ENV\|' | tail -6
+            echo "ROOT_FILE_NONROOT:"; cat /root/esc2-009-shellcode-proof 2>&1 || true
+          done
+      - name: "Root zerofn: x64 AVX2 zero-byte partial function-pointer -> attacker x64 shellcode as uid 0"
+        run: |
+          set -uo pipefail
+          for tf in net11.0 net10.0; do
+            case "$tf" in net11.0) D="$HOME/.dotnet-1101/dotnet";; net10.0) D="$HOME/.dotnet-1005/dotnet";; esac
+            BIN="$GITHUB_WORKSPACE/labs/esc2-009/bin/Release/$tf/lab.dll"
+            echo "===== X64 ROOT $tf ====="
+            sudo -n env ESC2_TRIALS=20 "$D" "$BIN" zerofn root > "/tmp/zerofn-$tf.log" 2>&1
+            echo "EXIT=$?"
+            grep -E 'ZEROFN\||ENV\|' "/tmp/zerofn-$tf.log" | tail -8
+            echo "ROOT_PROOF:"; sudo cat /root/esc2-009-shellcode-proof 2>&1 || true
+            sudo stat -c '%U:%G %a %N' /root/esc2-009-shellcode-proof 2>&1 || true
+          done
+      - name: Cleanup
+        if: always()
+        run: |
+          set +e
+          sudo rm -f /root/esc2-009-shellcode-proof
+          rm -f /tmp/esc2-009-shellcode-proof /tmp/zerofn-net11.0.log /tmp/zerofn-net10.0.log /tmp/di.sh
+          rm -rf "$HOME/.dotnet-1101" "$HOME/.dotnet-1005"
+          echo cleanup-done
