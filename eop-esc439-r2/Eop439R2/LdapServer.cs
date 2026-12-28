@@ -272,7 +272,7 @@ public sealed class LdapServer
                             if (!Ntlm.TryGetType(creds, out int ntlmType))
                             {
                                 Log($"EVENT=bind_sasl result=49 tls={tls} mech={mechanism} reason=bad-token");
-                                Send(stream, Ber.ResponseOp(0x61, 49, "invalid credentials"));
+                                Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 49, "invalid credentials")));
                                 break;
                             }
                             if (ntlmType == 1)
@@ -294,25 +294,25 @@ public sealed class LdapServer
                                     boundDn = userDn;
                                     string kind = IsSvc(boundDn) ? "ntlm_svc" : "ntlm_entry";
                                     Log($"EVENT=bind result=0 type={kind} tls={tls} bound={boundDn} ntlmUser={t3.User} ntlmDomain={t3.Domain} ntlmBytes={t3.Bytes}");
-                                    Send(stream, Ber.ResponseOp(0x61, 0));
+                                    Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 0)));
                                 }
                                 else
                                 {
                                     boundDn = "";
                                     Log($"EVENT=bind result=49 type=ntlm_invalid tls={tls} ntlmUser={t3.User} ntlmDomain={t3.Domain} ntlmBytes={t3.Bytes} resolved={userDn ?? "none"}");
-                                    Send(stream, Ber.ResponseOp(0x61, 49, "invalid credentials"));
+                                    Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 49, "invalid credentials")));
                                 }
                                 saslChallenge = null;
                                 break;
                             }
                             Log($"EVENT=bind_sasl result=2 tls={tls} mech={mechanism} type={ntlmType}");
-                            Send(stream, Ber.ResponseOp(0x61, 2, "malformed sasl"));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 2, "malformed sasl")));
                             break;
                         }
                         if (!Ber.TryParseBind(opContent, out string name, out string password))
                         {
                             Log($"EVENT=bind result=2 diagnostic=malformed bound={boundDn} tls={tls}");
-                            Send(stream, Ber.ResponseOp(0x61, 2, "malformed"));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 2, "malformed")));
                             break;
                         }
                         int rc;
@@ -335,7 +335,7 @@ public sealed class LdapServer
                             rc = 49;
                             Log($"EVENT=bind result=49 type=invalid tls={tls} name={name}");
                         }
-                        Send(stream, Ber.ResponseOp(0x61, rc, rc == 0 ? "" : "invalid credentials"));
+                        Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, rc, rc == 0 ? "" : "invalid credentials")));
                         break;
                     }
                     case 0x63:
@@ -347,22 +347,22 @@ public sealed class LdapServer
                         {
                             bool allowed = CanReadTenantSecret(boundDn);
                             Log($"EVENT=search base=tenant bound={boundDn} allowed={allowed} tls={tls}");
-                            if (!allowed) { Send(stream, Ber.ResponseOp(0x65, 50, "Insufficient access rights")); break; }
+                            if (!allowed) { Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x65, 50, "Insufficient access rights"))); break; }
                             Send(stream, Ber.SearchEntry(messageId, baseDn, new[] { ("secret", new[] { _cfg.TenantSecret }) }));
-                            Send(stream, Ber.ResponseOp(0x65, 0));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x65, 0)));
                         }
                         else if (Norm(baseDn) == Norm(_cfg.AdminSecretSearchBase))
                         {
                             bool allowed = CanReadAdminSecret(boundDn);
                             Log($"EVENT=search base=admin bound={boundDn} allowed={allowed} tls={tls}");
-                            if (!allowed) { Send(stream, Ber.ResponseOp(0x65, 50, "Insufficient access rights")); break; }
+                            if (!allowed) { Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x65, 50, "Insufficient access rights"))); break; }
                             Send(stream, Ber.SearchEntry(messageId, baseDn, new[] { ("adminSecret", new[] { _cfg.AdminSecret }) }));
-                            Send(stream, Ber.ResponseOp(0x65, 0));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x65, 0)));
                         }
                         else
                         {
                             Log($"EVENT=search base=other bound={boundDn} allowed=other tls={tls}");
-                            Send(stream, Ber.ResponseOp(0x65, 0));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x65, 0)));
                         }
                         break;
                     }
@@ -375,13 +375,13 @@ public sealed class LdapServer
                         if (!CanModify(boundDn, dn, changes))
                         {
                             Log($"EVENT=modify dn={dn} bound={boundDn} result=50 tls={tls}");
-                            Send(stream, Ber.ResponseOp(0x67, 50, "Insufficient access rights"));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x67, 50, "Insufficient access rights")));
                             break;
                         }
                         int rc = ApplyChanges(dn, changes);
                         if (rc == 0) { lock (_sync) { SaveStateLocked(); } }
                         Log($"EVENT=modify dn={dn} bound={boundDn} result={rc} tls={tls} attrs={string.Join(',', changes.Select(c => c.Attribute))}");
-                        Send(stream, Ber.ResponseOp(0x67, rc));
+                        Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x67, rc)));
                         break;
                     }
                     case 0x68:
@@ -393,13 +393,13 @@ public sealed class LdapServer
                         if (!CanAdd(boundDn))
                         {
                             Log($"EVENT=add dn={dn} bound={boundDn} result=50 tls={tls}");
-                            Send(stream, Ber.ResponseOp(0x69, 50, "Insufficient access rights"));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x69, 50, "Insufficient access rights")));
                             break;
                         }
                         int rc = AddEntry(dn, attrs);
                         if (rc == 0) { lock (_sync) { SaveStateLocked(); } }
                         Log($"EVENT=add dn={dn} bound={boundDn} result={rc} tls={tls}");
-                        Send(stream, Ber.ResponseOp(0x69, rc));
+                        Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x69, rc)));
                         break;
                     }
                     case 0x42:
@@ -407,7 +407,7 @@ public sealed class LdapServer
                         return;
                     default:
                         Log($"EVENT=unsupported op=0x{opTag:X2} bound={boundDn} tls={tls}");
-                        Send(stream, Ber.ResponseOp((byte)(opTag + 1), 2, "unsupported"));
+                        Send(stream, Ber.Message(messageId, Ber.ResponseOp((byte)(opTag + 1), 2, "unsupported")));
                         break;
                 }
             }

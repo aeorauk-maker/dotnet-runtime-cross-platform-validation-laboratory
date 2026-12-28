@@ -85,18 +85,18 @@ public sealed class NtlmListener : IDisposable
                         if (baseDn.Length == 0)
                         {
                             Send(stream, Ber.RootDseResponse(messageId, "tenant.corp.example", "DC=corp,DC=example"));
-                            Send(stream, Ber.ResponseOp(0x65, 0));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x65, 0)));
                         }
                         else
                         {
-                            Send(stream, Ber.ResponseOp(0x65, 0));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x65, 0)));
                         }
                     }
                     else if (opTag == 0x60)
                     {
                         if (!Ber.TryParseBindSasl(opContent, out string mechanism, out byte[] creds) || !Ntlm.TryGetType(creds, out int ntlmType))
                         {
-                            Send(stream, Ber.ResponseOp(0x61, 49, "invalid credentials"));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 49, "invalid credentials")));
                             continue;
                         }
                         if (ntlmType == 1)
@@ -117,7 +117,7 @@ public sealed class NtlmListener : IDisposable
                                 }
                                 else
                                 {
-                                    Send(stream, Ber.ResponseOp(0x61, 49, "relay target failed"));
+                                    Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 49, "relay target failed")));
                                     break;
                                 }
                             }
@@ -158,26 +158,26 @@ public sealed class NtlmListener : IDisposable
                                         _relaySecrets.Enqueue(secret);
                                         Interlocked.Increment(ref _relayRead);
                                     }
-                                    Send(stream, Ber.ResponseOp(0x61, 0));
+                                    Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 0)));
                                     Interlocked.Exchange(ref _roundCompleted, 1);
                                     break;
                                 }
                                 else
                                 {
-                                    Send(stream, Ber.ResponseOp(0x61, 49, "invalid credentials"));
+                                    Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 49, "invalid credentials")));
                                     break;
                                 }
                             }
                             else
                             {
-                                Send(stream, Ber.ResponseOp(0x61, 0));
+                                Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 0)));
                                 Interlocked.Exchange(ref _roundCompleted, 1);
                                 break;
                             }
                         }
                         else
                         {
-                            Send(stream, Ber.ResponseOp(0x61, 49, "invalid credentials"));
+                            Send(stream, Ber.Message(messageId, Ber.ResponseOp(0x61, 49, "invalid credentials")));
                         }
                     }
                     else if (opTag == 0x42)
@@ -186,7 +186,7 @@ public sealed class NtlmListener : IDisposable
                     }
                     else
                     {
-                        Send(stream, Ber.ResponseOp((byte)(opTag + 1), 2, "unsupported"));
+                        Send(stream, Ber.Message(messageId, Ber.ResponseOp((byte)(opTag + 1), 2, "unsupported")));
                     }
                 }
             }
