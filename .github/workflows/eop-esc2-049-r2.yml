@@ -46,8 +46,8 @@ jobs:
         working-directory: r2/eop-esc2-049/src
         run: |
           set -euo pipefail
-          dotnet build Chain/R2Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../../builds/chain-rdg11 -v q --nologo
-          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../../builds/vault11 -v q --nologo
+          dotnet build Chain/R2Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../builds/chain-rdg11 -v q --nologo
+          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../builds/vault11 -v q --nologo
       - name: Run root-deployed synthetic lab (25 iterations + restart persistence)
         shell: bash
         working-directory: r2/eop-esc2-049
@@ -108,10 +108,10 @@ jobs:
         working-directory: r2/eop-esc2-049/src
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet build Chain/R2Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../../builds/chain-rdg11 -v q --nologo
-          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../../builds/vault11 -v q --nologo
-          dotnet build Matrix/R2Matrix.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../../builds/matrix-rdg11 -v q --nologo
-          dotnet build Matrix/R2Matrix.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=false -o ../../builds/matrix-rdf11 -v q --nologo
+          dotnet build Chain/R2Chain.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../builds/chain-rdg11 -v q --nologo
+          dotnet build Vault/Vault.csproj -c Release -f net11.0 -o ../builds/vault11 -v q --nologo
+          dotnet build Matrix/R2Matrix.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=true -o ../builds/matrix-rdg11 -v q --nologo
+          dotnet build Matrix/R2Matrix.csproj -c Release -f net11.0 -p:EnableRequestDelegateGenerator=false -o ../builds/matrix-rdf11 -v q --nologo
       - name: Run Windows synthetic chain lab (25 iterations + restart persistence)
         shell: pwsh
         working-directory: r2/eop-esc2-049
