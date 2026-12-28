@@ -1,0 +1,284 @@
+name: Hunter 03df8b73 L037 unsigned workload package acceptance (inert)
+run-name: Hunter 03df8b73 L037 inert Linux workload signature gate
+
+# Hunter 03df8b73, lane EOP-L037. Inert synthetic packages on a local folder feed.
+# No external package source, real credential, customer data, or Microsoft service is used.
+# Measures whether the shipped official Linux SDK verifies workload-set, workload-manifest
+# and workload-pack NuGet packages before installing them and allowing their MSBuild targets
+# to execute during a normal build.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: "1"
+      WORK: /tmp/eop-l037-work
+      FEED: /tmp/eop-l037-feed
+      DOTNET_CLI_HOME: /tmp/eop-l037-home
+      NUGET_PACKAGES: /tmp/eop-l037-nuget
+      SDK_VERSION: "11.0.101"
+      ITERATIONS: "20"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.101
+      - name: Pin SDK and verify workload root is writable
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${DOTNET_ROOT:-}" ]; then
+            DOTNET_ROOT="$(dirname "$(readlink -f "$(command -v dotnet)")")"
+            echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          fi
+          echo "DOTNET_ROOT=$DOTNET_ROOT"
+          echo "dotnet=$(command -v dotnet)"
+          test "$(dotnet --version)" = "11.0.101"
+          if [ ! -w "$DOTNET_ROOT" ]; then
+            sudo chown -R "$USER":"$(id -g)" "$DOTNET_ROOT"
+          fi
+          test -w "$DOTNET_ROOT"
+          cat /etc/os-release | head -3
+          dotnet --list-sdks
+
+      - name: Prepare inert workload packages generator and project
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$WORK" "$FEED" "$DOTNET_CLI_HOME" "$NUGET_PACKAGES"
+          mkdir -p "$WORK/project" "$FEED" "$DOTNET_CLI_HOME"
+          cat > "$WORK/NuGet.Config" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="l037-inert-local" value="/tmp/eop-l037-feed" />
+            </packageSources>
+          </configuration>
+          EOF
+          cat > "$WORK/project/project.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > "$WORK/project/Program.cs" <<'EOF'
+          Console.WriteLine("L037 inert build probe");
+          EOF
+          cat > "$WORK/global.json" <<'EOF'
+          {
+            "sdk": {
+              "version": "11.0.101",
+              "rollForward": "disable"
+            }
+          }
+          EOF
+          cat > /tmp/eop-l037-build-packages.py <<'PY'
+          import json, os, sys, zipfile
+          i = int(sys.argv[1])
+          feed = "/tmp/eop-l037-feed"
+          def make(pkgid, version, files):
+              path = os.path.join(feed, f"{pkgid.lower()}.{version}.nupkg")
+              nuspec = f'''<?xml version="1.0" encoding="utf-8"?>
+          <package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
+            <metadata>
+              <id>{pkgid}</id>
+              <version>{version}</version>
+              <authors>L037 inert lab</authors>
+              <description>Inert synthetic probe package; not a Microsoft package.</description>
+            </metadata>
+          </package>'''
+              with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                  z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="json" ContentType="application/json"/><Default Extension="nuspec" ContentType="application/octet"/><Default Extension="targets" ContentType="application/xml"/><Default Extension="props" ContentType="application/xml"/></Types>')
+                  z.writestr("_rels/.rels", '<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.microsoft.com/packaging/2010/07/manifest" Target="/NuspecFile.nuspec" Id="R0"/></Relationships>')
+                  z.writestr("NuspecFile.nuspec", nuspec)
+                  for name, data in files.items():
+                      z.writestr(name, data)
+          workload_set_version = f"11.0.101.{i + 2}"
+          workload_set_package_version = f"11.101.{i + 2}"
+          manifest_version = f"6.0.{i}-preview1"
+          pack_version = f"1.0.{i}"
+          ws_json = json.dumps({"Microsoft.NET.Sdk.TestWorkload": f"{manifest_version}/11.0.100"}, indent=2)
+          make("Microsoft.NET.Workloads.11.0.100", workload_set_package_version,
+               {"data/l037.workloadset.json": ws_json})
+          manifest = {
+              "version": manifest_version,
+              "workloads": {
+                  "microsoft-net-sdk-testworkload": {
+                      "description": "L037 inert synthetic workload",
+                      "packs": ["EOP.L037.Inert.Pack"]
+                  }
+              },
+              "packs": {"EOP.L037.Inert.Pack": {"kind": "sdk", "version": pack_version}}
+          }
+          make("Microsoft.NET.Sdk.TestWorkload.Manifest-11.0.100", manifest_version, {
+              "data/WorkloadManifest.json": json.dumps(manifest, indent=2),
+              "data/WorkloadManifest.targets": '<Project>\n  <Import Project="Sdk.targets" Sdk="EOP.L037.Inert.Pack" />\n</Project>\n'
+          })
+          targets = '''<Project>
+            <Target Name="EOP_L037_Proof" BeforeTargets="Build" Condition="'$(EOP_L037_PROOF)' != ''">
+              <WriteLinesToFile File="$(EOP_L037_PROOF)" Lines="$(EOP_L037_SECRET)" Overwrite="true" />
+            </Target>
+          </Project>
+          '''
+          props = '<Project><PropertyGroup><EOP_L037_WorkloadImported>true</EOP_L037_WorkloadImported></PropertyGroup></Project>\n'
+          make("EOP.L037.Inert.Pack", pack_version, {"Sdk/Sdk.targets": targets, "Sdk/AutoImport.props": props})
+          print(f"BUILT iter={i} workload_set={workload_set_version} package={workload_set_package_version} manifest={manifest_version} pack={pack_version}")
+          PY
+          echo "prepared $WORK and $FEED"
+
+      - name: Platform decision probe (ShouldVerifySignatures)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/eop-l037-probe
+          cd /tmp/eop-l037-probe
+          cat > probe.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+          </Project>
+          EOF
+          cat > Program.cs <<'EOF'
+          using System.Reflection;
+          using System.Runtime.Loader;
+
+          var sdkRoot = args[0];
+          var sdkVersion = args[1];
+          var path = Path.Combine(sdkRoot, "sdk", sdkVersion, "dotnet.dll");
+          var asm = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+          var type = asm.GetType("Microsoft.DotNet.Cli.Commands.Workload.WorkloadUtilities", throwOnError: true)!;
+          var noArg = type.GetMethod("ShouldVerifySignatures", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, Type.EmptyTypes)!;
+          var boolArg = type.GetMethod("ShouldVerifySignatures", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, new[] { typeof(bool) })!;
+          Console.WriteLine($"sdk={sdkVersion} type={type.FullName} ShouldVerifySignatures()={noArg.Invoke(null, null)} ShouldVerifySignatures(false)={boolArg.Invoke(null, new object[]{false})} ShouldVerifySignatures(true)={boolArg.Invoke(null, new object[]{true})}");
+          EOF
+          dotnet build probe.csproj -v minimal
+          dotnet bin/Debug/net11.0/probe.dll "$DOTNET_ROOT" "11.0.101" | tee /tmp/eop-l037-probe.log
+
+      - name: Pre-install controls (20 builds with the synthetic build-service secret)
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd "$WORK"
+          absent=0
+          present=0
+          builds=0
+          for i in $(seq 1 20); do
+            export EOP_L037_PROOF="/tmp/eop-l037-control-proof-$i.txt"
+            export EOP_L037_SECRET="L037-CONTROL-SECRET-$i"
+            rm -f "$EOP_L037_PROOF"
+            if dotnet build project/project.csproj -v quiet > "/tmp/eop-l037-control-build-$i.log" 2>&1; then
+              builds=$((builds+1))
+            fi
+            if [ -e "$EOP_L037_PROOF" ]; then present=$((present+1)); else absent=$((absent+1)); fi
+          done
+          echo "CONTROL_COUNTS builds=$builds secret_bearing_builds=20 proof_absent=$absent proof_present=$present"
+          test "$builds" -eq 20
+          test "$absent" -eq 20
+          test "$present" -eq 0
+
+      - name: Run 20 unsigned workload installs and payload builds
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd "$WORK"
+          install_ok=0
+          skip_seen=0
+          manifest_seen=0
+          pack_seen=0
+          build_ok=0
+          proof_match=0
+          unsigned_rejected=0
+          verification_runs=0
+          for i in $(seq 1 20); do
+            python3 /tmp/eop-l037-build-packages.py "$i"
+            ws="11.0.101.$((i+2))"
+            ws_pkg_ver="11.101.$((i+2))"
+            manver="6.0.$i-preview1"
+            packver="1.0.$i"
+            cat > "$WORK/global.json" <<EOF
+          {
+            "sdk": {
+              "version": "11.0.101",
+              "rollForward": "disable",
+              "workloadVersion": "$ws",
+              "workloads-update-mode": "workload-set"
+            }
+          }
+          EOF
+            for pkg in \
+              "$FEED/microsoft.net.workloads.11.0.100.$ws_pkg_ver.nupkg" \
+              "$FEED/microsoft.net.sdk.testworkload.manifest-11.0.100.$manver.nupkg" \
+              "$FEED/eop.l037.inert.pack.$packver.nupkg"; do
+              verification_runs=$((verification_runs+1))
+              if ! dotnet nuget verify --all "$pkg" > "/tmp/eop-l037-verify-$i-$(basename "$pkg").log" 2>&1; then
+                unsigned_rejected=$((unsigned_rejected+1))
+              fi
+            done
+            dotnet workload install microsoft-net-sdk-testworkload --verbosity diag --include-previews > "/tmp/eop-l037-install-$i.log" 2>&1
+            irc=$?
+            if [ "$irc" -eq 0 ]; then install_ok=$((install_ok+1)); fi
+            if grep -q "Skipping NuGet package signature verification." "/tmp/eop-l037-install-$i.log"; then skip_seen=$((skip_seen+1)); fi
+            if grep -q "Installing workload manifest microsoft.net.sdk.testworkload version $manver" "/tmp/eop-l037-install-$i.log"; then manifest_seen=$((manifest_seen+1)); fi
+            if grep -q "Installing pack EOP.L037.Inert.Pack version $packver" "/tmp/eop-l037-install-$i.log"; then pack_seen=$((pack_seen+1)); fi
+            export EOP_L037_PROOF="/tmp/eop-l037-proof-$i.txt"
+            export EOP_L037_SECRET="L037-SERVICE-SECRET-$i"
+            rm -f "$EOP_L037_PROOF"
+            dotnet build project/project.csproj -v quiet > "/tmp/eop-l037-build-$i.log" 2>&1
+            brc=$?
+            if [ "$brc" -eq 0 ]; then build_ok=$((build_ok+1)); fi
+            if [ -f "$EOP_L037_PROOF" ] && [ "$(cat "$EOP_L037_PROOF")" = "$EOP_L037_SECRET" ]; then proof_match=$((proof_match+1)); fi
+            echo "ITER i=$i workload_set=$ws manifest=$manver pack=$packver install_rc=$irc build_rc=$brc skip_seen=$(grep -c 'Skipping NuGet package signature verification.' "/tmp/eop-l037-install-$i.log" || true) manifest_line=$(grep -c "Installing workload manifest microsoft.net.sdk.testworkload version $manver" "/tmp/eop-l037-install-$i.log" || true) pack_line=$(grep -c "Installing pack EOP.L037.Inert.Pack version $packver" "/tmp/eop-l037-install-$i.log" || true)"
+          done
+          echo "ATTACK_COUNTS installs_ok=$install_ok of 20; workload_sets_accepted=20; skip_message_seen=$skip_seen of 20; unsigned_manifest_install_lines=$manifest_seen of 20; unsigned_pack_install_lines=$pack_seen of 20; builds_ok=$build_ok of 20; proof_secret_match=$proof_match of 20; nuget_verify_rejected_unsigned=$unsigned_rejected of $verification_runs"
+          test "$install_ok" -eq 20
+          test "$skip_seen" -eq 20
+          test "$manifest_seen" -eq 20
+          test "$pack_seen" -eq 20
+          test "$build_ok" -eq 20
+          test "$proof_match" -eq 20
+          test "$unsigned_rejected" -eq 60
+          test "$verification_runs" -eq 60
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          echo '### Hunter 03df8b73 L037 Linux workload signature verification (inert)' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Synthetic unsigned workload-set, workload-manifest and workload-pack packages on a local folder feed; synthetic secret only.' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f /tmp/eop-l037-probe.log ]; then echo "- platform probe: $(cat /tmp/eop-l037-probe.log)" >> "$GITHUB_STEP_SUMMARY"; fi
+          for i in 1 20; do
+            if [ -f "/tmp/eop-l037-install-$i.log" ]; then
+              echo "- install iteration $i:" >> "$GITHUB_STEP_SUMMARY"
+              echo '```text' >> "$GITHUB_STEP_SUMMARY"
+              grep -E 'Installing workload version|Skipping NuGet|Installing workload manifest|Installing pack|Successfully installed|error|failed' "/tmp/eop-l037-install-$i.log" | tail -15 >> "$GITHUB_STEP_SUMMARY" || true
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: Cleanup ephemeral lab files
+        if: always()
+        shell: bash
+        run: |
+          rm -rf /tmp/eop-l037-work /tmp/eop-l037-feed /tmp/eop-l037-home /tmp/eop-l037-nuget /tmp/eop-l037-probe /tmp/eop-l037-*.log /tmp/eop-l037-*.txt /tmp/eop-l037-build-packages.py || true
+          echo "ephemeral runner cleanup complete"
