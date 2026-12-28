@@ -13,9 +13,9 @@ using System.Text.Json;
 if (args.Length > 0 && args[0] == "chain-only")
 {
     using var httpOnly = new MiniAiaServer();
-    var bundle = CreateChain(httpOnly, "chain-only-1", includeAia: true);
-    using var leaf = bundle.Client;
-    using var root = bundle.Root;
+    var custom = CreateChain(httpOnly, "chain-custom", includeAia: true);
+    using var leaf = custom.Client;
+    using var root = custom.Root;
     foreach (var disable in new[] { true, false })
     {
         using var chain = new X509Chain();
@@ -24,7 +24,18 @@ if (args.Length > 0 && args[0] == "chain-only")
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         chain.ChainPolicy.CustomTrustStore.Add(root);
         var ok = chain.Build(leaf);
-        Console.WriteLine($"CHAIN_ONLY disable={disable} build={ok} fetches={httpOnly.CountFor("chain-only-1")} status={string.Join(',', chain.ChainStatus.Select(s => s.Status))}");
+        Console.WriteLine($"CHAIN_CUSTOM disable={disable} build={ok} fetches={httpOnly.CountFor("chain-custom")} status={string.Join(',', chain.ChainStatus.Select(s => s.Status))}");
+    }
+    var def = CreateChain(httpOnly, "chain-default", includeAia: true);
+    using var defLeaf = def.Client;
+    using var defRoot = def.Root;
+    foreach (var disable in new[] { true, false })
+    {
+        using var chain = new X509Chain();
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.DisableCertificateDownloads = disable;
+        var ok = chain.Build(defLeaf);
+        Console.WriteLine($"CHAIN_DEFAULT disable={disable} build={ok} fetches={httpOnly.CountFor("chain-default")} status={string.Join(',', chain.ChainStatus.Select(s => s.Status))}");
     }
     return;
 }
@@ -42,13 +53,14 @@ using var serverCert = CreateServerCert();
 var results = new Dictionary<string, object>();
 var allExpected = true;
 
-var arms = new (string Arm, bool UseCallback, bool DisableDownloads, bool IncludeAia, int Iterations)[]
+var arms = new (string Arm, bool UseCallback, bool DisableDownloads, bool IncludeAia, int Iterations, bool RequireClientCert)[]
 {
-    ("armA-cb", true, false, true, 20),      // default chain policy + permissive app callback
-    ("armB-default", false, false, true, 20), // stock server, default validation (handshake fails)
-    ("armC-nodl-cb", true, true, true, 20),   // control: custom policy disables downloads + callback
-    ("armD-nodl", false, true, true, 20),     // control: custom policy disables downloads, stock validation
-    ("armE-noaia", true, false, false, 5),    // control: client cert with no AIA extension
+    ("armA-cb", true, false, true, 20, true),      // default chain policy + permissive app callback
+    ("armB-default", false, false, true, 20, true), // stock server, default validation (handshake fails)
+    ("armC-nodl-cb", true, true, true, 20, true),   // control: custom policy disables downloads + callback
+    ("armD-nodl", false, true, true, 20, true),     // control: custom policy disables downloads, stock validation
+    ("armE-noaia", true, false, false, 5, true),    // control: client cert with no AIA extension
+    ("armF-noreq", false, false, true, 5, false),   // control: server does not request a client cert
 };
 
 foreach (var arm in arms)
@@ -72,7 +84,7 @@ foreach (var arm in arms)
             }
             : null;
 
-        var outcome = await RunQuicArm(serverCert, clientCert, policy, callback);
+        var outcome = await RunQuicArm(serverCert, clientCert, policy, callback, arm.RequireClientCert);
         var fetches = http.CountFor(id);
         if (outcome == "CONNECTED") connected++; else failed++;
         if (fetches > 0) fetch++; else noFetch++;
@@ -101,6 +113,7 @@ foreach (var arm in arms)
         "armC-nodl-cb" => connected == arm.Iterations && noFetch == arm.Iterations && observedTrue == arm.Iterations,
         "armD-nodl" => failed == arm.Iterations && noFetch == arm.Iterations,
         "armE-noaia" => connected == arm.Iterations && noFetch == arm.Iterations,
+        "armF-noreq" => connected == arm.Iterations && noFetch == arm.Iterations,
         _ => false
     };
     Console.WriteLine($"ARM {arm.Arm} {JsonSerializer.Serialize(armSummary)}");
@@ -119,7 +132,7 @@ Console.WriteLine(allExpected ? "VERDICT=CONFIRMED_QUIC_AIA_FETCH" : "VERDICT=UN
 Console.WriteLine("DONE");
 Environment.ExitCode = allExpected ? 0 : 3;
 
-static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificate2 clientCert, X509ChainPolicy? policy, RemoteCertificateValidationCallback? callback)
+static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificate2 clientCert, X509ChainPolicy? policy, RemoteCertificateValidationCallback? callback, bool requireClientCert)
 {
     var protocol = new SslApplicationProtocol("eop-l027-aia");
     var serverOptions = new QuicServerConnectionOptions
@@ -130,7 +143,7 @@ static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificat
         {
             ServerCertificate = serverCert,
             ApplicationProtocols = new List<SslApplicationProtocol> { protocol },
-            ClientCertificateRequired = true,
+            ClientCertificateRequired = requireClientCert,
             CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             CertificateChainPolicy = policy,
             RemoteCertificateValidationCallback = callback
@@ -154,6 +167,7 @@ static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificat
     await using (listener)
     {
         var acceptTask = listener.AcceptConnectionAsync().AsTask();
+        var clientContext = SslStreamCertificateContext.Create(clientCert, additionalCertificates: null, offline: true);
         var clientOptions = new QuicClientConnectionOptions
         {
             DefaultCloseErrorCode = 0xE025,
@@ -163,7 +177,7 @@ static async Task<string> RunQuicArm(X509Certificate2 serverCert, X509Certificat
             {
                 TargetHost = "localhost",
                 ApplicationProtocols = new List<SslApplicationProtocol> { protocol },
-                ClientCertificates = new X509CertificateCollection { clientCert },
+                ClientCertificateContext = clientContext,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                 RemoteCertificateValidationCallback = (_, _, _, _) => true,
                 CertificateChainPolicy = new X509ChainPolicy { RevocationMode = X509RevocationMode.NoCheck, DisableCertificateDownloads = true }
