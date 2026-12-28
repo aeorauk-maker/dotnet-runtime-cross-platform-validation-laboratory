@@ -59,6 +59,7 @@ write(os.path.join(ROOT, "ssh", "sshd_config"),
       "PubkeyAuthentication yes\n"
       "UsePAM no\n"
       "StrictModes no\n"
+      "PerSourcePenalties no\n"
       "LogLevel VERBOSE\n", 0o600)
 hostkey = os.path.join(ROOT, "ssh", "host_ed25519")
 if not os.path.exists(hostkey):

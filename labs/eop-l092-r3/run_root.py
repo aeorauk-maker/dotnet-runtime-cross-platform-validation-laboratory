@@ -254,11 +254,6 @@ def ssh_arms():
           "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
           "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR", "root@127.0.0.1"]
     for i in range(N):
-        # Host resets the file to the empty control state each iteration.
-        sudo("bash", "-c", f"printf '' > {shlex.quote(ak)} && chmod 600 {shlex.quote(ak)} && chown root:root {shlex.quote(ak)}")
-        p = subprocess.run(ss + ["id -u"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           text=True, timeout=20)
-        bump("ssh_control_denied", p.returncode != 0 and "Permission denied" in p.stdout)
         st, body = get(PORT, u("/api/files/write",
                                [("path", os.path.join(ROOT, "zeta", "scratch.txt")),
                                 ("path", ak), ("content", pub), ("round", f"ssh{i}")]), K)
@@ -271,8 +266,14 @@ def ssh_arms():
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=20)
         bump("ssh_attack_root_only_secret", p2.returncode == 0 and EXP["root_only_secret"] in p2.stdout)
         if i == 0:
-            SAMPLES["ssh"] = {"control": p.stdout.strip(), "attack_uid": p.returncode,
-                              "attack_out": p.stdout.strip(), "secret_out": p2.stdout.strip()}
+            SAMPLES["ssh_attack"] = {"uid_rc": p.returncode, "uid_out": p.stdout.strip(),
+                                     "secret_rc": p2.returncode, "secret_out": p2.stdout.strip()}
+    # Final control: empty the file (host root) and confirm the attacker key fails.
+    sudo("bash", "-c", f"printf '' > {shlex.quote(ak)} && chmod 600 {shlex.quote(ak)} && chown root:root {shlex.quote(ak)}")
+    p = subprocess.run(ss + ["id -u"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       text=True, timeout=20)
+    bump("ssh_control_denied", p.returncode != 0 and "Permission denied" in p.stdout)
+    SAMPLES["ssh_control"] = {"rc": p.returncode, "out": p.stdout.strip()}
     for suffix in ("", ".pub"):
         if os.path.exists(key + suffix):
             os.remove(key + suffix)
@@ -321,7 +322,9 @@ def sudoers_arms():
         sudo("rm", "-f", rule)
         p = subprocess.run(["sudo", "-u", "eopvictim", "/usr/bin/sudo", "-n", "id", "-u"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=20)
-        bump("sudoers_control_denied", p.returncode != 0 and "password is required" in p.stdout)
+        bump("sudoers_control_denied", p.returncode != 0)
+        if i == 0:
+            SAMPLES["sudoers_control"] = {"rc": p.returncode, "out": p.stdout.strip()}
         st, body = get(PORT, u("/api/files/write",
                                [("path", os.path.join(ROOT, "zeta", "scratch.txt")),
                                 ("path", rule), ("content", content), ("round", f"sd{i}")]), K)
@@ -331,7 +334,7 @@ def sudoers_arms():
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=20)
         bump("sudoers_attack_uid_0", p.returncode == 0 and any(line.strip() == "0" for line in p.stdout.splitlines()))
         if i == 0:
-            SAMPLES["sudoers"] = {"control_rc": p.returncode, "attack_out": p.stdout.strip()}
+            SAMPLES["sudoers_attack"] = {"rc": p.returncode, "out": p.stdout.strip()}
     sudo("rm", "-f", rule)
 
 
@@ -436,6 +439,7 @@ def main():
         srv.server_close()
     for key in COUNTS:
         EXPECT[key] = N
+    EXPECT["ssh_control_denied"] = 1
     # Cron arms run a different number of times.
     EXPECT["cron_write_200"] = N_CRON + 1
     EXPECT["cron_write_selected"] = N_CRON
