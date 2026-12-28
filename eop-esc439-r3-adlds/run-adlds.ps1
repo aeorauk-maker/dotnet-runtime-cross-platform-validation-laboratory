@@ -25,6 +25,8 @@ $SecurePort = 11636
 $AllowedHost = 'tenant.corp.example'
 $Suffix = '.corp.example'
 $AttackSimple = "127.0.0.1:$SimplePort" + [char]0 + $AllowedHost
+$AdldsSvcUser = 'eop439adlds'
+$AdldsSvcPw = 'SYNTH-ADLDS-SVCACCT-' + [Guid]::NewGuid().ToString('N') + '!aA1'
 $InstanceName = 'EOP439LDS'
 $AdldsService = 'ADAM_EOP439LDS'
 $ServiceBase = 'EopEsc439AdldsB'
@@ -228,7 +230,13 @@ try {
     $cerPath = Join-Path $Root 'protected\adlds.cer'
     Export-Certificate -Cert $script:Cert -FilePath $cerPath | Out-Null
     Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
-    Say "LAB_CERT thumbprint=$($script:Cert.Thumbprint) subject=$($script:Cert.Subject) rootTrusted=True"
+    if (Get-LocalUser -Name $AdldsSvcUser -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $AdldsSvcUser -ErrorAction SilentlyContinue | Out-Null }
+    New-LocalUser -Name $AdldsSvcUser -Password (ConvertTo-SecureString $AdldsSvcPw -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-439 R3 synthetic AD LDS service account' | Out-Null
+    $adldsSvcSid = (Get-LocalUser -Name $AdldsSvcUser).SID.Value
+    foreach ($kd in @('C:\ProgramData\Microsoft\Crypto\Keys', 'C:\ProgramData\Microsoft\Crypto\RSA\MachineKeys')) {
+        if (Test-Path $kd) { & icacls.exe $kd '/grant' "*$adldsSvcSid`:(OI)(CI)R" /T /C | Out-Null }
+    }
+    Say "LAB_CERT thumbprint=$($script:Cert.Thumbprint) subject=$($script:Cert.Subject) rootTrusted=True adldsServiceSid=$adldsSvcSid"
 
     $comp = $env:COMPUTERNAME
     $answer = @"
@@ -241,7 +249,12 @@ LocalSSLPortToListenOn=$SecurePort
 NewApplicationPartitionToCreate=$BaseDn
 DataFilesPath=$Root\data
 LogFilesPath=$Root\logs
+ServiceAccount=$comp\$AdldsSvcUser
+ServicePassword=$AdldsSvcPw
+AddPermissionsToServiceAccount=Yes
 Administrator=$comp\$env:USERNAME
+SourceUserName=$comp\$AdldsSvcUser
+SourcePassword=$AdldsSvcPw
 ImportLDIFFiles="MS-User.LDF"
 "@
     $answerPath = Join-Path $Root 'answer.txt'
@@ -250,7 +263,7 @@ ImportLDIFFiles="MS-User.LDF"
     if (-not $p.WaitForExit(300000)) { Say 'ADAMINSTALL_TIMEOUT'; try { $p.Kill() } catch { }; throw 'ADAMInstall timed out' }
     Say "ADAMINSTALL_EXIT=$($p.ExitCode)"
     $reg = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\ADAM_Installer_Results'
-    if (Test-Path $reg) { Get-ItemProperty $reg -ErrorAction SilentlyContinue | ForEach-Object { Say "ADAMINSTALL_REG $($_.PSObject.Properties | Where-Object { $_.Name -like 'ADAM*' } | ForEach-Object { $_.Name + '=' + $_.Value } | Out-String)" } }
+    if (Test-Path $reg) { Get-ItemProperty $reg -ErrorAction SilentlyContinue | ForEach-Object { $_.PSObject.Properties | Where-Object { $_.Name -like 'ADAM*' } | ForEach-Object { Say "ADAMINSTALL_REG $($_.Name)=$($_.Value)" } } }
     if (-not (Service-Present $AdldsService)) { throw "AD LDS instance service $AdldsService missing" }
     $svc = Get-Service -Name $AdldsService
     Say "ADLDS_INSTANCE_SERVICE=$AdldsService status=$($svc.Status) shell=$env:USERNAME"
@@ -396,11 +409,12 @@ ImportLDIFFiles="MS-User.LDF"
     try { if ($HostsOriginal -ne $null) { [IO.File]::WriteAllText($HostsPath, $HostsOriginal); Say "HOSTS_RESTORED=$([bool](-not ((Get-Content -Path $HostsPath -Raw -ErrorAction SilentlyContinue) -match 'EOP-439-R3-ADLDS')))" } } catch { }
     if ($script:Cert) { try { Remove-Item -Path ("Cert:\LocalMachine\My\" + $script:Cert.Thumbprint) -Force -ErrorAction SilentlyContinue } catch { }; try { Remove-Item -Path ("Cert:\LocalMachine\Root\" + $script:Cert.Thumbprint) -Force -ErrorAction SilentlyContinue } catch { }; Say "CERT_CLEANED thumbprint=$($script:Cert.Thumbprint)" }
     try { if (Get-LocalUser -Name $Member -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $Member -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-LocalUser -Name $AdldsSvcUser -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $AdldsSvcUser -ErrorAction SilentlyContinue | Out-Null } } catch { }
     try { if ($memberSid) { Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -eq $memberSid -or $_.LocalPath -like "*\$Member" } | ForEach-Object { try { Remove-CimInstance -InputObject $_ -ErrorAction SilentlyContinue } catch { } } } } catch { }
     try { & (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe') build-server shutdown 2>$null | Out-Null } catch { }
     try { Remove-Item -Recurse -Force -Path $Root -ErrorAction SilentlyContinue } catch { }
     $profilePath = Join-Path 'C:\Users' $Member
     for ($i = 0; $i -lt 6; $i++) { if (-not (Test-Path $profilePath)) { break }; Remove-Item -Recurse -Force -Path $profilePath -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
-    Say "CLEANUP user_exists=$([bool](Get-LocalUser -Name $Member -ErrorAction SilentlyContinue)) dir_exists=$(Test-Path $Root) broker_services=$((@("$ServiceBase 11","$ServiceBase 10") | ForEach-Object { $_ -replace ' ',''} | Where-Object { Service-Present $_ }).Count) hosts_tag=$([bool]((Get-Content -Path $HostsPath -Raw -ErrorAction SilentlyContinue) -match 'EOP-439-R3-ADLDS')) cert_in_my=$([bool](Get-ChildItem 'Cert:\LocalMachine\My' -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like 'EOP-439 R3 AD LDS*' })) adlds_service_stopped=$(-not [bool](Get-Service -Name $AdldsService -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' })) adlds_instance_files_removed=$(-not (Test-Path $Root)) adlds_feature_installed_by_run=$($script:AdldsInstalledByThisRun) ephemeral_runner=True"
+    Say "CLEANUP user_exists=$([bool](Get-LocalUser -Name $Member -ErrorAction SilentlyContinue)) dir_exists=$(Test-Path $Root) broker_services=$((@("$ServiceBase 11","$ServiceBase 10") | ForEach-Object { $_ -replace ' ',''} | Where-Object { Service-Present $_ }).Count) hosts_tag=$([bool]((Get-Content -Path $HostsPath -Raw -ErrorAction SilentlyContinue) -match 'EOP-439-R3-ADLDS')) cert_in_my=$([bool](Get-ChildItem 'Cert:\LocalMachine\My' -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like 'EOP-439 R3 AD LDS*' })) adlds_service_stopped=$(-not [bool](Get-Service -Name $AdldsService -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' })) adlds_instance_files_removed=$(-not (Test-Path $Root)) adlds_feature_installed_by_run=$($script:AdldsInstalledByThisRun) adlds_svc_user_exists=$([bool](Get-LocalUser -Name $AdldsSvcUser -ErrorAction SilentlyContinue)) ephemeral_runner=True"
     if ($script:Failed) { exit 1 }
 }
