@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "pjvWjooQcvE=",
+  "success": true,
+  "projectFilePath": "/tmp/eopr2clone/eop976r2/src/proofsvc/Eop976R2.ProofSvc.csproj",
+  "expectedPackageFiles": [
+    "/Users/intelligence/.nuget/packages/system.diagnostics.eventlog/11.0.1/system.diagnostics.eventlog.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.serviceprocess.servicecontroller/11.0.1/system.serviceprocess.servicecontroller.11.0.1.nupkg.sha512"
+  ],
+  "logs": []
+}

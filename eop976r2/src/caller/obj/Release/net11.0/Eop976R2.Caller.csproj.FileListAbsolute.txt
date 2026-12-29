@@ -1,0 +1,11 @@
+/private/tmp/eopr2clone/eop976r2/src/caller/bin/Release/net11.0/Eop976R2.Caller
+/private/tmp/eopr2clone/eop976r2/src/caller/bin/Release/net11.0/Eop976R2.Caller.dll
+/private/tmp/eopr2clone/eop976r2/src/caller/bin/Release/net11.0/Eop976R2.Caller.pdb
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/Eop976R2.Caller.csproj.AssemblyReference.cache
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/Eop976R2.Caller.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/Eop976R2.Caller.AssemblyInfoInputs.cache
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/Eop976R2.Caller.AssemblyInfo.cs
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/Eop976R2.Caller.csproj.CoreCompileInputs.cache
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/Eop976R2.Caller.dll
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/refint/Eop976R2.Caller.dll
+/private/tmp/eopr2clone/eop976r2/src/caller/obj/Release/net11.0/Eop976R2.Caller.pdb

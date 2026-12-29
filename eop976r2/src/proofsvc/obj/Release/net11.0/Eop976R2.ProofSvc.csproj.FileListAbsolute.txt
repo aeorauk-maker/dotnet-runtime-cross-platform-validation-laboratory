@@ -1,0 +1,11 @@
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/bin/Release/net11.0/Eop976R2.ProofSvc
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/bin/Release/net11.0/Eop976R2.ProofSvc.dll
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/bin/Release/net11.0/Eop976R2.ProofSvc.pdb
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/Eop976R2.ProofSvc.csproj.AssemblyReference.cache
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/Eop976R2.ProofSvc.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/Eop976R2.ProofSvc.AssemblyInfoInputs.cache
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/Eop976R2.ProofSvc.AssemblyInfo.cs
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/Eop976R2.ProofSvc.csproj.CoreCompileInputs.cache
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/Eop976R2.ProofSvc.dll
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/refint/Eop976R2.ProofSvc.dll
+/private/tmp/eopr2clone/eop976r2/src/proofsvc/obj/Release/net11.0/Eop976R2.ProofSvc.pdb

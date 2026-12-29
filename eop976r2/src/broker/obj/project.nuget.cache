@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "dgSpecHash": "mlA/1ot4C4k=",
+  "success": true,
+  "projectFilePath": "/tmp/eopr2clone/eop976r2/src/broker/Eop976R2.Broker.csproj",
+  "expectedPackageFiles": [
+    "/Users/intelligence/.nuget/packages/system.codedom/11.0.1/system.codedom.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.diagnostics.eventlog/11.0.1/system.diagnostics.eventlog.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.management/11.0.1/system.management.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.serviceprocess.servicecontroller/11.0.1/system.serviceprocess.servicecontroller.11.0.1.nupkg.sha512"
+  ],
+  "logs": []
+}

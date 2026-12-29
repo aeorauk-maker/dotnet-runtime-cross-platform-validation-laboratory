@@ -1,0 +1,9 @@
+/private/tmp/eopr2clone/eop976r2/src/hookattack/bin/Release/net6.0/Eop976R2.HookAttack.dll
+/private/tmp/eopr2clone/eop976r2/src/hookattack/bin/Release/net6.0/Eop976R2.HookAttack.pdb
+/private/tmp/eopr2clone/eop976r2/src/hookattack/obj/Release/net6.0/Eop976R2.HookAttack.GeneratedMSBuildEditorConfig.editorconfig
+/private/tmp/eopr2clone/eop976r2/src/hookattack/obj/Release/net6.0/Eop976R2.HookAttack.AssemblyInfoInputs.cache
+/private/tmp/eopr2clone/eop976r2/src/hookattack/obj/Release/net6.0/Eop976R2.HookAttack.AssemblyInfo.cs
+/private/tmp/eopr2clone/eop976r2/src/hookattack/obj/Release/net6.0/Eop976R2.HookAttack.csproj.CoreCompileInputs.cache
+/private/tmp/eopr2clone/eop976r2/src/hookattack/obj/Release/net6.0/Eop976R2.HookAttack.dll
+/private/tmp/eopr2clone/eop976r2/src/hookattack/obj/Release/net6.0/refint/Eop976R2.HookAttack.dll
+/private/tmp/eopr2clone/eop976r2/src/hookattack/obj/Release/net6.0/Eop976R2.HookAttack.pdb

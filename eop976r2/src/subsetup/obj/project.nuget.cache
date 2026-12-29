@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "sB74UtbqIPw=",
+  "success": true,
+  "projectFilePath": "/tmp/eopr2clone/eop976r2/src/subsetup/Eop976R2.SubSetup.csproj",
+  "expectedPackageFiles": [
+    "/Users/intelligence/.nuget/packages/system.codedom/11.0.1/system.codedom.11.0.1.nupkg.sha512",
+    "/Users/intelligence/.nuget/packages/system.management/11.0.1/system.management.11.0.1.nupkg.sha512"
+  ],
+  "logs": []
+}
