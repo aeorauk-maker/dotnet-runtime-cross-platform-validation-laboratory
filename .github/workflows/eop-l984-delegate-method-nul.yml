@@ -1,0 +1,47 @@
+name: EOP-L984 Delegate method-name NUL
+on:
+  push:
+    branches:
+      - eop-l984-delegate-method-nul-20261229
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.101
+            10.0.405
+      - name: Versions
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          whoami
+          [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+      - name: Run net11
+        shell: pwsh
+        run: |
+          Set-Location eop-l984-delegate
+          dotnet run -c Release -f net11.0 -- --all *> "$env:RUNNER_TEMP\eop-l984-win-net11.log"
+          $rc = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP\eop-l984-win-net11.log"
+          exit $rc
+      - name: Run net10
+        shell: pwsh
+        run: |
+          Set-Location eop-l984-delegate
+          dotnet run -c Release -f net10.0 -- --all *> "$env:RUNNER_TEMP\eop-l984-win-net10.log"
+          $rc = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP\eop-l984-win-net10.log"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eop-l984-delegate-logs
+          path: ${{ runner.temp }}/eop-l984-win-*.log
