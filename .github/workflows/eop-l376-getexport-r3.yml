@@ -139,8 +139,8 @@ jobs:
             $b = $baseMap[$tag]
             $hosts = @(
               @{N="Eop549R3H${tag}G";    Port=$b;   Guard='exact';    Api='getexport';    Extra=@()},
-              @{N="Eop549R3H${tag}T";    Port=$b+1; Guard='exact';    Api='trygetexport'; Extra=@()},
-              @{N="Eop549R3H${tag}Hard"; Port=$b+2; Guard='hardened'; Api='getexport';    Extra=@()}
+              @{N="Eop549R3H${tag}Hard"; Port=$b+1; Guard='hardened'; Api='getexport';    Extra=@()},
+              @{N="Eop549R3H${tag}T";    Port=$b+2; Guard='exact';    Api='trygetexport'; Extra=@()}
             )
             if ($tag -eq '10' -or $tag -eq '12') {
               $hosts += @(
@@ -485,8 +485,8 @@ jobs:
               8) b=5600 ;; 9) b=5610 ;; 10) b=5620 ;; 11) b=5630 ;; 12) b=5640 ;;
             esac
             start_host "$tag" "$b"       exact    getexport    "host${tag}-get"
-            start_host "$tag" "$((b+1))" exact    trygetexport "host${tag}-try"
-            start_host "$tag" "$((b+2))" hardened getexport    "host${tag}-hard"
+            start_host "$tag" "$((b+1))" hardened getexport    "host${tag}-hard"
+            start_host "$tag" "$((b+2))" exact    trygetexport "host${tag}-try"
             ports="$ports $b $((b+1)) $((b+2))"
             if [ "$tag" = "10" ] || [ "$tag" = "12" ]; then
               start_host "$tag" "$((b+3))" escape      getexport "host${tag}-escape"
