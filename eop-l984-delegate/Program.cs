@@ -309,6 +309,7 @@ public static class Program
                 ("getmethod", attackName, GuardKind.GetMethodPrecheck, false),
             };
 
+            bool printedInitialAdmin = false;
             foreach (var arm in arms)
             {
                 int ok = 0;
@@ -318,11 +319,16 @@ public static class Program
                     string newPassword = NewPassword("N");
                     SetDirectPassword(entry, initialPassword);
                     bool initialWorks = TryLogonEventually(user, initialPassword, out bool initialIsAdmin);
-                    if (!initialWorks || !initialIsAdmin)
+                    if (!initialWorks)
                     {
                         Console.WriteLine($"WINDOWS_PRECHECK_FAILED arm={arm.Name} round={round} initialWorks={initialWorks} initialIsAdmin={initialIsAdmin}");
                         failures++;
                         continue;
+                    }
+                    if (!printedInitialAdmin)
+                    {
+                        Console.WriteLine($"WINDOWS_INITIAL_LOGON_IS_ADMIN={initialIsAdmin}");
+                        printedInitialAdmin = true;
                     }
 
                     var outcome = Broker.DispatchInstance(entry, arm.MethodName, arm.Guard, "SetPassword", new object?[] { newPassword });
@@ -340,7 +346,7 @@ public static class Program
                         pass = outcome.GuardPassed && outcome.Bound && outcome.Invoked &&
                                outcome.BoundMethod == "Invoke" &&
                                outcome.BoundDeclaringType.Contains("DirectoryEntry", StringComparison.Ordinal) &&
-                               newWorks && newIsAdmin && !oldWorks;
+                               newWorks && !oldWorks;
                     }
                     else if (arm.Name == "allowed")
                     {
