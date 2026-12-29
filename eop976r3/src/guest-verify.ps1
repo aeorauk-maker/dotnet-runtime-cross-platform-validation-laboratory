@@ -85,7 +85,11 @@ function Set-FreshSubscription {
     return 'fresh-binding-created'
 }
 
-$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
+$boot = $null
+for ($bt = 0; $bt -lt 30; $bt++) {
+    try { $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime(); break } catch { Start-Sleep -Seconds 3 }
+}
+if ($null -eq $boot) { throw 'guest boot time unavailable' }
 $now = (Get-Date).ToUniversalTime()
 $summary = [ordered]@{
     label = 'EOP-976 R3 nested guest verification ' + $Phase

@@ -67,13 +67,17 @@ function Copy-IfExists([string]$src, [string]$dstName) {
 }
 
 Log '=== EOP-976 R3 guest preboot start ==='
+$lastBootText = ''
+for ($bt = 0; $bt -lt 30; $bt++) {
+    try { $lastBootText = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToString('o'); break } catch { Start-Sleep -Seconds 3 }
+}
 $summary = [ordered]@{
     label = 'EOP-976 R3 nested guest preboot'
     startedAt = (Get-Date -Format o)
     os = [System.Environment]::OSVersion.VersionString
     arch = $env:PROCESSOR_ARCHITECTURE
     computer = $env:COMPUTERNAME
-    lastBootUpTimeBefore = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')
+    lastBootUpTimeBefore = $lastBootText
     evidenceRoot = $Evidence
 }
 $summary['prebootIdentity'] = [ordered]@{

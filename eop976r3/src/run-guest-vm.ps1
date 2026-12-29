@@ -215,6 +215,12 @@ Start-VM -Name $vmName
 Log 'VM started; waiting for PowerShell Direct'
 
 $cred = New-Object System.Management.Automation.PSCredential($GuestAdminUser, (ConvertTo-SecureString $GuestAdminPw -AsPlainText -Force))
+function Get-GuestBootTime {
+    for ($bt = 0; $bt -lt 30; $bt++) {
+        try { return (Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime } -ErrorAction Stop).ToUniversalTime() } catch { Start-Sleep -Seconds 3 }
+    }
+    return $null
+}
 $ready = Wait-GuestReady 2400
 $summary['boot']['powerShellDirectReady'] = $ready
 if (-not $ready) {
@@ -317,14 +323,14 @@ if ($preObj) {
 Log ('preboot evidence found=' + $preDone + ' memberAdmin=' + $summary['preboot']['memberInAdministratorsAfter'] + ' persist=' + $summary['preboot']['persistServiceState'])
 
 # ---- First real guest reboot.
-$bootBefore1 = (Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }).ToUniversalTime()
+$bootBefore1 = Get-GuestBootTime
 $summary['reboot1']['bootBeforeUtc'] = $bootBefore1.ToString('o')
 try { Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { shutdown.exe /r /t 0 /f } -ErrorAction SilentlyContinue | Out-Null } catch { }
 Start-Sleep -Seconds 20
 $ready1 = Wait-GuestReady 1500
 $summary['reboot1']['powerShellDirectReadyAfterReboot'] = $ready1
 if (-not $ready1) { throw 'guest did not become reachable after reboot1' }
-$bootAfter1 = (Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }).ToUniversalTime()
+$bootAfter1 = Get-GuestBootTime
 $summary['reboot1']['bootAfterUtc'] = $bootAfter1.ToString('o')
 $summary['reboot1']['bootTimeAdvanced'] = ($bootAfter1 -gt $bootBefore1)
 Log ('guest reboot1; before=' + $bootBefore1.ToString('o') + ' after=' + $bootAfter1.ToString('o'))
@@ -362,14 +368,14 @@ if ($ab1) {
 Log ('afterboot1 svcAtBoot=' + $summary['afterBoot1']['bootProofServiceStartedAtBoot'] + ' taskAtBoot=' + $summary['afterBoot1']['bootProofTaskRanAtBoot'] + ' memberAdmin=' + $summary['afterBoot1']['memberInAdministrators'] + ' consumerExisting=' + $summary['afterBoot1']['consumerExistingExecuted'] + ' consumerFresh=' + $summary['afterBoot1']['consumerFreshExecuted'])
 
 # ---- Second real guest reboot after removing hook persistence and all vulnerable brokers.
-$bootBefore2 = (Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }).ToUniversalTime()
+$bootBefore2 = Get-GuestBootTime
 $summary['reboot2']['bootBeforeUtc'] = $bootBefore2.ToString('o')
 try { Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { shutdown.exe /r /t 0 /f } -ErrorAction SilentlyContinue | Out-Null } catch { }
 Start-Sleep -Seconds 20
 $ready2 = Wait-GuestReady 1500
 $summary['reboot2']['powerShellDirectReadyAfterReboot'] = $ready2
 if (-not $ready2) { throw 'guest did not become reachable after reboot2' }
-$bootAfter2 = (Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }).ToUniversalTime()
+$bootAfter2 = Get-GuestBootTime
 $summary['reboot2']['bootAfterUtc'] = $bootAfter2.ToString('o')
 $summary['reboot2']['bootTimeAdvanced'] = ($bootAfter2 -gt $bootBefore2)
 Log ('guest reboot2; before=' + $bootBefore2.ToString('o') + ' after=' + $bootAfter2.ToString('o'))
