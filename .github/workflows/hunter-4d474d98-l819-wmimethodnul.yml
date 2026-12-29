@@ -1,0 +1,22 @@
+name: EOP-L819 WMI method-name NUL probe (inert)
+on:
+  push:
+    branches: [hunter-4d474d98-l819-wmimethodnul]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show .NET
+        shell: pwsh
+        run: dotnet --info
+      - name: Run inert WMI method-name NUL probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet run -c Release --project hunter-4d474d98-l819-wmimethodnul/Probe.csproj -f net11.0
+          dotnet run -c Release --project hunter-4d474d98-l819-wmimethodnul/Probe.csproj -f net10.0
