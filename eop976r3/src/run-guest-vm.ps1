@@ -259,7 +259,33 @@ Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock {
     Copy-Item -LiteralPath 'C:\eop976r3\guest-verify.ps1' -Destination 'C:\ProgramData\Eop976R3\guest-verify.ps1' -Force
 } -ErrorAction Stop
 Start-GuestJob 'C:\ProgramData\Eop976R3\guest-preboot-run.ps1' 'C:\ProgramData\Eop976R3\guest-preboot-launch.log'
-$preDone = Wait-GuestFile 'C:\ProgramData\Eop976R3\evidence\preboot.json' 2400
+$preDone = $false
+$preDeadline = (Get-Date).AddSeconds(1800)
+$preTick = 0
+while ((Get-Date) -lt $preDeadline) {
+    try {
+        $ok = Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { param($p) Test-Path -LiteralPath $p } -ArgumentList 'C:\ProgramData\Eop976R3\evidence\preboot.json' -ErrorAction Stop
+        if ($ok) { $preDone = $true; break }
+    } catch { }
+    $preTick++
+    if (($preTick % 6) -eq 0) {
+        $running = 1
+        try {
+            $running = Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock {
+                @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*guest-preboot-run.ps1*' }).Count
+            } -ErrorAction Stop
+        } catch { }
+        if ([int]$running -eq 0) {
+            Start-Sleep -Seconds 5
+            try {
+                $ok2 = Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { param($p) Test-Path -LiteralPath $p } -ArgumentList 'C:\ProgramData\Eop976R3\evidence\preboot.json' -ErrorAction Stop
+                if ($ok2) { $preDone = $true }
+            } catch { }
+            break
+        }
+    }
+    Start-Sleep -Seconds 10
+}
 $summary['preboot']['evidenceFound'] = $preDone
 if (-not $preDone) {
     try {
@@ -268,9 +294,14 @@ if (-not $preDone) {
                 log = if (Test-Path -LiteralPath 'C:\ProgramData\Eop976R3\evidence\guest-preboot.log') { Get-Content -LiteralPath 'C:\ProgramData\Eop976R3\evidence\guest-preboot.log' -Raw } else { '' }
                 stdout = if (Test-Path -LiteralPath 'C:\ProgramData\Eop976R3\guest-preboot-launch.log.out') { Get-Content -LiteralPath 'C:\ProgramData\Eop976R3\guest-preboot-launch.log.out' -Raw } else { '' }
                 stderr = if (Test-Path -LiteralPath 'C:\ProgramData\Eop976R3\guest-preboot-launch.log.err') { Get-Content -LiteralPath 'C:\ProgramData\Eop976R3\guest-preboot-launch.log.err' -Raw } else { '' }
+                processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'powershell|Eop976' } | Select-Object -First 20 | ForEach-Object { [string]$_.Name + ' ' + [string]$_.ProcessId })
             }
         }
         $summary['preboot']['diagnostics'] = $diag
+        try { Set-Content -LiteralPath (Join-Path $ArtifactDir 'preboot-diagnostic-log.txt') -Value ([string]$diag.log) -Encoding UTF8 } catch { }
+        try { Set-Content -LiteralPath (Join-Path $ArtifactDir 'preboot-diagnostic-stdout.txt') -Value ([string]$diag.stdout) -Encoding UTF8 } catch { }
+        try { Set-Content -LiteralPath (Join-Path $ArtifactDir 'preboot-diagnostic-stderr.txt') -Value ([string]$diag.stderr) -Encoding UTF8 } catch { }
+        try { $summary | ConvertTo-Json -Depth 60 | Set-Content -LiteralPath (Join-Path $ArtifactDir 'summary.json') -Encoding UTF8 } catch { }
     } catch { }
     throw 'guest preboot did not produce preboot.json'
 }

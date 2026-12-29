@@ -236,22 +236,19 @@ $preTokenOut = Join-Path $proof 'pre-token.json'
 $summary['preTokenCheck'] = Read-JsonSafe $preTokenOut
 Log ('pre token check=' + (($summary['preTokenCheck'] | ConvertTo-Json -Compress)))
 
-# Launch the real Users-only caller through Secondary Logon.
-$outDir = Join-Path $pub 'out'
-$memberResultsPath = Join-Path $outDir 'member-results.json'
-$readyFile = Join-Path $outDir 'restart-broker.ready'
-$doneFile = Join-Path $outDir 'restart-broker.done'
-$callerStdout = Join-Path $Evidence 'caller-stdout.txt'
-$callerStderr = Join-Path $Evidence 'caller-stderr.txt'
-$callerArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $pub 'guest-caller.ps1') + '" -SvcPid ' + $svcPid + ' -SuffixPort 9801 -EnvPort 9802 -ConsumerPort 9803 -HookAttack "' + $attackHook + '" -OutDir "' + $outDir + '" -ReadyFile "' + $readyFile + '" -DoneFile "' + $doneFile + '" -Results "' + $memberResultsPath + '" -Member ' + $member + ' -SystemCanary "' + (Join-Path $lab 'system-only\canary.txt') + '" -AdminCanary "' + $adminCanaryPath + '"'
-$memberSecure = ConvertTo-SecureString $memberPw -AsPlainText -Force
-$memberCred = New-Object System.Management.Automation.PSCredential($member, $memberSecure)
-$callerProc = $null
-for ($t = 0; $t -lt 4 -and $null -eq $callerProc; $t++) {
-    try {
-        $callerProc = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $callerArgs -Credential $memberCred -PassThru -WindowStyle Hidden -RedirectStandardOutput $callerStdout -RedirectStandardError $callerStderr -ErrorAction Stop
-    } catch { $summary['callerLaunchError' + $t] = $_.Exception.Message; Log ('caller launch error: ' + $_.Exception.Message); Start-Sleep -Seconds 3 }
-}
+# Launch the real Users-only caller through a real scheduled task as the
+# synthetic member.  A scheduled task is used instead of Start-Process
+# -Credential because the lab runs in a nested Windows Server 2025 Core guest
+# over PowerShell Direct; secondary-logon launch hung the previous attempt.
+$callerCmdPath = Join-Path $pub 'caller.cmd'
+$callerCmdLine = '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $pub 'guest-caller.ps1') + '" -SvcPid ' + $svcPid + ' -SuffixPort 9801 -EnvPort 9802 -ConsumerPort 9803 -HookAttack "' + $attackHook + '" -OutDir "' + $outDir + '" -ReadyFile "' + $readyFile + '" -DoneFile "' + $doneFile + '" -Results "' + $memberResultsPath + '" -Member ' + $member + ' -SystemCanary "' + (Join-Path $lab 'system-only\canary.txt') + '" -AdminCanary "' + $adminCanaryPath + '" >> "' + $callerStdout + '" 2>> "' + $callerStderr + '"'
+$callerCmdText = "@echo off`r`n" + $callerCmdLine + "`r`nexit /b %ERRORLEVEL%`r`n"
+Set-Content -LiteralPath $callerCmdPath -Value $callerCmdText -Encoding ASCII
+$callerTaskCreate = & schtasks.exe /create /tn 'Eop976R3Caller' /tr $callerCmdPath /sc ONCE /st 23:59 /ru $member /rp $memberPw /rl LIMITED /f 2>&1
+$callerTaskRun = & schtasks.exe /run /tn 'Eop976R3Caller' 2>&1
+$summary['callerTaskCreate'] = ($callerTaskCreate -join ' ')
+$summary['callerTaskRun'] = ($callerTaskRun -join ' ')
+Log ('caller task create=' + $summary['callerTaskCreate'] + ' run=' + $summary['callerTaskRun'])
 
 # Handshake: wait for the caller's env write, restart the vulnerable fixed broker
 # so the machine DOTNET_STARTUP_HOOKS value is loaded by a real SCM LocalSystem
@@ -274,10 +271,7 @@ if (Wait-Path $readyFile 900) {
     Set-Content -LiteralPath $doneFile -Value ('hookRestarted=' + $hookRestarted) -Encoding UTF8
 }
 $resultsFound = Wait-Path $memberResultsPath 900
-if ($null -ne $callerProc) {
-    $deadline = (Get-Date).AddSeconds(300)
-    while ((Get-Date) -lt $deadline -and -not $callerProc.HasExited) { if (Test-Path -LiteralPath $memberResultsPath) { break }; Start-Sleep -Milliseconds 500 }
-}
+& schtasks.exe /delete /tn 'Eop976R3Caller' /f *> $null
 $summary['memberResultsFound'] = $resultsFound
 $summary['callerStdout'] = Read-Text $callerStdout
 $summary['callerStderr'] = Read-Text $callerStderr
