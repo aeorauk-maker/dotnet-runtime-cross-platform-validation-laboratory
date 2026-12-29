@@ -108,10 +108,11 @@ New-Item -ItemType Directory -Force -Path $lab, (Join-Path $lab 'system-only'), 
 Copy-Item -Path (Join-Path $Root 'tools\*') -Destination $tools -Recurse -Force
 Copy-IfExists (Join-Path $Root 'guest-verify.ps1') (Join-Path $Evidence 'guest-verify.ps1')
 Copy-IfExists (Join-Path $Root 'guest-caller.ps1') (Join-Path $pub 'guest-caller.ps1')
-& icacls.exe $tools /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' *> $null
-& icacls.exe $lab /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' *> $null
-& icacls.exe (Join-Path $lab 'system-only') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' *> $null
-& icacls.exe (Join-Path $lab 'admin-only') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' *> $null
+$meSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls.exe $tools /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*' + $meSid + ':(OI)(CI)F') *> $null
+& icacls.exe $lab /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*' + $meSid + ':(OI)(CI)F') *> $null
+& icacls.exe (Join-Path $lab 'system-only') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' ('*' + $meSid + ':(OI)(CI)F') *> $null
+& icacls.exe (Join-Path $lab 'admin-only') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*' + $meSid + ':(OI)(CI)F') *> $null
 & icacls.exe $pub /grant '*S-1-5-32-545:(OI)(CI)RX' *> $null
 & icacls.exe (Join-Path $pub 'out') /grant '*S-1-5-32-545:(OI)(CI)M' *> $null
 Log 'staged tools/public dirs'
