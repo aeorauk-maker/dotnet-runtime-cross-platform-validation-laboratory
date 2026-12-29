@@ -236,6 +236,13 @@ $preTokenOut = Join-Path $proof 'pre-token.json'
 $summary['preTokenCheck'] = Read-JsonSafe $preTokenOut
 Log ('pre token check=' + (($summary['preTokenCheck'] | ConvertTo-Json -Compress)))
 
+$outDir = Join-Path $pub 'out'
+$memberResultsPath = Join-Path $outDir 'member-results.json'
+$readyFile = Join-Path $outDir 'restart-broker.ready'
+$doneFile = Join-Path $outDir 'restart-broker.done'
+$callerStdout = Join-Path $outDir 'caller-stdout.txt'
+$callerStderr = Join-Path $outDir 'caller-stderr.txt'
+
 # Launch the real Users-only caller through a real scheduled task as the
 # synthetic member.  A scheduled task is used instead of Start-Process
 # -Credential because the lab runs in a nested Windows Server 2025 Core guest
