@@ -214,7 +214,7 @@ jobs:
 
   guest:
     name: Nested Windows Server 2025 guest - actual OS reboot persistence
-    if: ${{ inputs.only == '' && inputs.run_guest == 'true' }}
+    if: ${{ (inputs.only == '' || inputs.only == 'guest') && inputs.run_guest == 'true' }}
     needs: sourcecheck
     runs-on: windows-2025
     timeout-minutes: 300
