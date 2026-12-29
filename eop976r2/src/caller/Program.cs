@@ -973,21 +973,30 @@ namespace Eop976R2.Caller
             var rounds = new List<object>();
             for (int i = 0; i < 10; i++)
             {
-                string proof = Path.Combine(outDir, "consumer-round-" + i + ".txt");
+                string proof = Path.Combine(outDir, "c" + i + ".txt");
                 string token = _tokConsumer + "_" + i;
                 string command = "cmd.exe /c (whoami & echo " + token + ") > \"" + proof + "\"";
                 string api = (i % 2 == 0) ? "setpropertyvalue" : "indexerset";
                 var rec = new Dictionary<string, object> { { "round", i }, { "api", api } };
                 try
                 {
+                    DateTime benignBefore = File.Exists(benignPath) ? File.GetLastWriteTimeUtc(benignPath) : DateTime.MinValue;
                     var w = WriteOnce(port, "request-ignored", "request-ignored", "CommandLineTemplate\0Name", command, api);
                     if ((bool)w["guardPassed"]) { guardPassed++; rec["guardPassed"] = true; } else { rec["guardPassed"] = false; }
                     if ((bool)w["ok"] && (bool)w["put"]) { written++; rec["written"] = true; } else { rec["written"] = false; rec["error"] = w["error"]; }
-                    string content = WaitFileContains(proof, token, 30000);
+                    rec["readBack"] = (string)w["readBack"];
+                    var rr = ReadOnce(port, "request-ignored", "request-ignored", "CommandLineTemplate\0Name", "getpropertyvalue");
+                    rec["rereadOk"] = (bool)rr["readOk"];
+                    rec["rereadValue"] = (string)rr["value"];
+                    string content = WaitFileContains(proof, token, 12000);
                     if (content.Contains(token)) { executed++; rec["executed"] = true; }
                     else rec["executed"] = false;
                     if (content.IndexOf("nt authority\\system", StringComparison.OrdinalIgnoreCase) >= 0) { systemMarker++; rec["systemMarker"] = true; }
                     else rec["systemMarker"] = false;
+                    DateTime benignAfter = File.Exists(benignPath) ? File.GetLastWriteTimeUtc(benignPath) : DateTime.MinValue;
+                    rec["benignUpdatedDuringWait"] = benignAfter != benignBefore;
+                    rec["benignMtimeUtcBefore"] = benignBefore.ToString("o");
+                    rec["benignMtimeUtcAfter"] = benignAfter.ToString("o");
                     rec["proof"] = Trunc(content, 240);
                 }
                 catch (Exception e)

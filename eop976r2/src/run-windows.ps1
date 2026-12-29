@@ -9,7 +9,7 @@ $svcRoot = 'C:\Windows\System32\EOPL976R2'
 $member = 'Eop976Member'
 $memberPw = 'Eop976-Synth-User!2026Aa'
 $admin = 'Eop976Admin'
-$adminPw = 'Eop976-Synth-Admin!2026Bb'
+$adminPw = 'Eop976-R2-Zx9!Qw3#Lm7P@2026'
 $art = $ArtifactDir
 New-Item -ItemType Directory -Force -Path $art | Out-Null
 $logFile = Join-Path $art 'run-windows.log'
@@ -153,7 +153,7 @@ $tokShare = 'SYNTH-EOP976R2-SHARE-' + (& $hex 16)
 $tokEnv = 'SYNTH-EOP976R2-ENV-' + (& $hex 16)
 $tokHook = 'SYNTH-EOP976R2-HOOK-' + (& $hex 16)
 $tokSecret = 'SYNTH-EOP976R2-USERSECRET-' + (& $hex 16)
-$tokConsumer = 'SYNTH-EOP976R2-CONSUMER-' + (& $hex 16)
+$tokConsumer = 'SYNTH976C-' + (& $hex 12)
 $canarySystem = 'SYNTH-EOP976R2-SYSCANARY-' + (& $hex 16)
 $canaryAdmin = 'SYNTH-EOP976R2-ADMCANARY-' + (& $hex 16)
 $summary['tokens'] = [ordered]@{ system = $tokSystem; systask = $tokSys; admintask = $tokTask; share = $tokShare; env = $tokEnv; hook = $tokHook; secret = $tokSecret; consumer = $tokConsumer }
@@ -236,6 +236,8 @@ $summary['adminAccountCreated'] = [bool]$adminCreateOk
 $adminInAdmins = @(Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\$admin" }).Count
 $summary['adminAccountInAdministrators'] = [bool]($adminInAdmins -gt 0)
 Log ('member created=' + $summary['memberAccountCreated'] + ' preInAdmins=' + $summary['memberPreInAdministrators'] + ' adminCreated=' + $summary['adminAccountCreated'] + ' admin=' + $summary['adminAccountInAdministrators'])
+if ($summary.Contains('adminCreateError')) { Log ('adminCreateError=' + $summary['adminCreateError']) }
+if ($summary.Contains('adminNetUserOutput')) { Log ('adminNetUserOutput=' + $summary['adminNetUserOutput']) }
 
 # Share whose Path contains the synthetic share token.
 $shareDir = Join-Path $lab ('share-' + $tokShare)
@@ -309,6 +311,8 @@ $summary['adminTaskCreate'] = ($adminTaskCreate -join ' ')
 $summary['adminTaskRun'] = ($adminTaskRun -join ' ')
 $summary['adminproof'] = Read-Text $adminProof
 Log ('admin marker pid=' + $taskPid + ' mode=' + $adminProcMode + ' proof=' + ($summary['adminproof'] -replace "`r",' ' -replace "`n",' '))
+if ($summary.Contains('adminTaskCreate')) { Log ('adminTaskCreate=' + $summary['adminTaskCreate']) }
+if ($summary.Contains('adminTaskRun')) { Log ('adminTaskRun=' + $summary['adminTaskRun']) }
 
 # WMI permanent event subscription with a benign CommandLineEventConsumer; the
 # caller later changes CommandLineTemplate through the fixed-target broker.
@@ -437,7 +441,7 @@ if ($callerProc -ne $null) {
                     $memberOk = Get-MemberIsAdmin
                     if (($i -lt 9) -and $memberOk) { & net.exe localgroup administrators $member /delete *> $null }
                 } catch { $startInfo = 'ERROR ' + $_.Exception.Message }
-                $hookRounds[$i] = [ordered]@{ round = $i; expectedHook = $expected; machineValue = $cur; hookOk = $hookOk; memberInAdministrators = $memberOk; serviceStart = $startInfo }
+                $hookRounds[[string]$i] = [ordered]@{ round = $i; expectedHook = $expected; machineValue = $cur; hookOk = $hookOk; memberInAdministrators = $memberOk; serviceStart = $startInfo }
                 $doneContent = 'round=' + $i + '|hookOk=' + $hookOk + '|memberInAdmins=' + $memberOk + '|machineHook=' + $cur
                 Set-Content -LiteralPath $done -Value $doneContent -Encoding UTF8
                 Log ('envhook handshake round=' + $i + ' hookOk=' + $hookOk + ' member=' + $memberOk + ' machineHook=' + $cur)
@@ -456,6 +460,26 @@ $memberResults = Read-JsonSafe $memberResultsPath
 $summary['memberResults'] = $memberResults
 Log ('caller exited=' + $summary['callerHasExited'] + ' resultsFound=' + $summary['memberResultsFound'] + ' stderr=' + $summary['callerStderr'])
 
+# If the caller's immediate consumer property writes did not execute, restart
+# the WMI service once and check whether the persisted consumer template runs.
+$consumerExecuted = 0
+try { if ($memberResults -and $memberResults.consumer -and $memberResults.consumer.summary) { $consumerExecuted = [int]$memberResults.consumer.summary.executed } } catch { }
+if ($consumerExecuted -eq 0) {
+    try {
+        Restart-Service -Name Winmgmt -Force -ErrorAction Stop
+        Start-Sleep -Seconds 15
+        $summary['winmgmtRestart'] = 'restarted'
+        for ($w = 0; $w -lt 40; $w++) {
+            $p9 = Read-Text (Join-Path $outDir 'c9.txt')
+            if ($p9.Length -gt 0) { break }
+            Start-Sleep -Milliseconds 500
+        }
+    } catch { $summary['winmgmtRestart'] = 'error: ' + $_.Exception.Message }
+} else {
+    $summary['winmgmtRestart'] = 'not-needed'
+}
+Log ('winmgmt restart=' + $summary['winmgmtRestart'] + ' consumerExecuted=' + $consumerExecuted)
+
 # Independent harness verification.
 $verify = [ordered]@{}
 $verify['envVarAfter'] = [Environment]::GetEnvironmentVariable('EOP976_ENV', 'Machine')
@@ -469,7 +493,7 @@ $verify['hookProofControlLines'] = ([regex]::Matches($hpFinal, 'mode=CONTROL')).
 $verify['memberInAdministrators'] = Get-MemberIsAdmin
 $verify['consumerRoundProofs'] = @()
 for ($i = 0; $i -lt 10; $i++) {
-    $txt = Read-Text (Join-Path $outDir ('consumer-round-' + $i + '.txt'))
+    $txt = Read-Text (Join-Path $outDir ('c' + $i + '.txt'))
     $verify['consumerRoundProofs'] += [ordered]@{ round = $i; hasToken = [bool]($txt -match [regex]::Escape($tokConsumer + '_' + $i)); hasSystem = [bool]($txt -match 'nt authority\\system'); sample = ($txt -replace "`r",' ' -replace "`n",' ') }
 }
 $verify['consumerBenignProof'] = Read-Text (Join-Path $outDir 'consumer-benign.txt')
@@ -520,7 +544,7 @@ Copy-IfExists (Join-Path $lab 'pre-token.json') 'pre-token.json'
 Copy-IfExists (Join-Path $lab 'post-token.json') 'post-token.json'
 Copy-IfExists $memberResultsPath 'member-results.json'
 Copy-IfExists (Join-Path $outDir 'caller-progress.log') 'caller-progress.log'
-for ($i = 0; $i -lt 10; $i++) { Copy-IfExists (Join-Path $outDir ('consumer-round-' + $i + '.txt')) ('consumer-round-' + $i + '.txt') }
+for ($i = 0; $i -lt 10; $i++) { Copy-IfExists (Join-Path $outDir ('c' + $i + '.txt')) ('c' + $i + '.txt') }
 Copy-IfExists (Join-Path $outDir 'consumer-benign.txt') 'consumer-benign.txt'
 try { (& sc.exe qc Eop976Svc 2>&1) -join "`n" | Set-Content -LiteralPath (Join-Path $art 'sc-qc-final.txt') -Encoding UTF8 } catch { }
 try { (& sc.exe queryex Eop976Svc 2>&1) -join "`n" | Set-Content -LiteralPath (Join-Path $art 'sc-queryex-final.txt') -Encoding UTF8 } catch { }
