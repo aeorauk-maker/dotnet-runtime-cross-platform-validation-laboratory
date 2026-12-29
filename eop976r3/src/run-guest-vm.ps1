@@ -32,7 +32,8 @@ function Start-GuestJob([string]$scriptPath, [string]$logPath, [string]$extraArg
     } -ArgumentList $scriptPath, $logPath, $extraArgs -ErrorAction Stop
 }
 function Wait-GuestFile([string]$path, [int]$seconds) {
-    for ($i = 0; $i -lt $seconds; $i++) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
         try {
             $ok = Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock { param($p) Test-Path -LiteralPath $p } -ArgumentList $path -ErrorAction Stop
             if ($ok) { return $true }
