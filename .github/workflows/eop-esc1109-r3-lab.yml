@@ -75,9 +75,9 @@ jobs:
             & 'C:\dotnet12\dotnet.exe' --list-runtimes
             $dotnet = 'C:\dotnet12\dotnet.exe'
           }
-          & $dotnet publish eop-esc1109-r3/src/broker/EopL1017Broker.csproj -c Release -f ${{ inputs.tfm }} -o C:\eop1109r3\broker 2>&1 | Tee-Object -FilePath C:\eop1109r3\out\build-broker-${{ inputs.label }}.log
+          & $dotnet publish eop-esc1109-r3/src/broker/EopL1017Broker.csproj -c Release -p:LabTfm=${{ inputs.tfm }} -o C:\eop1109r3\broker 2>&1 | Tee-Object -FilePath C:\eop1109r3\out\build-broker-${{ inputs.label }}.log
           $code1 = $LASTEXITCODE
-          & $dotnet publish eop-esc1109-r3/src/harness/EopL1017Harness.csproj -c Release -f ${{ inputs.tfm }} -o C:\eop1109r3\harness 2>&1 | Tee-Object -FilePath C:\eop1109r3\out\build-harness-${{ inputs.label }}.log
+          & $dotnet publish eop-esc1109-r3/src/harness/EopL1017Harness.csproj -c Release -p:LabTfm=${{ inputs.tfm }} -o C:\eop1109r3\harness 2>&1 | Tee-Object -FilePath C:\eop1109r3\out\build-harness-${{ inputs.label }}.log
           $code2 = $LASTEXITCODE
           Write-Host "BROKER_PUBLISH_EXIT=$code1 HARNESS_PUBLISH_EXIT=$code2"
           Write-Host "BROKER_EXE_EXISTS=$((Test-Path 'C:\eop1109r3\broker\EopL1017Broker.exe'))"

@@ -233,9 +233,9 @@ jobs:
           foreach ($d in @($pkg, (Join-Path $pkg 'harness'), (Join-Path $pkg 'broker'), (Join-Path $pkg 'worker'), 'C:\eop1109r3-guest\logs')) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
           dotnet publish 'eop-esc1109-r3\src\worker\EopL1017Worker.csproj' -c Release -r win-x64 --self-contained true -o (Join-Path $pkg 'worker') 2>&1 | Tee-Object -FilePath 'C:\eop1109r3-guest\logs\build-worker.log'
           if ($LASTEXITCODE -ne 0) { throw 'guest worker publish failed' }
-          dotnet publish 'eop-esc1109-r3\src\broker\EopL1017Broker.csproj' -c Release -f net10.0 -r win-x64 --self-contained true -o (Join-Path $pkg 'broker') 2>&1 | Tee-Object -FilePath 'C:\eop1109r3-guest\logs\build-broker.log'
+          dotnet publish 'eop-esc1109-r3\src\broker\EopL1017Broker.csproj' -c Release -p:LabTfm=net10.0 -r win-x64 --self-contained true -o (Join-Path $pkg 'broker') 2>&1 | Tee-Object -FilePath 'C:\eop1109r3-guest\logs\build-broker.log'
           if ($LASTEXITCODE -ne 0) { throw 'guest broker publish failed' }
-          dotnet publish 'eop-esc1109-r3\src\harness\EopL1017Harness.csproj' -c Release -f net10.0 -r win-x64 --self-contained true -o (Join-Path $pkg 'harness') 2>&1 | Tee-Object -FilePath 'C:\eop1109r3-guest\logs\build-harness.log'
+          dotnet publish 'eop-esc1109-r3\src\harness\EopL1017Harness.csproj' -c Release -p:LabTfm=net10.0 -r win-x64 --self-contained true -o (Join-Path $pkg 'harness') 2>&1 | Tee-Object -FilePath 'C:\eop1109r3-guest\logs\build-harness.log'
           if ($LASTEXITCODE -ne 0) { throw 'guest harness publish failed' }
           Copy-Item -LiteralPath 'eop-esc1109-r3\vm\guest-preboot.ps1' -Destination $pkg -Force
           Copy-Item -LiteralPath 'eop-esc1109-r3\vm\guest-verify.ps1' -Destination $pkg -Force
