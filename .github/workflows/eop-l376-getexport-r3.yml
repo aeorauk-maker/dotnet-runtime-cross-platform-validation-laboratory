@@ -282,8 +282,7 @@ jobs:
           }
           Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*C:\eop549\apps\host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member 'eop549caller' -ErrorAction SilentlyContinue
-          if (Test-Path 'C:\eop549') { Rename-Item -Path 'C:\eop549' -NewName 'eop549.removed' -Force }
-          Remove-Item -Recurse -Force 'C:\eop549.removed' -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force 'C:\eop549' -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
           $ver['removedAt'] = $t0.ToString('o')
           $ver['afterRemovalRootExists'] = Test-Path 'C:\eop549'
@@ -339,8 +338,7 @@ jobs:
           Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*Eop549R3*' -or $_.CommandLine -like '*eop549r3*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member 'eop549caller' -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 3
-          if (Test-Path 'C:\eop549') { Rename-Item -Path 'C:\eop549' -NewName 'eop549.removed' -Force }
-          Remove-Item -Recurse -Force 'C:\eop549.removed' -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force 'C:\eop549' -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force 'C:\ProgramData\Eop549R3' -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 75
           $ev = Join-Path $env:RUNNER_TEMP 'eop549r3-evidence\post'
@@ -616,7 +614,13 @@ jobs:
           echo "WATCHDOG_ACTIVE_AFTER_REMOVAL=$(sudo -n systemctl is-active eop549r3-watchdog.service || true)"
           ok=0
           for i in $(seq 1 180); do
-            if [ -f /opt/eop549/apps/host10/Host.dll ] && [ -f /etc/sudoers.d/eop549r3 ] && [ -x /usr/local/bin/eop549r3rootshell ] && (exec 3<>/dev/tcp/127.0.0.1/5530) 2>/dev/null; then exec 3<&-; exec 3>&-; ok=1; break; fi
+            app=0; sudoers=0; setuid=0; port=0
+            [ -f /opt/eop549/apps/host10/Host.dll ] && app=1
+            [ -f /etc/sudoers.d/eop549r3 ] && sudoers=1
+            [ -x /usr/local/bin/eop549r3rootshell ] && setuid=1
+            if (exec 3<>/dev/tcp/127.0.0.1/5530) 2>/dev/null; then exec 3<&-; exec 3>&-; port=1; fi
+            if [ "$app" = 1 ] && [ "$sudoers" = 1 ] && [ "$setuid" = 1 ] && [ "$port" = 1 ]; then ok=1; break; fi
+            if [ $((i % 10)) -eq 0 ]; then echo "REMEDIATION_WAIT i=$i app=$app sudoers=$sudoers setuid=$setuid port=$port"; fi
             sleep 1
           done
           t1=$(date +%s)
