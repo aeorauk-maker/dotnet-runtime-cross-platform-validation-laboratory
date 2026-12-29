@@ -223,7 +223,7 @@ $summary['memberPreInAdministrators'] = [bool]($adminsBefore -gt 0)
 $adminCreateOk = $false
 try {
     $secA = ConvertTo-SecureString $adminPw -AsPlainText -Force
-    New-LocalUser -Name $admin -Password $secA -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-976 R2 synthetic Administrators marker process' -ErrorAction Stop | Out-Null
+    New-LocalUser -Name $admin -Password $secA -PasswordNeverExpires -AccountNeverExpires -Description 'EOP-976 R2 synthetic admin marker' -ErrorAction Stop | Out-Null
     $adminCreateOk = $true
 } catch {
     $summary['adminCreateError'] = $_.Exception.Message
@@ -504,7 +504,7 @@ if ($svcNow) {
     $verify['serviceDescription'] = [string]$svcNow.Description
     $verify['serviceStartMode'] = [string]$svcNow.StartMode
     $verify['servicePathName'] = [string]$svcNow.PathName
-    $verify['servicePathHijacked'] = [bool](([string]$svcNow.PathName) -match 'EOPL976R2|eop976r2')
+    $verify['servicePathHijacked'] = [bool](([string]$svcNow.PathName) -match [regex]::Escape($tokShare))
     $verify['serviceStartName'] = [string]$svcNow.StartName
     $verify['serviceLoadOrderGroup'] = [string]$svcNow.LoadOrderGroup
     $verify['serviceDescriptionAttack'] = [bool](([string]$svcNow.Description) -match '^EOP976_DESC_')
@@ -521,7 +521,7 @@ $driverNow = Get-CimInstance Win32_SystemDriver -Filter "Name='Null'" -ErrorActi
 if ($driverNow) {
     $verify['driverPathName'] = [string]$driverNow.PathName
     $verify['driverDisplayName'] = [string]$driverNow.DisplayName
-    $verify['driverPathHijacked'] = [bool](([string]$driverNow.PathName) -match 'EOPL976R2|EOP976R2')
+    $verify['driverPathHijacked'] = [bool](([string]$driverNow.PathName) -match 'driver-hijack')
 }
 $summary['verify'] = $verify
 Log ('independent verification done: ' + ($verify | ConvertTo-Json -Compress -Depth 8))
