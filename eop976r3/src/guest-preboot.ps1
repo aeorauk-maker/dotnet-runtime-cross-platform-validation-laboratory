@@ -62,8 +62,12 @@ function Wait-Stopped([string]$name, [int]$seconds) {
 function Get-MemberIsAdmin {
     try { $g = @(Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ('*\' + $member) }); return ($g.Count -gt 0) } catch { return $false }
 }
-function Copy-IfExists([string]$src, [string]$dstName) {
-    if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $Evidence $dstName) -Force -ErrorAction SilentlyContinue }
+function Copy-IfExists([string]$src, [string]$dst) {
+    if (Test-Path -LiteralPath $src) {
+        $full = $dst
+        if (-not [System.IO.Path]::IsPathRooted($dst)) { $full = Join-Path $Evidence $dst }
+        Copy-Item -LiteralPath $src -Destination $full -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Log '=== EOP-976 R3 guest preboot start ==='
