@@ -335,7 +335,7 @@ jobs:
             Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
           }
           Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*C:\eop549\apps\host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*Eop549R3*' -or $_.CommandLine -like '*eop549r3*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*Eop549R3*' -or $_.CommandLine -like '*eop549r3*' -or $_.CommandLine -like '*C:\eop549*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member 'eop549caller' -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 3
           Remove-Item -Recurse -Force 'C:\eop549' -ErrorAction SilentlyContinue
@@ -616,7 +616,7 @@ jobs:
           for i in $(seq 1 180); do
             app=0; sudoers=0; setuid=0; port=0
             [ -f /opt/eop549/apps/host10/Host.dll ] && app=1
-            [ -f /etc/sudoers.d/eop549r3 ] && sudoers=1
+            sudo -n test -f /etc/sudoers.d/eop549r3 && sudoers=1
             [ -x /usr/local/bin/eop549r3rootshell ] && setuid=1
             if (exec 3<>/dev/tcp/127.0.0.1/5530) 2>/dev/null; then exec 3<&-; exec 3>&-; port=1; fi
             if [ "$app" = 1 ] && [ "$sudoers" = 1 ] && [ "$setuid" = 1 ] && [ "$port" = 1 ]; then ok=1; break; fi
