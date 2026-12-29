@@ -260,8 +260,33 @@ $callerCmdPath = Join-Path $pub 'caller.cmd'
 $callerCmdLine = '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $pub 'guest-caller.ps1') + '" -SvcPid ' + $svcPid + ' -SuffixPort 9801 -EnvPort 9802 -ConsumerPort 9803 -HookAttack "' + $attackHook + '" -OutDir "' + $outDir + '" -ReadyFile "' + $readyFile + '" -DoneFile "' + $doneFile + '" -Results "' + $memberResultsPath + '" -Member ' + $member + ' -SystemCanary "' + (Join-Path $lab 'system-only\canary.txt') + '" -AdminCanary "' + $adminCanaryPath + '" >> "' + $callerStdout + '" 2>> "' + $callerStderr + '"'
 $callerCmdText = "@echo off`r`n" + $callerCmdLine + "`r`nexit /b %ERRORLEVEL%`r`n"
 Set-Content -LiteralPath $callerCmdPath -Value $callerCmdText -Encoding ASCII
+# Grant the synthetic member the batch-logon right so the real scheduled task
+# can start as that low-privilege account without the schtasks warning.
+try {
+    $memberSid = (Get-LocalUser -Name $member -ErrorAction Stop).SID.Value
+    $secCfg = Join-Path $proof 'secpol-export.inf'
+    & secedit.exe /export /cfg $secCfg /areas USER_RIGHTS *> $null
+    $secTxt = Get-Content -LiteralPath $secCfg -Raw -ErrorAction SilentlyContinue
+    if ($secTxt -and $secTxt -match '(?m)^\s*SeBatchLogonRight\s*=\s*(.*)$') {
+        $existing = $Matches[1]
+        if ($existing -notmatch [regex]::Escape($memberSid)) {
+            $secTxt = $secTxt -replace '(?m)^\s*SeBatchLogonRight\s*=\s*.*$', ('SeBatchLogonRight = ' + $existing + ',' + $memberSid)
+        }
+    } elseif ($secTxt) {
+        $secTxt = $secTxt.TrimEnd() + "`r`nSeBatchLogonRight = " + $memberSid + "`r`n"
+    }
+    if ($secTxt) {
+        Set-Content -LiteralPath $secCfg -Value $secTxt -Encoding Unicode
+        & secedit.exe /configure /db (Join-Path $proof 'secedit.sdb') /cfg $secCfg /areas USER_RIGHTS *> $null
+    }
+    $summary['memberSid'] = $memberSid
+    $summary['batchLogonGranted'] = $true
+} catch { $summary['batchLogonGrantError'] = $_.Exception.Message }
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $callerTaskCreate = & schtasks.exe /create /tn 'Eop976R3Caller' /tr $callerCmdPath /sc ONCE /st 23:59 /ru $member /rp $memberPw /rl LIMITED /f 2>&1
 $callerTaskRun = & schtasks.exe /run /tn 'Eop976R3Caller' 2>&1
+$ErrorActionPreference = $oldEap
 $summary['callerTaskCreate'] = ($callerTaskCreate -join ' ')
 $summary['callerTaskRun'] = ($callerTaskRun -join ' ')
 Log ('caller task create=' + $summary['callerTaskCreate'] + ' run=' + $summary['callerTaskRun'])
@@ -287,7 +312,7 @@ if (Wait-Path $readyFile 900) {
     Set-Content -LiteralPath $doneFile -Value ('hookRestarted=' + $hookRestarted) -Encoding UTF8
 }
 $resultsFound = Wait-Path $memberResultsPath 900
-& schtasks.exe /delete /tn 'Eop976R3Caller' /f *> $null
+$oldEap2 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; & schtasks.exe /delete /tn 'Eop976R3Caller' /f *> $null; $ErrorActionPreference = $oldEap2
 $summary['memberResultsFound'] = $resultsFound
 $summary['callerStdout'] = Read-Text $callerStdout
 $summary['callerStderr'] = Read-Text $callerStderr
