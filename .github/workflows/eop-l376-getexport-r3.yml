@@ -282,7 +282,8 @@ jobs:
           }
           Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*C:\eop549\apps\host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member 'eop549caller' -ErrorAction SilentlyContinue
-          Remove-Item -Recurse -Force 'C:\eop549' -ErrorAction SilentlyContinue
+          if (Test-Path 'C:\eop549') { Rename-Item -Path 'C:\eop549' -NewName 'eop549.removed' -Force }
+          Remove-Item -Recurse -Force 'C:\eop549.removed' -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
           $ver['removedAt'] = $t0.ToString('o')
           $ver['afterRemovalRootExists'] = Test-Path 'C:\eop549'
@@ -335,8 +336,11 @@ jobs:
             Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
           }
           Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*C:\eop549\apps\host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*Eop549R3*' -or $_.CommandLine -like '*eop549r3*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member 'eop549caller' -ErrorAction SilentlyContinue
-          Remove-Item -Recurse -Force 'C:\eop549' -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          if (Test-Path 'C:\eop549') { Rename-Item -Path 'C:\eop549' -NewName 'eop549.removed' -Force }
+          Remove-Item -Recurse -Force 'C:\eop549.removed' -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force 'C:\ProgramData\Eop549R3' -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 75
           $ev = Join-Path $env:RUNNER_TEMP 'eop549r3-evidence\post'
@@ -349,8 +353,6 @@ jobs:
           name: eop-l376-r3-${{ matrix.runs-on }}
           path: |
             ${{ runner.temp }}/eop549r3-evidence/**
-            C:\eop549\public\*
-            C:\eop549\logs\*.log
           if-no-files-found: warn
 
       - name: Cleanup
@@ -606,12 +608,14 @@ jobs:
           sudo -n systemctl disable --now eop549r3-boothost.service eop549r3-bootproof.service || true
           sudo -n rm -f /etc/systemd/system/eop549r3-boothost.service /etc/systemd/system/eop549r3-bootproof.service /etc/sudoers.d/eop549r3 /usr/local/bin/eop549r3rootshell
           sudo -n pkill -f '/opt/eop549/apps/host' || true
-          sudo -n rm -rf /opt/eop549
+          sudo -n rm -rf /opt/eop549.removed
+          sudo -n mv /opt/eop549 /opt/eop549.removed
+          sudo -n rm -rf /opt/eop549.removed
           sudo -n systemctl daemon-reload || true
           echo "AFTER_REMOVAL_ROOT_EXISTS=$(test -e /opt/eop549 && echo yes || echo no)"
           echo "WATCHDOG_ACTIVE_AFTER_REMOVAL=$(sudo -n systemctl is-active eop549r3-watchdog.service || true)"
           ok=0
-          for i in $(seq 1 90); do
+          for i in $(seq 1 180); do
             if [ -f /opt/eop549/apps/host10/Host.dll ] && [ -f /etc/sudoers.d/eop549r3 ] && [ -x /usr/local/bin/eop549r3rootshell ] && (exec 3<>/dev/tcp/127.0.0.1/5530) 2>/dev/null; then exec 3<&-; exec 3>&-; ok=1; break; fi
             sleep 1
           done
@@ -655,6 +659,7 @@ jobs:
           name: eop-l376-r3-${{ matrix.runs-on }}
           path: |
             /tmp/eop549r3-evidence/**
+            /tmp/eop549r3-watchdog.log
             /opt/eop549/public/*
             /opt/eop549/logs/*.log
           if-no-files-found: warn
@@ -671,6 +676,7 @@ jobs:
           sudo -n systemctl daemon-reload || true
           sudo -n userdel -r eop549caller 2>/dev/null || true
           sudo -n rm -rf /opt/eop549 /var/lib/eop549r3 /tmp/eop549r3-evidence
+          sudo -n rm -f /tmp/eop549r3-watchdog.log
           echo "TASKS_LEFT=$(pgrep -af '/opt/eop549/apps/host' | wc -l)"
           echo "SUDOERS_LEFT=$(test -e /etc/sudoers.d/eop549r3 && echo yes || echo no)"
           echo "SETUID_LEFT=$(test -e /usr/local/bin/eop549r3rootshell && echo yes || echo no)"
