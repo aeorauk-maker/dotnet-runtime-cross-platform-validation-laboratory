@@ -1,0 +1,202 @@
+name: eop-esc978-r1
+run-name: EOP-978 R1 inert ComClassGenerator inherited interface type-name lab
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create synthetic low-privilege user and lab root
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          net user eop978user /delete 2>$null | Out-Null
+          net user eop978user 'LabPass978x' /add /logonpasswordchg:no | Out-Null
+          Write-Host "LOWPRIV_USER_CREATED=$($LASTEXITCODE -eq 0)"
+          net user eop978user
+          $root = 'C:\eop978-r1'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          icacls $root /grant 'Users:(OI)(CI)RX' | Out-Null
+      - name: Install SDK trains (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'C:\eop978-r1'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $inst = Join-Path $root 'dotnet-install.ps1'
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $inst
+          $trains = @(
+            @('8.0','sdk8','8.0.34'),
+            @('9.0','sdk9','9.0.23'),
+            @('10.0','sdk10','10.0.16'),
+            @('11.0','sdk11','11.0.1')
+          )
+          foreach ($t in $trains) {
+            $dir = Join-Path $root $t[1]
+            & $inst -Channel $t[0] -InstallDir $dir -NoPath
+            & $inst -Runtime dotnet -Version $t[2] -InstallDir $dir -NoPath
+            Write-Host "=== $($t[2]) runtimes ==="
+            & (Join-Path $dir 'dotnet.exe') --list-runtimes
+            & (Join-Path $dir 'dotnet.exe') --version
+          }
+          $d12 = Join-Path $root 'sdk12'
+          & $inst -Channel '12.0' -Quality daily -InstallDir $d12 -NoPath
+          & (Join-Path $d12 'dotnet.exe') --version
+          icacls $root /grant 'Users:(OI)(CI)RX' | Out-Null
+      - name: Run inert lab per runtime
+        shell: pwsh
+        run: |
+          $root = 'C:\eop978-r1'
+          $out = Join-Path $root 'out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          icacls $out /grant 'Users:(OI)(CI)RX' | Out-Null
+          $trains = @(
+            @('sdk8','net8.0','8.0.34'),
+            @('sdk9','net9.0','9.0.23'),
+            @('sdk10','net10.0','10.0.16'),
+            @('sdk11','net11.0','11.0.1'),
+            @('sdk12','net12.0','12.0-daily')
+          )
+          $failed = $false
+          foreach ($t in $trains) {
+            $dn = Join-Path (Join-Path $root $t[0]) 'dotnet.exe'
+            Write-Host "=== TRAIN $($t[2]) ==="
+            python eop-esc978-r1/eop978_r1_lab.py --dotnet $dn --tfm $t[1] --train $t[2] --out $out --iterations 10 --lowpriv-user eop978user --lowpriv-password 'LabPass978x' --lowpriv-impl windows
+            if ($LASTEXITCODE -ne 0) { Write-Host "HARNESS_FAILED $($t[2])"; $failed = $true }
+          }
+          if ($failed) { throw 'one or more trains failed' }
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc978-r1-windows
+          path: |
+            C:/eop978-r1/out/**/results-*.json
+            C:/eop978-r1/out/**/obj/gen/**/*.cs
+            C:/eop978-r1/out/**/Library.fs
+          if-no-files-found: warn
+
+  ubuntu:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create synthetic low-privilege user
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo userdel -r eop978user 2>/dev/null || true
+          sudo useradd -m -s /bin/bash eop978user
+          echo 'eop978user:LabPass978x' | sudo chpasswd
+          id eop978user
+          sudo -n -u eop978user id
+      - name: Install SDK trains (Ubuntu)
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/eop978-r1
+          mkdir -p "$root"
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$root/dotnet-install.sh"
+          chmod +x "$root/dotnet-install.sh"
+          for pair in "8.0 sdk8 8.0.34" "9.0 sdk9 9.0.23" "10.0 sdk10 10.0.16" "11.0 sdk11 11.0.1"; do
+            set -- $pair
+            ch=$1; name=$2; rt=$3
+            bash "$root/dotnet-install.sh" --channel "$ch" --install-dir "$root/$name" --no-path
+            bash "$root/dotnet-install.sh" --runtime dotnet --version "$rt" --install-dir "$root/$name" --no-path
+            "$root/$name/dotnet" --list-runtimes
+            "$root/$name/dotnet" --version
+          done
+          bash "$root/dotnet-install.sh" --channel 12.0 --quality daily --install-dir "$root/sdk12" --no-path
+          "$root/sdk12/dotnet" --version
+          chmod -R a+rX "$root"
+      - name: Run inert lab per runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/eop978-r1
+          out="$root/out"
+          mkdir -p "$out"
+          failed=0
+          for t in "sdk8 net8.0 8.0.34" "sdk9 net9.0 9.0.23" "sdk10 net10.0 10.0.16" "sdk11 net11.0 11.0.1" "sdk12 net12.0 12.0-daily"; do
+            set -- $t
+            sd=$1; tfm=$2; train=$3
+            echo "=== TRAIN $train ==="
+            python3 eop-esc978-r1/eop978_r1_lab.py --dotnet "$root/$sd/dotnet" --tfm "$tfm" --train "$train" --out "$out" --iterations 10 --lowpriv-user eop978user --lowpriv-impl sudo || { echo "HARNESS_FAILED $train"; failed=1; }
+          done
+          exit $failed
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc978-r1-ubuntu
+          path: |
+            /tmp/eop978-r1/out/**/results-*.json
+            /tmp/eop978-r1/out/**/obj/gen/**/*.cs
+            /tmp/eop978-r1/out/**/Library.fs
+          if-no-files-found: warn
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install SDK trains (macOS)
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/eop978-r1
+          mkdir -p "$root"
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$root/dotnet-install.sh"
+          chmod +x "$root/dotnet-install.sh"
+          for pair in "8.0 sdk8 8.0.34" "9.0 sdk9 9.0.23" "10.0 sdk10 10.0.16" "11.0 sdk11 11.0.1"; do
+            set -- $pair
+            ch=$1; name=$2; rt=$3
+            bash "$root/dotnet-install.sh" --channel "$ch" --install-dir "$root/$name" --no-path
+            bash "$root/dotnet-install.sh" --runtime dotnet --version "$rt" --install-dir "$root/$name" --no-path
+            "$root/$name/dotnet" --list-runtimes
+            "$root/$name/dotnet" --version
+          done
+          bash "$root/dotnet-install.sh" --channel 12.0 --quality daily --install-dir "$root/sdk12" --no-path
+          "$root/sdk12/dotnet" --version
+      - name: Run inert lab per runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/eop978-r1
+          out="$root/out"
+          mkdir -p "$out"
+          failed=0
+          for t in "sdk8 net8.0 8.0.34" "sdk9 net9.0 9.0.23" "sdk10 net10.0 10.0.16" "sdk11 net11.0 11.0.1" "sdk12 net12.0 12.0-daily"; do
+            set -- $t
+            sd=$1; tfm=$2; train=$3
+            echo "=== TRAIN $train ==="
+            python3 eop-esc978-r1/eop978_r1_lab.py --dotnet "$root/$sd/dotnet" --tfm "$tfm" --train "$train" --out "$out" --iterations 10 --lowpriv-impl none || { echo "HARNESS_FAILED $train"; failed=1; }
+          done
+          exit $failed
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eop-esc978-r1-macos
+          path: |
+            /tmp/eop978-r1/out/**/results-*.json
+            /tmp/eop978-r1/out/**/obj/gen/**/*.cs
+            /tmp/eop978-r1/out/**/Library.fs
+          if-no-files-found: warn
