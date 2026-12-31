@@ -1,0 +1,40 @@
+name: eop-l1244-sudoprobe
+run-name: "EOP-L1244 inert sudo PATH/CWD probe"
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure default sudo PATH and CWD preservation
+        shell: bash
+        run: |
+          set -u
+          ATK=/opt/eop1689-sudo-probe-atk
+          sudo rm -rf "$ATK"
+          sudo mkdir -p "$ATK"
+          sudo chown "$(id -u)":20 "$ATK"
+          sudo chmod 755 "$ATK"
+          echo "ATK=$ATK"
+          echo "invoking_user=$(id -un) invoking_uid=$(id -u)"
+          env -i PATH="$ATK:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$HOME" /usr/bin/sudo /usr/bin/env > /tmp/sudo-env.txt 2>&1
+          echo "--- sudo env filtered ---"
+          grep -E '^(PATH|HOME|USER|LOGNAME|SHELL)=' /tmp/sudo-env.txt || true
+          echo "--- sudoers secure_path ---"
+          sudo grep -n 'secure_path' /etc/sudoers /etc/sudoers.d/* 2>/dev/null || echo none
+          echo "--- sudo preserved cwd ---"
+          ( cd "$ATK" && /usr/bin/sudo /bin/pwd )
+          echo "--- sudo -l ---"
+          sudo -n -l 2>&1 | head -20 || true
+      - name: Cleanup probe dir
+        if: always()
+        shell: bash
+        run: sudo rm -rf /opt/eop1689-sudo-probe-atk /tmp/sudo-env.txt
