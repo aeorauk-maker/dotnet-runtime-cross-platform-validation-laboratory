@@ -1,0 +1,81 @@
+name: EOP-L1175 execution-context capture probe (inert)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Build and run inert capture probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Join-Path $env:RUNNER_TEMP 'eop-l1175-capture'
+          New-Item -ItemType Directory -Force $p | Out-Null
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+          <OutputType>Exe</OutputType>
+          <TargetFramework>net10.0</TargetFramework>
+          <Nullable>enable</Nullable>
+          <ImplicitUsings>enable</ImplicitUsings>
+          </PropertyGroup>
+          <ItemGroup>
+          <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.0" />
+          <PackageReference Include="System.Management" Version="10.0.0" />
+          </ItemGroup>
+          </Project>
+          '@ | Set-Content (Join-Path $p 'probe.csproj') -Encoding utf8
+          @'
+          using System.Diagnostics;
+          using System.Management;
+          using System.Runtime.InteropServices;
+          using Microsoft.Win32;
+          
+          static class Program
+          {
+          static readonly AsyncLocal<string?> Ambient = new();
+          
+          [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+          static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string? lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+          
+          [DllImport("kernel32.dll")]
+          static extern uint GetCurrentProcessId();
+          
+          static async Task Main()
+          {
+          Ambient.Value = "ADMIN-FIRST-SUBSCRIBER";
+          var seTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+          UserPreferenceChangedEventHandler seHandler = (s, e) => seTcs.TrySetResult(Ambient.Value ?? "<null>");
+          SystemEvents.UserPreferenceChanged += seHandler;
+          const uint WM_SETTINGCHANGE = 0x001A;
+          const uint SMTO_ABORTIFHUNG = 0x0002;
+          _ = SendMessageTimeout(new IntPtr(0xffff), WM_SETTINGCHANGE, IntPtr.Zero, "EOP_L1175_INERT", SMTO_ABORTIFHUNG, 5000, out _);
+          var se = await Task.WhenAny(seTcs.Task, Task.Delay(15000));
+          Console.WriteLine("RESULT SystemEvents.UserPreferenceChanged=" + (se == seTcs.Task ? await seTcs.Task : "<timeout-or-no-event>"));
+          SystemEvents.UserPreferenceChanged -= seHandler;
+          
+          Ambient.Value = "ADMIN-MANAGEMENT-WATCHER";
+          var mgmtTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+          using var watcher = new ManagementEventWatcher(new WqlEventQuery("SELECT * FROM __InstanceCreationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_Process'"));
+          watcher.EventArrived += (s, e) => mgmtTcs.TrySetResult(Ambient.Value ?? "<null>");
+          watcher.Start();
+          using (var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul") { CreateNoWindow = true, UseShellExecute = false }))
+          {
+          if (child is not null) await child.WaitForExitAsync();
+          }
+          var mgmt = await Task.WhenAny(mgmtTcs.Task, Task.Delay(15000));
+          Console.WriteLine("RESULT ManagementEventWatcher=" + (mgmt == mgmtTcs.Task ? await mgmtTcs.Task : "<timeout-or-no-event>"));
+          watcher.Stop();
+          Console.WriteLine("RESULT ProcessId=" + GetCurrentProcessId());
+          Console.WriteLine("RESULT Identity=" + System.Security.Principal.WindowsIdentity.GetCurrent().Name);
+          Console.WriteLine("RESULT IsAdmin=" + new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator));
+          }
+          }
+          '@ | Set-Content (Join-Path $p 'Program.cs') -Encoding utf8
+          dotnet run --project (Join-Path $p 'probe.csproj') -c Release
