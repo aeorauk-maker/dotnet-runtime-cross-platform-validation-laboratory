@@ -57,7 +57,7 @@ jobs:
           Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path "$root\src" | Out-Null
           $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
-          $tar = 'C:\Program Files\Git\usr\bin\tar.exe'
+          $tar = 'C:\Windows\System32\tar.exe'
           & $openssl enc -d -aes-256-cbc -pbkdf2 -in '.eop-l1201-lab.enc' -out "$root\lab.tar.gz" -pass env:EOP_L1201_KEY
           if($LASTEXITCODE -ne 0){ throw 'decrypt failed' }
           & $tar xzf "$root\lab.tar.gz" -C "$root\src"
