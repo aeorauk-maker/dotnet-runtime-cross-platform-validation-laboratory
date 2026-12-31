@@ -61,6 +61,7 @@ jobs:
           & $openssl enc -d -aes-256-cbc -pbkdf2 -in '.eop-l1201-lab.enc' -out "$root\lab.tar.gz" -pass env:EOP_L1201_KEY
           if($LASTEXITCODE -ne 0){ throw 'decrypt failed' }
           & $tar xzf "$root\lab.tar.gz" -C "$root\src"
+          Get-ChildItem "$root\src" -Recurse -Force -Filter '._*' -ErrorAction SilentlyContinue | Remove-Item -Force
           if($LASTEXITCODE -ne 0){ throw 'extract failed' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\src\lab\run-windows.ps1" -LabRoot $root *> "$root\script-stdout.txt"
           Write-Host "LAB_SCRIPT_EXIT=$LASTEXITCODE"
